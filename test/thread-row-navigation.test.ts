@@ -5,15 +5,20 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeEach, describe, it, mock, spyOn } from "bun:test";
 import type {
   BbNavigate,
-  PluginSidebarPullRequest,
+  PluginBoundThreadAction,
   PluginSidebarThread,
-  PluginSidebarThreadActions,
   PluginSidebarThreadsState,
+  PluginThreadActionEntry,
+  PluginThreadActionTarget,
   PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
 import type { RenderedSlot } from "@get-bb/plugin-sdk/testing/app";
 import type { PointerEvent } from "react";
 import type { LifecycleApi } from "../hooks/use-lifecycle.ts";
+import type { RowPullRequest } from "../lib/pull-requests.ts";
+import { changeHiddenMachines } from "../lib/machine-visibility.ts";
+import { machineVisibilityChangeSchema } from "../lib/rpc-contract.ts";
+import { machineColors } from "../lib/machine-colors.ts";
 
 if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
   it("thread row navigation passes the isolated React suite", () => {
@@ -89,7 +94,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
     await import("@testing-library/react");
   const { installTestPluginRuntime, renderSlot } = await import("@get-bb/plugin-sdk/testing/app");
   installTestPluginRuntime();
-  const { createContext, createElement, startTransition, Suspense, useContext, useMemo } =
+  const { createContext, createElement, startTransition, Suspense, useContext, useMemo, useRef } =
     await import("react");
   const sdk = { ...(await import("@get-bb/plugin-sdk/app")) };
 
@@ -98,15 +103,21 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
     /** bb's primary host. Unset leaves the read unanswered, as at startup. */
     primaryHostId?: string | null;
     sidebar: PluginSidebarThreadsState;
-    actions: Partial<PluginSidebarThreadActions>;
+    /** What bb's navigation, title write and thread actions run into. */
+    actions: HostActions;
     navigate: Partial<BbNavigate>;
     lifecycle: LifecycleApi;
     unarchive: (args: { threadId: string }) => Promise<{ ok: true }>;
-    pullRequests: Readonly<Record<string, PluginSidebarPullRequest>>;
+    /** GitHub PR Status rows, keyed by environment id. */
+    pullRequests: Readonly<Record<string, RowPullRequest>>;
+    /** A plugin's per-thread notification level, offered as a choice list. */
+    notifications?: Readonly<Record<string, string>>;
     splitThreads: readonly string[];
     focusedSplitThread?: string;
     splitEnabled: boolean;
     onSplitPointerDown: (threadId: string, event: PointerEvent<HTMLElement>) => void;
+    /** Hold the shelves until the saved machine choice loads, as bb does. */
+    awaitMachineVisibility?: boolean;
   }
 
   const HostContext = createContext<HostState | null>(null);
@@ -115,20 +126,24 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
     assert.ok(host);
     return host;
   }
-  const useActions = mock(() => ({
-    ...sdk.experimental_useSidebarThreadActions(),
-    ...useHost().actions,
-  }));
   mock.module("@get-bb/plugin-sdk/app", () => ({
     ...sdk,
     experimental_useSidebarThreads: () => useHost().sidebar,
     // bb's client is stable for the plugin's lifetime; effects keyed on it
     // must not refire on every render here either.
     useSdk: () => {
-      const { unarchive, primaryHostId } = useHost();
+      const { unarchive, primaryHostId, actions } = useHost();
+      const rename = useRef(actions.rename);
+      rename.current = actions.rename;
       return useMemo(
         () => ({
-          threads: { unarchive },
+          threads: {
+            unarchive,
+            update: ({ threadId, title }: { threadId: string; title: string }) =>
+              rename.current(threadId, title),
+            list: async () => [],
+          },
+          subscribe: () => () => {},
           system: {
             config: () =>
               primaryHostId === undefined
@@ -139,8 +154,15 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         [unarchive, primaryHostId],
       );
     },
-    experimental_useSidebarThreadActions: useActions,
-    useBbNavigate: () => ({ ...sdk.useBbNavigate(), ...useHost().navigate }),
+    useBbNavigate: () => {
+      const host = useHost();
+      return {
+        ...sdk.useBbNavigate(),
+        toThread: host.actions.open,
+        toCompose: host.actions.openNewThread,
+        ...host.navigate,
+      };
+    },
     experimental_useSidebarThreadSplit: (threadId: string) => {
       const host = useHost();
       return {
@@ -163,14 +185,43 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
           : {},
       };
     },
-    experimental_useSidebarThreadPullRequest: (threadId: string) => ({
-      isLoading: false,
-      pullRequest: useHost().pullRequests[threadId] ?? null,
-    }),
+    // GitHub PR Status's keyed read, answered from the host's rows. The
+    // stored row keeps its identity, as the shared query cache's does.
+    experimental_useRpcKeyedQuery: (options: {
+      pluginId?: string;
+      method: string;
+      keys: readonly string[];
+    }) => {
+      const { pullRequests } = useHost();
+      assert.equal(options.pluginId, "bb--github-pr-status");
+      assert.equal(options.method, "pullRequests");
+      const data = Object.fromEntries(
+        options.keys.map((key) => {
+          const pullRequest = pullRequests[key];
+          return [
+            key,
+            pullRequest === undefined
+              ? { outcome: "absent" }
+              : { outcome: "available", pullRequest },
+          ];
+        }),
+      );
+      return { data, error: null, isLoading: false, isFetching: false, refetch: async () => {} };
+    },
   }));
   mock.module("../hooks/use-lifecycle.ts", () => ({ useLifecycle: () => useHost().lifecycle }));
   mock.module("../hooks/use-naming-threads.ts", () => ({
     useNamingThreads: () => useHost().naming ?? new Set(),
+  }));
+  // The real hook, captured before the mock replaces the module. Like the
+  // mocked lifecycle's `shelvesReady`, rows paint at mount unless a test asks
+  // for the real load gate.
+  const { useMachineVisibility } = await import("../hooks/use-machine-visibility.ts");
+  mock.module("../hooks/use-machine-visibility.ts", () => ({
+    useMachineVisibility: (machines: Parameters<typeof useMachineVisibility>[0]) => {
+      const visibility = useMachineVisibility(machines);
+      return useHost().awaitMachineVisibility ? visibility : { ...visibility, ready: true };
+    },
   }));
   const rowBodyRender = spyOn(
     await import("../components/inbox/row-context-menu.tsx"),
@@ -257,16 +308,123 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
     } satisfies LifecycleApi;
   }
 
+  /**
+   * bb's navigation (`toThread`, `toCompose`), its silent title write, and
+   * what each of bb's thread actions does when run.
+   */
   function actions() {
     return {
-      open: mock<PluginSidebarThreadActions["open"]>(() => {}),
-      openNewThread: mock<PluginSidebarThreadActions["openNewThread"]>(() => {}),
-      archive: mock<PluginSidebarThreadActions["archive"]>(() => {}),
-      setPinned: mock<PluginSidebarThreadActions["setPinned"]>(async () => {}),
-      setRead: mock<PluginSidebarThreadActions["setRead"]>(async () => {}),
-      rename: mock<PluginSidebarThreadActions["rename"]>(async () => {}),
-      requestDelete: mock<PluginSidebarThreadActions["requestDelete"]>(() => {}),
+      open: mock<BbNavigate["toThread"]>(() => {}),
+      openNewThread: mock<BbNavigate["toCompose"]>(() => {}),
+      rename: mock(async (_threadId: string, _title: string) => {}),
+      copyLink: mock((_threadId: string) => {}),
+      setPinned: mock((_threadId: string, _pinned: boolean) => {}),
+      setRead: mock((_threadId: string, _read: boolean) => {}),
+      setNotifications: mock((_threadId: string, _level: string | undefined) => {}),
+      archive: mock((_threadId: string) => {}),
+      requestDelete: mock((_threadId: string) => {}),
     };
+  }
+  type HostActions = ReturnType<typeof actions>;
+
+  /**
+   * bb's thread action registry as it evaluates one thread: its own actions
+   * in its menu order and groups, and, where the host sets a level, a
+   * plugin's Notifications choice list.
+   */
+  function registryEntries(
+    target: PluginThreadActionTarget,
+    requestRename: (threadId: string) => void,
+    host: HostState,
+    inbox: PluginThreadListProps,
+  ): PluginThreadActionEntry[] {
+    const calls = host.actions;
+    const entry = (
+      key: string,
+      group: string,
+      action: Omit<PluginBoundThreadAction, "run">,
+      run: (value?: string) => void,
+    ): PluginThreadActionEntry => ({
+      key,
+      pluginId: key.slice(0, key.indexOf("/")),
+      group,
+      action: { ...action, run: async (value) => run(value) },
+    });
+    const entries: PluginThreadActionEntry[] = [];
+    // bb offers no split on a phone, nor for the thread already in focus.
+    if (!inbox.isCompactViewport && target.id !== inbox.activeThreadId) {
+      entries.push(
+        entry("bb--core/split", "1_open", { label: "Open in split", icon: "Columns2" }, () =>
+          calls.open(target.id, { split: true }),
+        ),
+      );
+    }
+    entries.push(
+      entry("bb--core/copyLink", "1_open", { label: "Copy link", icon: "Copy" }, () =>
+        calls.copyLink(target.id),
+      ),
+    );
+    const pinned = target.pinnedAt !== null;
+    entries.push(
+      entry(
+        "bb--core/pin",
+        "1_state",
+        { label: pinned ? "Unpin" : "Pin", icon: pinned ? "PinOff" : "Pin" },
+        () => calls.setPinned(target.id, !pinned),
+      ),
+    );
+    entries.push(
+      entry(
+        "bb--core/read",
+        "1_state",
+        { label: target.isUnread ? "Mark read" : "Mark unread", icon: "MailOpen" },
+        () => calls.setRead(target.id, target.isUnread),
+      ),
+    );
+    const level = host.notifications?.[target.id];
+    if (level !== undefined) {
+      entries.push(
+        entry(
+          "bb--push-notifications/notifications",
+          "1_state",
+          {
+            label: "Notifications",
+            detail: level === "muted" ? "Muted" : "All activity",
+            icon: "Notification",
+            choices: {
+              items: [
+                { id: "all", label: "All activity", selected: level === "all" },
+                { id: "muted", label: "Muted", selected: level === "muted" },
+              ],
+              hint: "Children follow their parent.",
+            },
+          },
+          (value) => calls.setNotifications(target.id, value),
+        ),
+      );
+    }
+    entries.push(
+      entry("bb--core/rename", "2_organize", { label: "Rename", icon: "Edit" }, () =>
+        requestRename(target.id),
+      ),
+    );
+    entries.push(
+      entry(
+        "bb--core/archive",
+        "4_lifecycle",
+        { label: target.archivedAt === null ? "Archive" : "Unarchive", icon: "Archive" },
+        () => calls.archive(target.id),
+      ),
+    );
+    entries.push(
+      entry(
+        "bb--core/delete",
+        "4_lifecycle",
+        { label: "Delete", icon: "Trash2", variant: "destructive" },
+        () => calls.requestDelete(target.id),
+      ),
+    );
+    return entries;
   }
 
   function hostState(threads: readonly PluginSidebarThread[]): HostState {
@@ -307,6 +465,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
     compactThreads = false,
     localMachineId = "",
     options: NonNullable<Parameters<typeof renderSlot>[2]> = {},
+    expandFamilies = true,
   ) {
     let current: InboxProps = {
       host,
@@ -325,7 +484,32 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       groupThreadsByProject: true,
       ...options.settings,
     };
-    const slot = renderSlot({ component: Inbox }, current, { ...options, settings });
+    let hiddenMachineIds: string[] = [];
+    const slot = renderSlot({ component: Inbox }, current, {
+      threadActions: (target, { requestRename }) =>
+        registryEntries(target, requestRename, current.host, current.inbox),
+      ...options,
+      settings,
+      rpc: {
+        listMachineVisibility: () => ({ hiddenMachineIds }),
+        changeMachineVisibility: (change: unknown) => {
+          hiddenMachineIds = changeHiddenMachines(
+            hiddenMachineIds,
+            machineVisibilityChangeSchema.parse(change),
+          );
+          return { hiddenMachineIds };
+        },
+        ...options.rpc,
+      },
+    });
+    // Layout/navigation fixtures explicitly open families. Default-fold tests
+    // leave them closed, as a fresh sidebar does.
+    if (expandFamilies) {
+      let expand: HTMLElement | undefined;
+      while ((expand = slot.queryAllByRole("button", { name: /^Expand children of / })[0])) {
+        fireEvent.click(expand);
+      }
+    }
     return {
       slot,
       setGrouping(enabled: boolean) {
@@ -433,7 +617,6 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
     configure({ reactStrictMode: false });
     localStorage.clear();
     rowBodyRender.mockClear();
-    useActions.mockClear();
   });
 
   afterEach(() => cleanup());
@@ -601,7 +784,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       fireEvent.keyDown(row(view.slot, "settled"), { key: "ContextMenu" });
       assert.ok(screen.getByRole("menuitem", { name: "Un-settle" }));
       fireEvent.keyDown(screen.getByRole("menu", { name: "Thread actions" }), { key: "Escape" });
-      await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+      await waitFor(() => assert.ok(screen.queryByRole("menu") === null));
 
       fireEvent.keyDown(view.slot.getAllByRole("button", { name: "One project" })[0]!, {
         key: "ContextMenu",
@@ -744,10 +927,8 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         assert.deepEqual(order, ["pinned", "a", "b", "c", "waiting", "snoozed", "settled"]);
         const retained = order.map((id) => row(view.slot, id));
         rowBodyRender.mockClear();
-        useActions.mockClear();
         view.update({ host: { ...host } });
         assert.equal(rowBodyRender.mock.calls.length, 0);
-        assert.equal(useActions.mock.calls.length, 1);
         view.updateInbox({ activeThreadId: "b", onNavigate: () => {} });
         assert.equal(rowBodyRender.mock.calls.length, 2);
         assert.equal(row(view.slot, "a").parentElement!.dataset.sidebarThreadActive, undefined);
@@ -866,7 +1047,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         fireEvent.keyDown(screen.getByRole("menu", { name: "Thread actions" }), {
           key: "Escape",
         });
-        await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+        await waitFor(() => assert.ok(screen.queryByRole("menu") === null));
         return [content.style.paddingLeft, icons];
       };
       assert.deepEqual(
@@ -897,7 +1078,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         fireEvent.keyDown(screen.getByRole("menu", { name: "Thread actions" }), {
           key: "Escape",
         });
-        await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+        await waitFor(() => assert.ok(screen.queryByRole("menu") === null));
         return fill;
       };
       assert.deepEqual([await lifted("a"), await lifted("snoozed")], [ACTIVE_LIFT, RESTING_LIFT]);
@@ -928,7 +1109,17 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
 
     it("renders changed title, status, PR and split tint while retaining other rows", () => {
       const a = thread("a");
-      const b = thread("b");
+      const b = thread("b", {
+        environment: {
+          id: "env-b",
+          name: "env-b",
+          branchName: null,
+          path: null,
+          isWorktree: true,
+          providerId: null,
+          workspaceDisplayKind: null,
+        },
+      });
       let host = hostState([a, b]);
       const view = mount(host);
       rowBodyRender.mockClear();
@@ -963,7 +1154,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       assert.equal(rowBodyRender.mock.calls.length, 1);
       assert.ok(within(row(view.slot, "b").parentElement!).getByLabelText("Thread failed"));
 
-      const pullRequest: PluginSidebarPullRequest = {
+      const pullRequest: RowPullRequest = {
         number: 12,
         title: "Row rendering",
         url: "https://example.com/pull/12",
@@ -971,7 +1162,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         attention: "checks_failed",
       };
       rowBodyRender.mockClear();
-      host = { ...host, pullRequests: { b: pullRequest } };
+      host = { ...host, pullRequests: { "env-b": pullRequest } };
       view.update({ host });
       assert.equal(rowBodyRender.mock.calls.length, 1);
       const pr = view.slot.getByRole("link", { name: "#12" });
@@ -979,7 +1170,10 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       assert.equal(pr.getAttribute("title"), pullRequest.title);
       assert.ok(pr.classList.contains("text-destructive-text"));
       rowBodyRender.mockClear();
-      host = { ...host, pullRequests: { b: { ...pullRequest, attention: "ready_to_merge" } } };
+      host = {
+        ...host,
+        pullRequests: { "env-b": { ...pullRequest, attention: "ready_to_merge" } },
+      };
       view.update({ host });
       assert.equal(rowBodyRender.mock.calls.length, 1);
       assert.ok(
@@ -998,6 +1192,20 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
   });
 
   describe("thread hierarchy", () => {
+    it("starts families collapsed and reveals each nested level on demand", () => {
+      const host = hostState([
+        thread("root"),
+        thread("child", { parentThreadId: "root" }),
+        thread("grandchild", { parentThreadId: "child" }),
+      ]);
+      const { slot } = mount(host, {}, false, "", {}, false);
+      assert.deepEqual(rowIds(slot), ["root"]);
+      fireEvent.click(rowButton(slot, "root", "Expand children of root"));
+      assert.deepEqual(rowIds(slot), ["root", "child"]);
+      fireEvent.click(rowButton(slot, "child", "Expand children of child"));
+      assert.deepEqual(rowIds(slot), ["root", "child", "grandchild"]);
+    });
+
     it("shows snoozed descendants beneath their parent", () => {
       const host = hostState([
         thread("root"),
@@ -1006,7 +1214,9 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       ]);
       host.lifecycle = lifecycle(["root", "child", "grandchild"]);
       const view = mount(host);
-      fireEvent.click(view.slot.getByRole("button", { name: "Snoozed (3)" }));
+      fireEvent.click(view.slot.getByRole("button", { name: "Snoozed (1)" }));
+      fireEvent.click(rowButton(view.slot, "root", "Expand children of root"));
+      fireEvent.click(rowButton(view.slot, "child", "Expand children of child"));
       assert.deepEqual(rowIds(view.slot), ["root", "child", "grandchild"]);
       assert.ok(rowButton(view.slot, "root", "Collapse children of root"));
       assert.ok(rowButton(view.slot, "child", "Collapse children of child"));
@@ -1244,31 +1454,312 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         fireEvent.click(toggle);
         fireEvent.click(view.slot.getByRole("button", { name: "New thread in Two" }));
         assert.deepEqual(currentActions.openNewThread.mock.calls, [
-          [{ projectId: "two", hostId: undefined, focusPrompt: true }],
+          [{ projectId: "two", focusPrompt: true }],
         ]);
         assert.equal(onNavigate.mock.calls.length, 1);
         assert.equal(toggle.getAttribute("aria-expanded"), "false");
       },
     );
 
-    it("preselects the scoped machine, including one with no threads yet", () => {
+    it("preselects the scoped machine, including one with no threads yet", async () => {
       const currentActions = actions();
-      const host = hostState([thread("a", { host: { id: "host-a", name: "Studio" } })]);
+      const host = hostState([
+        thread("a", { host: { id: "host-a", name: "Studio" } }),
+        thread("draft"),
+      ]);
       host.sidebar = { ...host.sidebar, experimental_hosts: [{ id: "host-b", name: "Empty" }] };
       host.actions = currentActions;
       const view = mount(host);
-      fireEvent.keyDown(view.slot.getByRole("combobox", { name: "Machine scope: All machines" }), {
+      await act(async () => {});
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: All machines" }), {
         key: "ArrowDown",
       });
       assert.deepEqual(
-        screen.getAllByRole("option").map((option) => option.textContent),
-        ["All machines", "Empty", "Studio"],
+        screen.getAllByRole("menuitemcheckbox").map((option) => option.textContent),
+        ["Empty", "Studio"],
       );
-      fireEvent.click(screen.getByRole("option", { name: "Studio" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Only Studio" }));
       fireEvent.click(view.slot.getByRole("button", { name: "New thread in One" }));
       assert.deepEqual(currentActions.openNewThread.mock.calls, [
         [{ projectId: "one", hostId: "host-a", focusPrompt: true }],
       ]);
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: Studio" }), {
+        key: "ArrowDown",
+      });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Only Empty" }));
+      assert.deepEqual(rowIds(view.slot), ["draft"]);
+      fireEvent.click(view.slot.getByRole("button", { name: "New thread in One" }));
+      assert.deepEqual(currentActions.openNewThread.mock.calls[1], [
+        { projectId: "one", hostId: "host-b", focusPrompt: true },
+      ]);
+    });
+
+    it("keeps checkbox toggles open, guards the last machine, and resets all machines", async () => {
+      const currentActions = actions();
+      const host = hostState([
+        thread("studio", { host: { id: "a", name: "Studio" } }),
+        thread("server", { host: { id: "b", name: "Server" } }),
+        thread("laptop", { projectId: "two", host: { id: "c", name: "Laptop" } }),
+        thread("unknown"),
+      ]);
+      host.actions = currentActions;
+      const view = mount(host, { isCompactViewport: true });
+      await act(async () => {});
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: All machines" }), {
+        key: "ArrowDown",
+      });
+      fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Laptop" }));
+      assert.ok(screen.getByRole("menu", { name: "Visible machines" }));
+      assert.deepEqual(new Set(rowIds(view.slot)), new Set(["studio", "server", "unknown"]));
+      assert.equal(
+        screen.getByRole("menuitemcheckbox", { name: "Laptop" }).getAttribute("aria-checked"),
+        "false",
+      );
+      assert.ok(
+        screen.getByRole("menuitemcheckbox", { name: "Server" }).classList.contains("min-h-10"),
+      );
+      // The menu is modal; the visible trigger is still named for the partial selection.
+      assert.equal(
+        view.slot.container.querySelector('[aria-label="Visible machines: 2 of 3"]')?.textContent,
+        "2/3",
+      );
+      fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Server" }));
+      const last = screen.getByRole("menuitemcheckbox", { name: "Studio" });
+      assert.equal(last.getAttribute("aria-disabled"), "true");
+      fireEvent.click(last);
+      assert.deepEqual(new Set(rowIds(view.slot)), new Set(["studio", "unknown"]));
+      fireEvent.click(screen.getByRole("menuitem", { name: "All machines" }));
+      assert.deepEqual(
+        new Set(rowIds(view.slot)),
+        new Set(["studio", "server", "laptop", "unknown"]),
+      );
+      fireEvent.click(view.slot.getByRole("button", { name: "New thread in One" }));
+      assert.deepEqual(currentActions.openNewThread.mock.calls, [
+        [{ projectId: "one", focusPrompt: true }],
+      ]);
+      await act(async () => {});
+    });
+
+    it("persists visibility across remounts and refreshes a second window when the read is invalidated", async () => {
+      const host = hostState([
+        thread("studio", { host: { id: "a", name: "Studio" } }),
+        thread("server", { host: { id: "b", name: "Server" } }),
+        thread("unknown"),
+      ]);
+      let hiddenMachineIds: string[] = [];
+      const options = {
+        rpc: {
+          listMachineVisibility: () => ({ hiddenMachineIds }),
+          changeMachineVisibility: (change: unknown) => {
+            hiddenMachineIds = changeHiddenMachines(
+              hiddenMachineIds,
+              machineVisibilityChangeSchema.parse(change),
+            );
+            return { hiddenMachineIds };
+          },
+        },
+      };
+      const first = mount(host, {}, false, "", options);
+      const second = mount(host, {}, false, "", options);
+      await act(async () => {});
+      fireEvent.keyDown(
+        within(first.slot.container).getByRole("button", {
+          name: "Visible machines: All machines",
+        }),
+        { key: "ArrowDown" },
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: "Only Studio" }));
+      await act(async () => {});
+      assert.deepEqual(new Set(rowIds(first.slot)), new Set(["studio", "unknown"]));
+      assert.deepEqual(new Set(rowIds(second.slot)), new Set(["studio", "server", "unknown"]));
+      await second.slot.behavior.experimental_invalidateRpc(["machines"]);
+      await waitFor(() =>
+        assert.deepEqual(new Set(rowIds(second.slot)), new Set(["studio", "unknown"])),
+      );
+      first.slot.lifecycle.unmount();
+      second.slot.lifecycle.unmount();
+      const remounted = mount(host, {}, false, "", options);
+      await waitFor(() =>
+        assert.deepEqual(new Set(rowIds(remounted.slot)), new Set(["studio", "unknown"])),
+      );
+      assert.ok(remounted.slot.getByRole("button", { name: "Visible machines: Studio" }));
+    });
+
+    it("never paints a hidden machine's rows before the saved choice loads", async () => {
+      const host = hostState([
+        thread("studio", { host: { id: "a", name: "Studio" } }),
+        thread("server", { host: { id: "b", name: "Server" } }),
+      ]);
+      host.awaitMachineVisibility = true;
+      let resolve!: (value: { hiddenMachineIds: string[] }) => void;
+      const saved = new Promise<{ hiddenMachineIds: string[] }>((done) => {
+        resolve = done;
+      });
+      const view = mount(host, {}, false, "", {
+        rpc: { listMachineVisibility: () => saved },
+      });
+      await act(async () => {});
+      assert.ok(!rowIds(view.slot).includes("server"));
+      await act(async () => {
+        resolve({ hiddenMachineIds: ["b"] });
+      });
+      await waitFor(() => assert.deepEqual(rowIds(view.slot), ["studio"]));
+    });
+
+    it("draws a machine choice made before the saved one loads", async () => {
+      const host = hostState([
+        thread("studio", { host: { id: "a", name: "Studio" } }),
+        thread("server", { host: { id: "b", name: "Server" } }),
+      ]);
+      let answer!: (value: { hiddenMachineIds: string[] }) => void;
+      const view = mount(host, {}, false, "", {
+        rpc: {
+          listMachineVisibility: () => new Promise(() => {}),
+          changeMachineVisibility: () =>
+            new Promise((resolve) => {
+              answer = resolve;
+            }),
+        },
+      });
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: All machines" }), {
+        key: "ArrowDown",
+      });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Only Studio" }));
+      await waitFor(() => assert.deepEqual(rowIds(view.slot), ["studio"]));
+      // Saved while the read is still out: the write's answer stands in for it.
+      await act(async () => answer({ hiddenMachineIds: ["b"] }));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      assert.deepEqual(rowIds(view.slot), ["studio"]);
+    });
+
+    it("keeps a saved machine choice when the first read then fails", async () => {
+      const host = hostState([
+        thread("studio", { host: { id: "a", name: "Studio" } }),
+        thread("server", { host: { id: "b", name: "Server" } }),
+      ]);
+      let failRead!: (error: Error) => void;
+      const read = new Promise<never>((_resolve, reject) => {
+        failRead = reject;
+      });
+      const view = mount(host, {}, false, "", {
+        rpc: {
+          listMachineVisibility: () => read,
+          changeMachineVisibility: () => ({ hiddenMachineIds: ["b"] }),
+        },
+      });
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: All machines" }), {
+        key: "ArrowDown",
+      });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Only Studio" }));
+      await waitFor(() => assert.deepEqual(rowIds(view.slot), ["studio"]));
+      await act(async () => failRead(new Error("offline")));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      assert.deepEqual(rowIds(view.slot), ["studio"]);
+    });
+
+    // Separate requests can reach the backend out of order.
+    it("sends a machine choice once the one before it answers", async () => {
+      const host = hostState([
+        thread("studio", { host: { id: "a", name: "Studio" } }),
+        thread("server", { host: { id: "b", name: "Server" } }),
+      ]);
+      const sent: unknown[] = [];
+      const answers: ((value: { hiddenMachineIds: string[] }) => void)[] = [];
+      const view = mount(host, {}, false, "", {
+        rpc: {
+          listMachineVisibility: () => ({ hiddenMachineIds: [] }),
+          changeMachineVisibility: (change: unknown) => {
+            sent.push(change);
+            return new Promise((resolve) => {
+              answers.push(resolve);
+            });
+          },
+        },
+      });
+      await act(async () => {});
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: All machines" }), {
+        key: "ArrowDown",
+      });
+      fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Server" }));
+      fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Server" }));
+      await act(async () => {});
+      assert.deepEqual(new Set(rowIds(view.slot)), new Set(["studio", "server"]));
+      assert.equal(sent.length, 1);
+      await act(async () => answers[0]!({ hiddenMachineIds: ["b"] }));
+      await waitFor(() => assert.equal(sent.length, 2));
+      assert.deepEqual(new Set(rowIds(view.slot)), new Set(["studio", "server"]));
+    });
+
+    it("keeps an unsaved machine choice when a refresh reads the older preference", async () => {
+      const host = hostState([
+        thread("studio", { host: { id: "a", name: "Studio" } }),
+        thread("server", { host: { id: "b", name: "Server" } }),
+      ]);
+      let savedIds: string[] = [];
+      let reads = 0;
+      let resolve!: (value: { hiddenMachineIds: string[] }) => void;
+      const write = new Promise<{ hiddenMachineIds: string[] }>((done) => {
+        resolve = done;
+      });
+      const view = mount(host, {}, false, "", {
+        rpc: {
+          listMachineVisibility: () => {
+            reads += 1;
+            return { hiddenMachineIds: savedIds };
+          },
+          changeMachineVisibility: () => write,
+        },
+      });
+      await act(async () => {});
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: All machines" }), {
+        key: "ArrowDown",
+      });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Only Studio" }));
+      const readsBefore = reads;
+      await view.slot.behavior.experimental_invalidateRpc(["machines"]);
+      await waitFor(() => assert.ok(reads > readsBefore, "the refresh re-read the preference"));
+      await act(async () => {});
+      assert.deepEqual(rowIds(view.slot), ["studio"]);
+      await act(async () => {
+        savedIds = ["b"];
+        resolve({ hiddenMachineIds: savedIds });
+      });
+      await waitFor(() => assert.deepEqual(rowIds(view.slot), ["studio"]));
+      assert.ok(view.slot.getByRole("button", { name: "Visible machines: Studio" }));
+    });
+
+    it("reconciles a failed optimistic machine write with the saved preference", async () => {
+      const host = hostState([
+        thread("studio", { host: { id: "a", name: "Studio" } }),
+        thread("server", { host: { id: "b", name: "Server" } }),
+      ]);
+      let reject!: (error: Error) => void;
+      const pending = new Promise<never>((_, fail) => {
+        reject = fail;
+      });
+      const view = mount(host, {}, false, "", {
+        rpc: {
+          listMachineVisibility: () => ({ hiddenMachineIds: [] }),
+          changeMachineVisibility: () => pending,
+        },
+      });
+      await act(async () => {});
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: All machines" }), {
+        key: "ArrowDown",
+      });
+      fireEvent.click(screen.getByRole("menuitem", { name: "Only Studio" }));
+      assert.deepEqual(rowIds(view.slot), ["studio"]);
+      await act(async () => {
+        reject(new Error("offline"));
+      });
+      await waitFor(() =>
+        assert.deepEqual(new Set(rowIds(view.slot)), new Set(["studio", "server"])),
+      );
+      assert.ok(view.slot.getByRole("button", { name: "Visible machines: All machines" }));
     });
 
     it.each([false, true])(
@@ -1298,12 +1789,12 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
           ),
         );
         fireEvent.keyDown(
-          view.slot.getByRole("combobox", { name: "Machine scope: All machines" }),
+          view.slot.getByRole("button", { name: "Visible machines: All machines" }),
           { key: "ArrowDown" },
         );
         assert.ok(
           screen
-            .getByRole("option", { name: "Local computer" })
+            .getByRole("menuitemcheckbox", { name: "Local computer" })
             .querySelector('[data-icon="Globe"]'),
         );
       },
@@ -1379,7 +1870,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       act(() => anchor.focus());
       fireEvent.contextMenu(anchor);
       fireEvent.click(await screen.findByRole("menuitem", { name: "Mark unread" }));
-      await waitFor(() => assert.equal(document.activeElement, anchor));
+      await waitFor(() => assert.ok(document.activeElement === anchor));
       await act(async () => {});
       assert.equal(screen.queryByRole("tooltip"), null);
     });
@@ -1553,17 +2044,17 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         assert.ok(globe);
         return globe;
       });
-      fireEvent.keyDown(view.slot.getByRole("combobox", { name: "Machine scope: All machines" }), {
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: All machines" }), {
         key: "ArrowDown",
       });
-      const option = screen.getByRole("option", { name: "Studio" });
+      const option = screen.getByRole("menuitemcheckbox", { name: "Studio" });
       assert.equal(
         option.querySelector<HTMLElement>("[data-machine-id]")?.style.color,
         chipGlobe.style.color,
       );
-      fireEvent.click(option);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Only Studio" }));
       assert.deepEqual(new Set(rowIds(view.slot)), new Set(["a", "c"]));
-      const trigger = view.slot.getByRole("combobox", { name: "Machine scope: Studio" });
+      const trigger = view.slot.getByRole("button", { name: "Visible machines: Studio" });
       assert.equal(
         trigger.querySelector<HTMLElement>("[data-machine-id]")?.style.color,
         chipGlobe.style.color,
@@ -1581,7 +2072,53 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       assert.deepEqual(rowIds(view.slot), ["a"]);
     });
 
-    it("keeps repository context under a machine filter and lets plugin settings hide groups", () => {
+    function globeColors(view: ReturnType<typeof mount>, hostIds: readonly string[]) {
+      return waitFor(() => {
+        const globes = hostIds.map((id) =>
+          view.slot.container.querySelector<HTMLElement>(
+            `.gtd-host-lead [data-machine-id="${id}"]`,
+          ),
+        );
+        assert.ok(globes.every(Boolean));
+        return globes.map((globe) => globe!.style.color);
+      });
+    }
+
+    it("draws machines whose IDs hash alike in different colors", async () => {
+      const host = hostState([
+        thread("a", { host: { id: "host-a", name: "Studio" } }),
+        thread("g", { host: { id: "host-g", name: "Server" } }),
+      ]);
+      host.sidebar = {
+        ...host.sidebar,
+        experimental_hosts: [
+          { id: "host-a", name: "Studio" },
+          { id: "host-g", name: "Server" },
+        ],
+      };
+      host.primaryHostId = null;
+      const colors = await globeColors(mount(host, {}, true), ["host-a", "host-g"]);
+      assert.notEqual(colors[0], colors[1]);
+    });
+
+    it("colors machines from bb's machine list, as GitButler does", async () => {
+      // host-a sorts first and hashes onto host-g's slot. bb no longer knows
+      // host-a, so it must not push host-g off the color GitButler draws.
+      const host = hostState([
+        thread("a", { host: { id: "host-a", name: "Retired" } }),
+        thread("g", { host: { id: "host-g", name: "Server" } }),
+      ]);
+      host.sidebar = { ...host.sidebar, experimental_hosts: [{ id: "host-g", name: "Server" }] };
+      host.primaryHostId = null;
+      const [server] = await globeColors(mount(host, {}, true), ["host-g"]);
+      assert.notEqual(
+        machineColors(["host-a", "host-g"])("host-g"),
+        machineColors(["host-g"])("host-g"),
+      );
+      assert.equal(server, machineColors(["host-g"])("host-g"));
+    });
+
+    it("keeps repository context under a machine filter and lets plugin settings hide groups", async () => {
       const host = hostState([
         thread("studio", { host: { id: "host-a", name: "Studio" } }),
         thread("server", {
@@ -1590,10 +2127,11 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         }),
       ]);
       const view = mount(host);
-      fireEvent.keyDown(view.slot.getByRole("combobox", { name: "Machine scope: All machines" }), {
+      await act(async () => {});
+      fireEvent.keyDown(view.slot.getByRole("button", { name: "Visible machines: All machines" }), {
         key: "ArrowDown",
       });
-      fireEvent.click(screen.getByRole("option", { name: "Studio" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Only Studio" }));
 
       assert.deepEqual(rowIds(view.slot), ["studio"]);
       assert.ok(view.slot.getByRole("button", { name: "One project" }));
@@ -1828,9 +2366,20 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         actions: currentActions,
       };
       mount(host, { activeThreadId: "a" });
-      settleThread("a");
+      act(() => settleThread("a"));
       assert.deepEqual(currentActions.open.mock.calls, [["b"]]);
       assert.deepEqual(currentActions.archive.mock.calls, [["a"]]);
+    });
+
+    it("never runs bb's Archive on a thread that is already settled", () => {
+      // An archived thread's Archive entry is Unarchive, so a settle from the
+      // palette on a Settled row must leave it where it is.
+      const currentActions = actions();
+      const host = { ...hostState([thread("a"), settledThread("old")]), actions: currentActions };
+      mount(host, { activeThreadId: "old" });
+      act(() => settleThread("old"));
+      assert.equal(currentActions.archive.mock.calls.length, 0);
+      assert.equal(currentActions.open.mock.calls.length, 0);
     });
 
     it("settles against reordered rows while the selected row remains memoized", () => {
@@ -1945,12 +2494,14 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       });
       view.updateInbox({ onNavigate });
       assert.equal(rowBodyRender.mock.calls.length, 0);
+      // Every shelf opens through bb's navigation, which applies its own split
+      // rules, archived threads included.
       fireEvent.click(row(view.slot, "settled"), { ctrlKey: true });
-      assert.deepEqual(toThread.mock.calls, [["settled"]]);
-      assert.equal(currentActions.open.mock.calls.length, 0);
+      assert.deepEqual(toThread.mock.calls, [["settled", { split: true }]]);
       assert.equal(onNavigate.mock.calls.length, 1);
       fireEvent.click(row(view.slot, "snoozed"));
-      assert.deepEqual(currentActions.open.mock.calls, [["snoozed", { split: false }]]);
+      assert.deepEqual(toThread.mock.calls[1], ["snoozed"]);
+      assert.equal(currentActions.open.mock.calls.length, 0);
       assert.equal(onNavigate.mock.calls.length, 2);
       fireEvent.click(rowButton(view.slot, "snoozed", "Wake now"));
       fireEvent.click(rowButton(view.slot, "settled", "Un-settle"));
@@ -2006,9 +2557,9 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
             "Settle",
             "Snooze until tomorrow",
             ...(!isCompactViewport ? ["Open in split"] : []),
-            "Copy thread link",
-            "Mark unread",
+            "Copy link",
             "Pin",
+            "Mark unread",
             "Rename",
             "Delete",
           ],
@@ -2024,12 +2575,10 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         fireEvent.click(screen.getByRole("menuitem", { name: "Mark unread" }));
         assert.deepEqual(currentActions.setRead.mock.calls, [["a", false]]);
 
-        const writeText = mock(async (_text: string) => {});
-        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
         await openMenu(row(view.slot, "a"), isCompactViewport);
-        fireEvent.click(screen.getByRole("menuitem", { name: "Copy thread link" }));
+        fireEvent.click(screen.getByRole("menuitem", { name: "Copy link" }));
         await act(async () => {});
-        assert.deepEqual(writeText.mock.calls, [["http://localhost/projects/one/threads/a"]]);
+        assert.deepEqual(currentActions.copyLink.mock.calls, [["a"]]);
 
         await openMenu(row(view.slot, "a"), isCompactViewport);
         fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
@@ -2040,7 +2589,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
           );
         }
         const title = await screen.findByRole("textbox", { name: "Thread name" });
-        await waitFor(() => assert.equal(document.activeElement, title));
+        await waitFor(() => assert.ok(document.activeElement === title));
         fireEvent.change(title, { target: { value: "  New title  " } });
         if (isCompactViewport) await holdInRenameInput(title, "  New title  ");
         fireEvent.keyDown(title, { key: "Enter" });
@@ -2063,6 +2612,57 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         fireEvent.click(screen.getByRole("menuitem", { name: "Mark read" }));
         assert.deepEqual(currentActions.setRead.mock.calls, [["a", true]]);
         await act(async () => {});
+      },
+    );
+
+    it.each([false, true])(
+      "lists another plugin's choice action and runs the pick with mobile=%s",
+      async (isCompactViewport) => {
+        const currentActions = actions();
+        const host = {
+          ...hostState([thread("a"), thread("b")]),
+          actions: currentActions,
+          notifications: { a: "all" },
+        };
+        const view = mount(host, { activeThreadId: "b", isCompactViewport });
+        await openMenu(row(view.slot, "a"), isCompactViewport);
+        // It joins bb's state group, after Pin and Mark unread, and its current
+        // value is read out with its name.
+        const names = screen
+          .getAllByRole("menuitem")
+          .map((item) => item.getAttribute("aria-label") ?? item.textContent);
+        assert.equal(
+          names.indexOf("Notifications, All activity"),
+          names.indexOf("Mark unread") + 1,
+        );
+        const trigger = screen.getByRole("menuitem", { name: "Notifications, All activity" });
+        if (isCompactViewport) {
+          // The phone sheet swaps to the choice list in place, with Back.
+          fireEvent.click(trigger);
+          await act(async () => {});
+          assert.deepEqual(
+            screen.getAllByRole("menuitem").map((item) => item.textContent),
+            ["Back", "All activity", "Muted"],
+          );
+          fireEvent.click(screen.getByRole("menuitem", { name: "Back" }));
+          await act(async () => {});
+          fireEvent.click(screen.getByRole("menuitem", { name: "Notifications, All activity" }));
+          await act(async () => {});
+        } else {
+          // A submenu off its row, on the same material as the menu.
+          fireEvent.click(trigger);
+          const submenu = await screen.findByRole("menu", { name: "Notifications" });
+          assert.equal(submenu.style.background, "transparent");
+          assert.match(submenu.firstElementChild?.className ?? "", /backdrop-blur-xl/);
+        }
+        assert.ok(screen.getByText("Children follow their parent."));
+        assert.equal(
+          screen.getByRole("menuitem", { name: "All activity" }).getAttribute("aria-current"),
+          "true",
+        );
+        fireEvent.click(screen.getByRole("menuitem", { name: "Muted" }));
+        await act(async () => {});
+        assert.deepEqual(currentActions.setNotifications.mock.calls, [["a", "muted"]]);
       },
     );
 
@@ -2092,7 +2692,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
           );
         }
         const title = await screen.findByRole("textbox", { name: "Thread name" });
-        await waitFor(() => assert.equal(document.activeElement, title));
+        await waitFor(() => assert.ok(document.activeElement === title));
         fireEvent.change(title, { target: { value: "Unsaved title" } });
         if (isCompactViewport) await holdInRenameInput(title, "Unsaved title");
         fireEvent.keyDown(title, { key: "Escape" });
@@ -2199,6 +2799,29 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         ["a", "Renamed"],
         ["a", "Renamed"],
       ]);
+    });
+
+    // One rename session for the list: each row subscribes only to whether it
+    // is the row being renamed.
+    it("redraws no row while typing, and only the two rows a new editor moves between", async () => {
+      const currentActions = actions();
+      const view = mount({
+        ...hostState([thread("a"), thread("b"), thread("c")]),
+        actions: currentActions,
+      });
+      fireEvent.doubleClick(view.slot.getByRole("link", { name: "a" }));
+      const title = await screen.findByRole("textbox", { name: "Thread name" });
+      rowBodyRender.mockClear();
+      fireEvent.change(title, { target: { value: "Renamed" } });
+      assert.equal(rowBodyRender.mock.calls.length, 0);
+      await act(async () => {
+        fireEvent.doubleClick(view.slot.getByRole("link", { name: "b" }));
+      });
+      // The open editor saves before another row's opens.
+      assert.deepEqual(currentActions.rename.mock.calls, [["a", "Renamed"]]);
+      const editor = await screen.findByRole("textbox", { name: "Thread name" });
+      assert.equal((editor as HTMLInputElement).value, "b");
+      assert.equal(rowBodyRender.mock.calls.length, 2);
     });
 
     it("keeps the editor and its draft when the thread moves to another shelf", async () => {

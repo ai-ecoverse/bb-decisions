@@ -5,7 +5,7 @@ import {
   useRpc,
   useSettings,
 } from "@get-bb/plugin-sdk/app";
-import type { gtdSidebarRpcContract } from "../server";
+import type { gtdSidebarRpcContract } from "../lib/rpc-contract";
 import { WEBHOOK_TUNNEL_CHANNEL } from "../lib/channels";
 import { WEBHOOK_TUNNEL_STATUS_OFF, type WebhookTunnelStatus } from "../lib/webhook-tunnel-status";
 

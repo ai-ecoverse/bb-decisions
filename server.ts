@@ -6,19 +6,13 @@
 // understands. Here, uninstalling the plugin removes this database with it —
 // see `lib/warm-start.ts` for the browser-side copy of the same rows, which is
 // the one part it does not take.
-import {
-  cliCommand,
-  defineCli,
-  defineRpcContract,
-  PluginCliError,
-  type BbPluginApi,
-} from "@get-bb/plugin-sdk";
+import { cliCommand, defineCli, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { createHash, randomBytes } from "node:crypto";
-import { z } from "zod";
 // Relative, not the `@/` alias the frontend uses: bb loads this file directly
 // as a path source, so nothing rewrites tsconfig paths for it.
 import { formatWakeTime, parseArchivedThreadIds } from "./lib/lifecycle.ts";
 import { gtdSidebarHostContract } from "./lib/host-contract.ts";
+import { createMachineVisibilityStore } from "./lib/machine-visibility-store.ts";
 import { createCollapsedThreadsStore } from "./lib/collapsed-threads.ts";
 import { createThreadNester } from "./lib/nest-thread.ts";
 import { threadFamilyIds } from "./lib/thread-family.ts";
@@ -47,7 +41,7 @@ import {
   selfSnoozeWake,
   type SelfSnoozeInput,
 } from "./lib/self-snooze.ts";
-import { instructionFiles } from "@bb-kit/core/instructions";
+import { instructionFiles } from "@bb-plugins/instructions";
 import {
   createGhRunner,
   githubGraphql,
@@ -78,7 +72,7 @@ import {
 import { resolveThreadPullRequests } from "./lib/pr-index-run.ts";
 import { createCoalescer } from "./lib/coalesce.ts";
 import { upsertBrowserTab, type InAppBrowserTab } from "./lib/open-in-app-browser.ts";
-import { LIFECYCLE_CHANNEL, PR_INDEX_CHANNEL, WEBHOOK_TUNNEL_CHANNEL } from "./lib/channels.ts";
+import { PR_INDEX_CHANNEL, WEBHOOK_TUNNEL_CHANNEL } from "./lib/channels.ts";
 import { ensureGithubRepoHook } from "./lib/github-hooks.ts";
 import {
   parseRepoFromPayload,
@@ -95,6 +89,8 @@ import {
   type WebhookTunnelStatus,
 } from "./lib/github-webhook-tunnel.ts";
 import { RETIRED_PROJECT_MIGRATIONS } from "./lib/retired-project-migrations.ts";
+import { GTD_TAGS, gtdSidebarRpcContract } from "./lib/rpc-contract.ts";
+import { GITHUB_PR_STATUS_PLUGIN_ID, githubPrStatusContract } from "./lib/pull-requests.ts";
 
 const baseMigrations = [
   `CREATE TABLE IF NOT EXISTS thread_lifecycle (
@@ -261,7 +257,6 @@ interface LifecycleDbRow {
   archived_thread_ids: string | null;
 }
 
-const threadIdSchema = z.object({ threadId: z.string().trim().min(1) });
 /** The skill this plugin ships; a `configure` result must keep listing it. */
 const GTD_SKILL = "configure-gtd-naming";
 /** The host's 5 s limit on `but status`, plus the trip to and from the machine. */
@@ -292,268 +287,13 @@ function asPersistedBrowserTab(
   };
 }
 
-export const gtdSidebarRpcContract = defineRpcContract({
-  listNamingThreads: {
-    input: z.object({}),
-    output: z.array(z.string()),
-  },
-  listEnvironmentBranches: {
-    input: z.object({ environmentIds: z.array(z.string().trim().min(1)).max(100) }),
-    output: z.object({
-      environments: z.array(
-        z.object({
-          environmentId: z.string(),
-          label: z.string(),
-          branchNames: z.array(z.string().trim().min(1)).max(16).default([]),
-        }),
-      ),
-    }),
-  },
-  listProviders: {
-    input: z.object({}),
-    output: z.object({
-      providers: z.array(
-        z.object({
-          id: z.string(),
-          displayName: z.string(),
-          logoUrl: z.string().nullable(),
-        }),
-      ),
-    }),
-  },
-  listLifecycle: {
-    input: z.object({}),
-    output: z.object({
-      rows: z.array(
-        z.object({
-          threadId: z.string(),
-          settledAt: z.number().nullable(),
-          snoozedUntil: z.number().nullable(),
-          snoozedAt: z.number().nullable(),
-        }),
-      ),
-      // What the one-click snooze would do, sent alongside the rows so a card
-      // can label its own button without a round trip per hover. The button
-      // still asks the server to decide when clicked — this is the same
-      // `planQuickSnooze` run on the same inputs, so the label and the act
-      // agree, and a stale copy costs a wrong word rather than a wrong wake.
-      backoff: z.array(
-        z.object({
-          threadId: z.string(),
-          ladderStep: z.number(),
-          snoozedAt: z.number(),
-        }),
-      ),
-      /** Project ids the weekend shift applies to. */
-      weekdayOnlyProjectIds: z.array(z.string()),
-    }),
-  },
-  // The settled shelf's own rows. bb's sidebar view is built from queries
-  // pinned to `archived: false`, so a settled — and therefore archived —
-  // thread never reaches the frontend through the host. It comes through here
-  // instead, and only for the last day: see `SETTLED_WINDOW_MS`. Fields are
-  // deliberately loose (`status`, `originKind` as plain strings) so a new bb
-  // value degrades in the mapper rather than failing output validation and
-  // blanking the shelf.
-  listSettledThreads: {
-    input: z.object({}),
-    output: z.object({
-      threads: z.array(
-        z.object({
-          id: z.string(),
-          settledAt: z.number(),
-          projectId: z.string(),
-          title: z.string().nullable(),
-          titleFallback: z.string().nullable(),
-          parentThreadId: z.string().nullable(),
-          sectionId: z.string().nullable(),
-          originKind: z.string().nullable(),
-          originPluginId: z.string().nullable(),
-          providerId: z.string(),
-          status: z.string(),
-          hasPendingInteraction: z.boolean(),
-          isPinned: z.boolean(),
-          activity: z.object({
-            workflows: z.number(),
-            backgroundAgents: z.number(),
-            backgroundCommands: z.number(),
-            planMode: z.number(),
-            goals: z.number(),
-          }),
-          createdAt: z.number(),
-          updatedAt: z.number(),
-          lastReadAt: z.number().nullable(),
-          latestAttentionAt: z.number(),
-        }),
-      ),
-    }),
-  },
-  listPinnedOrder: {
-    input: z.object({}),
-    output: z.object({
-      pins: z.array(
-        z.object({
-          threadId: z.string(),
-          pinSortKey: z.string().nullable(),
-        }),
-      ),
-    }),
-  },
-  listCollapsedThreads: {
-    input: z.object({}),
-    output: z.object({ threadIds: z.array(z.string()) }),
-  },
-  toggleCollapsedThread: {
-    input: threadIdSchema,
-    output: z.object({ threadIds: z.array(z.string()) }),
-  },
-  settle: { input: threadIdSchema, output: z.object({ ok: z.boolean() }) },
-  unsettle: { input: threadIdSchema, output: z.object({ ok: z.boolean() }) },
-  snooze: {
-    input: z.object({
-      threadId: z.string().trim().min(1),
-      // Absolute wake time, so a snooze means the same thing on every device.
-      snoozedUntil: z.number().int().positive(),
-      // Optional. The hourly GitHub watch uses it so the first poll does not
-      // have to call `gh pr view` for a thread the card already identified.
-      pullRequestUrl: z.string().url().optional(),
-    }),
-    output: z.object({ ok: z.boolean() }),
-  },
-  unsnooze: { input: threadIdSchema, output: z.object({ ok: z.boolean() }) },
-  // The one-click snooze. Unlike `snooze` it carries no wake time: the whole
-  // point is that the server picks one, from this thread's ladder position and
-  // its project's working rhythm. The preset menu keeps using `snooze`, which
-  // stays literal.
-  quickSnooze: {
-    input: z.object({
-      threadId: z.string().trim().min(1),
-      projectId: z.string().trim().min(1),
-      pullRequestUrl: z.string().url().optional(),
-    }),
-    output: z.object({
-      snoozedUntil: z.number(),
-      ladderStep: z.number(),
-      ladderDays: z.number(),
-      shiftedOffWeekend: z.boolean(),
-    }),
-  },
-  listThreadPullRequests: {
-    input: z
-      .object({
-        threads: z
-          .array(
-            z
-              .object({
-                threadId: z.string().trim().min(1),
-                environmentId: z.string().trim().min(1).nullable(),
-                branchName: z.string().nullable(),
-                branchNames: z.array(z.string().trim().min(1)).max(8).optional(),
-                title: z.string(),
-              })
-              .strict(),
-          )
-          .max(100),
-      })
-      .strict(),
-    output: z.object({
-      pullRequests: z.array(
-        z.object({
-          threadId: z.string(),
-          number: z.number().int().positive(),
-          title: z.string(),
-          url: z.string(),
-          state: z.string(),
-          attention: z.string(),
-          source: z.enum(["rest", "cache", "title"]),
-        }),
-      ),
-    }),
-  },
-  logPrDebug: {
-    input: z
-      .object({
-        threadId: z.string().trim().min(1),
-        environmentId: z.string().nullable(),
-        isLoading: z.boolean(),
-        hasPullRequest: z.boolean(),
-        number: z.number().int().positive().nullable(),
-        state: z.string().nullable(),
-        attention: z.string().nullable(),
-      })
-      .strict(),
-    output: z.object({ ok: z.boolean() }),
-  },
-  // Persist a browser tab on the thread so the host's panel reconcile does
-  // not wipe the localStorage reveal the card writes on click.
-  openThreadBrowserTab: {
-    input: z
-      .object({
-        threadId: z.string().trim().min(1),
-        tab: z
-          .object({
-            environmentId: z.string().min(1).nullable(),
-            id: z.string().min(1),
-            kind: z.literal("browser"),
-            title: z.string().min(1).nullable(),
-            url: z.string().min(1),
-          })
-          .strict(),
-      })
-      .strict(),
-    output: z
-      .object({
-        tab: z
-          .object({
-            environmentId: z.string().min(1).nullable(),
-            id: z.string().min(1),
-            kind: z.literal("browser"),
-            title: z.string().min(1).nullable(),
-            url: z.string().min(1),
-          })
-          .strict(),
-      })
-      .strict(),
-  },
-  githubWebhookTunnelStatus: {
-    input: z.object({}).strict(),
-    output: z
-      .object({
-        enabled: z.boolean(),
-        state: z.enum(["off", "checking", "missing-cloudflared", "starting", "live", "error"]),
-        url: z.string().nullable(),
-        origin: z.string().nullable(),
-        error: z.string().nullable(),
-      })
-      .strict(),
-  },
-  reorderProject: {
-    input: z.object({
-      projectId: z.string().trim().min(1),
-      previousProjectId: z.string().nullable(),
-      nextProjectId: z.string().nullable(),
-    }),
-    output: z.discriminatedUnion("ok", [
-      z.object({ ok: z.literal(true), projectIds: z.array(z.string()) }),
-      z.object({ ok: z.literal(false) }),
-    ]),
-  },
-  /**
-   * bb's own re-parent, made by dropping one row onto another (nest) or onto
-   * a project header (`parentThreadId: null`, back to the top level). The
-   * sidebar hears the move through bb's thread feed, so nothing is published
-   * here. `reason` names the check a refused drop failed.
-   */
-  nestThread: {
-    input: z.object({
-      threadId: z.string().trim().min(1),
-      parentThreadId: z.string().trim().min(1).nullable(),
-    }),
-    output: z.object({ ok: z.boolean(), reason: z.string().optional() }),
-  },
-});
+/** How often the backend checks thread-list for folds made in bb's sidebar. */
+const FOLD_CHECK_MS = 2_000;
+/** The slowest check while thread-list keeps failing. */
+const FOLD_CHECK_MAX_MS = 30_000;
 
-export { LIFECYCLE_CHANNEL, PR_INDEX_CHANNEL, WEBHOOK_TUNNEL_CHANNEL } from "./lib/channels.ts";
+export { PR_INDEX_CHANNEL, WEBHOOK_TUNNEL_CHANNEL } from "./lib/channels.ts";
+export { gtdSidebarRpcContract } from "./lib/rpc-contract.ts";
 /** Releases are hourly news at best; the reconcile runs every ten minutes. */
 const LATEST_RELEASE_CACHE_MS = 30 * 60 * 1000;
 const WEBHOOK_SECRET_KEY = "github-webhook-secret";
@@ -643,7 +383,18 @@ export default async function plugin(bb: BbPluginApi) {
 
   const db = bb.storage.database();
   bb.storage.migrate(db, migrationsForDatabase(db));
-  const collapsedThreads = createCollapsedThreadsStore(bb.storage.kv);
+  // Every thread-list call stops when the plugin unloads, so a hung one cannot
+  // outlive it.
+  const foldsLifetime = new AbortController();
+  bb.onDispose(() => foldsLifetime.abort());
+  const collapsedThreads = createCollapsedThreadsStore(bb.sdk.plugins, {
+    defaults: bb.storage.kv,
+    signal: foldsLifetime.signal,
+    // Whichever call saw the change, a window's fold or the check below,
+    // every window re-reads.
+    onChange: () => bb.rpc.experimental_invalidate([GTD_TAGS.collapsed]),
+  });
+  const machineVisibility = createMachineVisibilityStore(bb.storage.kv);
   /** Agent snoozes made mid-turn, by thread, with the family ids they cover. */
   const pendingSelfSnoozes = new Map<string, readonly string[]>();
 
@@ -1034,7 +785,7 @@ export default async function plugin(bb: BbPluginApi) {
       row.snoozedAt,
       row.archivedThreadIds.length === 0 ? null : JSON.stringify(row.archivedThreadIds),
     );
-    bb.realtime.publish(LIFECYCLE_CHANNEL, { kind: "lifecycle", threadId: row.threadId });
+    bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
   };
 
   const clear = (threadId: string): void => {
@@ -1042,7 +793,7 @@ export default async function plugin(bb: BbPluginApi) {
       .prepare(`DELETE FROM thread_lifecycle WHERE thread_id = ?`)
       .run(threadId).changes;
     db.prepare(`DELETE FROM snoozed_pr_watch WHERE thread_id = ?`).run(threadId);
-    if (changes > 0) bb.realtime.publish(LIFECYCLE_CHANNEL, { kind: "lifecycle", threadId });
+    if (changes > 0) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
   };
 
   interface BackoffRow {
@@ -1094,7 +845,7 @@ export default async function plugin(bb: BbPluginApi) {
     const changes = db
       .prepare(`DELETE FROM thread_snooze_backoff WHERE thread_id = ?`)
       .run(threadId).changes;
-    if (changes > 0) bb.realtime.publish(LIFECYCLE_CHANNEL, { threadId });
+    if (changes > 0) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
   };
 
   const readWatchRow = (threadId: string) =>
@@ -1250,6 +1001,7 @@ export default async function plugin(bb: BbPluginApi) {
       }
     }
 
+    const weekdayOnlyBefore = readWeekdayOnlyProjectIds().sort().join("\u0000");
     let weekdayOnly = 0;
     for (const [projectId, stamps] of turnsByProject) {
       const rhythm = classifyProjectRhythm(stamps, now);
@@ -1282,8 +1034,10 @@ export default async function plugin(bb: BbPluginApi) {
         `weekday-only, from ${recent.length} threads` +
         `${unreadable > 0 ? ` (${unreadable} unreadable)` : ""}`,
     );
-    // The verdict changes what the snooze buttons promise, so say so.
-    bb.realtime.publish(LIFECYCLE_CHANNEL, { threadId: null });
+    // A changed verdict changes what the snooze buttons promise, so say so.
+    if (readWeekdayOnlyProjectIds().sort().join("\u0000") !== weekdayOnlyBefore) {
+      bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+    }
   };
 
   const rememberPullRequestUrl = (threadId: string, url: string | undefined): void => {
@@ -1398,11 +1152,13 @@ export default async function plugin(bb: BbPluginApi) {
       ARCHIVED_PAGE_SIZE,
     );
 
+  // A snooze RPC refreshes every window through its contract's `invalidates`;
+  // other callers (the agent's own snooze, a GitHub wake) ask for it here.
   const writeFamilySnooze = (
-    rootId: string,
     ids: readonly string[],
     snoozedUntil: number,
     snoozedAt: number,
+    { invalidate }: { invalidate: boolean },
   ): void => {
     const upsert = db.prepare(
       `INSERT INTO thread_lifecycle
@@ -1417,10 +1173,13 @@ export default async function plugin(bb: BbPluginApi) {
     db.transaction(() => {
       for (const id of ids) upsert.run(id, snoozedUntil, snoozedAt);
     })();
-    bb.realtime.publish(LIFECYCLE_CHANNEL, { kind: "lifecycle", threadId: rootId });
+    if (invalidate) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
   };
 
-  const clearFamilySnooze = (rootId: string, ids: readonly string[]): void => {
+  const clearFamilySnooze = (
+    ids: readonly string[],
+    { invalidate }: { invalidate: boolean },
+  ): void => {
     const deleteLifecycle = db.prepare(`DELETE FROM thread_lifecycle WHERE thread_id = ?`);
     const deleteWatch = db.prepare(`DELETE FROM snoozed_pr_watch WHERE thread_id = ?`);
     db.transaction(() => {
@@ -1429,7 +1188,7 @@ export default async function plugin(bb: BbPluginApi) {
         deleteWatch.run(id);
       }
     })();
-    bb.realtime.publish(LIFECYCLE_CHANNEL, { kind: "lifecycle", threadId: rootId });
+    if (invalidate) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
   };
 
   const wakeSnoozedForPullUrl = async (url: string, reason: string) => {
@@ -1568,17 +1327,27 @@ export default async function plugin(bb: BbPluginApi) {
     });
   };
 
+  // Snooze and wake run one at a time in arrival order. Each reads the family
+  // before it writes, so an Undo that follows its snooze could otherwise
+  // finish first and leave the thread parked.
+  let lifecycleWrites: Promise<unknown> = Promise.resolve();
+  const serializeLifecycle = <T>(write: () => Promise<T>): Promise<T> => {
+    const result = lifecycleWrites.then(write);
+    lifecycleWrites = result.catch(() => {});
+    return result;
+  };
+
   bb.rpc.register(gtdSidebarRpcContract, {
     listNamingThreads: threadNamer.listNamingThreads,
-    async listCollapsedThreads() {
-      return { threadIds: await collapsedThreads.list() };
+    listMachineVisibility: async () => ({ hiddenMachineIds: await machineVisibility.read() }),
+    changeMachineVisibility: async (change) => ({
+      hiddenMachineIds: await machineVisibility.change(change),
+    }),
+    async listCollapsedThreads({ familyIds }) {
+      return { threadIds: await collapsedThreads.list(familyIds) };
     },
-    async toggleCollapsedThread({ threadId }) {
-      const threadIds = await collapsedThreads.toggle(threadId);
-      // Every other window re-reads the list; the one that toggled already
-      // folded the row and applies this answer.
-      bb.realtime.publish(LIFECYCLE_CHANNEL, { kind: "collapsed" });
-      return { threadIds };
+    async setThreadCollapsed({ threadId, collapsed }) {
+      return { threadIds: await collapsedThreads.set(threadId, collapsed) };
     },
     async listEnvironmentBranches({ environmentIds }) {
       if (!(await pluginSettings.get()).gitButlerBranches) return { environments: [] };
@@ -1945,62 +1714,67 @@ export default async function plugin(bb: BbPluginApi) {
       clear(threadId);
       return { ok: true };
     },
-    async snooze({ threadId, snoozedUntil, pullRequestUrl }) {
-      const now = Date.now();
-      // Snoozing a settled thread takes the archive back first: a snoozed row
-      // is not on the settled shelf, so the thread has nowhere to be drawn
-      // until bb reports it again.
-      await unarchiveThreads(archivedIdsFor(threadId));
-      const ids = await familyIds(threadId);
-      writeFamilySnooze(threadId, ids, snoozedUntil, now);
-      rememberPullRequestUrl(threadId, pullRequestUrl);
-      // Recorded, but it does not move the ladder. A preset is a wake time you
-      // chose deliberately, so it is evidence about this thread rather than
-      // evidence that the button's guess keeps missing.
-      for (const id of ids) {
-        recordSnoozeHistory({
-          threadId: id,
-          snoozedAt: now,
-          snoozedUntil,
-          ladderStep: -1,
-          kind: "preset",
-        });
-      }
-      return { ok: true };
-    },
-    async quickSnooze({ threadId, projectId, pullRequestUrl }) {
-      const now = Date.now();
-      const plan = await planAdaptiveSnooze(threadId, projectId, now);
+    // The contract's `invalidates` refreshes every window's lifecycle read.
+    snooze: ({ threadId, snoozedUntil, pullRequestUrl }) =>
+      serializeLifecycle(async () => {
+        const now = Date.now();
+        // Snoozing a settled thread takes the archive back first: a snoozed row
+        // is not on the settled shelf, so the thread has nowhere to be drawn
+        // until bb reports it again.
+        await unarchiveThreads(archivedIdsFor(threadId));
+        const ids = await familyIds(threadId);
+        writeFamilySnooze(ids, snoozedUntil, now, { invalidate: false });
+        rememberPullRequestUrl(threadId, pullRequestUrl);
+        // Recorded, but it does not move the ladder. A preset is a wake time you
+        // chose deliberately, so it is evidence about this thread rather than
+        // evidence that the button's guess keeps missing.
+        for (const id of ids) {
+          recordSnoozeHistory({
+            threadId: id,
+            snoozedAt: now,
+            snoozedUntil,
+            ladderStep: -1,
+            kind: "preset",
+          });
+        }
+        return { ok: true, rows: readAll() };
+      }),
+    quickSnooze: ({ threadId, projectId, pullRequestUrl }) =>
+      serializeLifecycle(async () => {
+        const now = Date.now();
+        const plan = await planAdaptiveSnooze(threadId, projectId, now);
 
-      await unarchiveThreads(archivedIdsFor(threadId));
-      const ids = await familyIds(threadId);
-      writeFamilySnooze(threadId, ids, plan.snoozedUntil, now);
-      rememberPullRequestUrl(threadId, pullRequestUrl);
-      for (const id of ids) {
-        writeBackoff(id, plan.step, now);
-        recordSnoozeHistory({
-          threadId: id,
-          snoozedAt: now,
+        await unarchiveThreads(archivedIdsFor(threadId));
+        const ids = await familyIds(threadId);
+        writeFamilySnooze(ids, plan.snoozedUntil, now, { invalidate: false });
+        rememberPullRequestUrl(threadId, pullRequestUrl);
+        for (const id of ids) {
+          writeBackoff(id, plan.step, now);
+          recordSnoozeHistory({
+            threadId: id,
+            snoozedAt: now,
+            snoozedUntil: plan.snoozedUntil,
+            ladderStep: plan.step,
+            kind: "quick",
+          });
+        }
+        bb.log.info(
+          `quick snooze ${threadId} step=${plan.step} days=${plan.ladderDays}` +
+            `${plan.shiftedOffWeekend ? " shifted-off-weekend" : ""}${plan.reset ? " reset" : ""}`,
+        );
+        return {
           snoozedUntil: plan.snoozedUntil,
           ladderStep: plan.step,
-          kind: "quick",
-        });
-      }
-      bb.log.info(
-        `quick snooze ${threadId} step=${plan.step} days=${plan.ladderDays}` +
-          `${plan.shiftedOffWeekend ? " shifted-off-weekend" : ""}${plan.reset ? " reset" : ""}`,
-      );
-      return {
-        snoozedUntil: plan.snoozedUntil,
-        ladderStep: plan.step,
-        ladderDays: plan.ladderDays,
-        shiftedOffWeekend: plan.shiftedOffWeekend,
-      };
-    },
-    async unsnooze({ threadId }) {
-      clearFamilySnooze(threadId, await familyIds(threadId));
-      return { ok: true };
-    },
+          ladderDays: plan.ladderDays,
+          shiftedOffWeekend: plan.shiftedOffWeekend,
+          rows: readAll(),
+        };
+      }),
+    unsnooze: ({ threadId }) =>
+      serializeLifecycle(async () => {
+        clearFamilySnooze(await familyIds(threadId), { invalidate: false });
+        return { ok: true, rows: readAll() };
+      }),
     async logPrDebug(payload) {
       const env = payload.environmentId ?? "none";
       if (payload.hasPullRequest) {
@@ -2073,12 +1847,14 @@ export default async function plugin(bb: BbPluginApi) {
 
   // A deleted thread must not leave a row behind that would park a future
   // thread reusing the id, and stale rows accumulate otherwise.
-  bb.events.on("thread.deleted", ({ thread }) => {
+  bb.events.on("thread.deleted", async ({ thread }) => {
     clear(thread.id);
-    void collapsedThreads
-      .forget(thread.id)
-      .catch((error: unknown) => bb.log.warn(`forget fold ${thread.id} failed: ${String(error)}`));
     pendingSelfSnoozes.delete(thread.id);
+    try {
+      await collapsedThreads.remove(thread.id);
+    } catch (error) {
+      bb.log.warn(`cannot remove deleted thread fold: ${String(error)}`);
+    }
   });
 
   // Agents snooze their own thread. The tool is offered only while the
@@ -2109,7 +1885,7 @@ export default async function plugin(bb: BbPluginApi) {
       wake.kind === "adaptive" ? await planAdaptiveSnooze(threadId, projectId, now) : null;
     const snoozedUntil = plan?.snoozedUntil ?? (wake.kind === "at" ? wake.snoozedUntil : now);
     const ids = await familyIds(threadId);
-    writeFamilySnooze(threadId, ids, snoozedUntil, now);
+    writeFamilySnooze(ids, snoozedUntil, now, { invalidate: true });
     rememberPullRequestUrl(threadId, input.pullRequestUrl);
     for (const id of ids) {
       if (plan !== null) writeBackoff(id, plan.step, now);
@@ -2167,26 +1943,45 @@ export default async function plugin(bb: BbPluginApi) {
     db.transaction(() => {
       for (const id of ids) restart.run(startsAt, id);
     })();
-    bb.realtime.publish(LIFECYCLE_CHANNEL, { kind: "lifecycle", threadId: thread.id });
+    bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
   });
 
-  // One native feed routes pin and archive changes to only the client list
-  // that owns them. A snooze, pin, archive, or fold no longer fans out across
-  // every lifecycle-backed RPC in every open window.
-  bb.onDispose(
-    bb.sdk.subscribe({
-      event: "thread:changed",
-      callback: (event) => {
-        if (event.id === undefined) return;
-        if (event.changes.includes("pin-state-changed")) {
-          bb.realtime.publish(LIFECYCLE_CHANNEL, { kind: "pin", threadId: event.id });
-        }
-        if (event.changes.includes("archived-changed")) {
-          bb.realtime.publish(LIFECYCLE_CHANNEL, { kind: "archive", threadId: event.id });
-        }
-      },
-    }),
-  );
+  // thread-list publishes its own `preferences` channel. SDK 0.6.75 still
+  // subscribes only to the current plugin's signals (`useRealtime` takes no
+  // plugin id, and `bb.realtime` only publishes), thread-list's
+  // `listPreferences` declares no tags a cross-plugin query could refresh
+  // on, and `collapsedThreads` is not one of bb's synced UI preferences. So
+  // check on the server rather than adding WAN polling in every window; the
+  // store invalidates the fold read when something changed.
+  // Checks never overlap. While thread-list cannot answer (turned off, missing,
+  // or hung) they back off to 30 s, and only the outage and the recovery log.
+  let foldTimer: ReturnType<typeof setTimeout> | undefined;
+  let foldCheckDelay = FOLD_CHECK_MS;
+  let foldsUnreadable = false;
+  const checkFolds = async () => {
+    try {
+      await collapsedThreads.read();
+      if (foldsUnreadable) bb.log.info("thread-list folds are readable again");
+      foldsUnreadable = false;
+      foldCheckDelay = FOLD_CHECK_MS;
+    } catch (error) {
+      if (foldsLifetime.signal.aborted) return;
+      if (!foldsUnreadable) {
+        bb.log.warn(
+          `cannot read thread-list folds, checking less often until it answers: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+      foldsUnreadable = true;
+      foldCheckDelay = Math.min(foldCheckDelay * 2, FOLD_CHECK_MAX_MS);
+    }
+    if (foldsLifetime.signal.aborted) return;
+    foldTimer = setTimeout(() => void checkFolds(), foldCheckDelay);
+    foldTimer.unref?.();
+  };
+  void checkFolds();
+  bb.onDispose(() => clearTimeout(foldTimer));
 
   subscribeToThreadNaming(bb, threadNamer);
 
@@ -2330,11 +2125,17 @@ export default async function plugin(bb: BbPluginApi) {
       resolvePrUrl: async (threadId) => {
         const thread = await bb.sdk.threads.get({ threadId });
         if (thread.environmentId === null) return null;
-        const pullRequest = await bb.sdk.environments.pullRequest({
-          environmentId: thread.environmentId,
+        // GitHub PR Status owns pull request data since bb 0.47.
+        const environmentId = thread.environmentId;
+        const result = await bb.sdk.plugins.callRpc({
+          pluginId: GITHUB_PR_STATUS_PLUGIN_ID,
+          method: "pullRequests",
+          input: { keys: [environmentId] },
+          outputSchema: githubPrStatusContract.pullRequests.output,
+          signal: shutdown.signal,
         });
-        if (pullRequest.outcome !== "available") return null;
-        return pullRequest.pullRequest.url;
+        const pullRequest = result[environmentId];
+        return pullRequest?.outcome === "available" ? pullRequest.pullRequest.url : null;
       },
       wakeThread: async (threadId, snapshot, changes) => {
         await unsnoozeThenSend(threadId, async () => {

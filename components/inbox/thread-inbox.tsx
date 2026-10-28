@@ -1,17 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import {
   experimental_useProviders as useProviders,
-  experimental_useSidebarThreadActions as useSidebarThreadActions,
+  experimental_useRpcQuery as useRpcQuery,
   experimental_useSidebarThreads as useSidebarThreads,
   useBbNavigate,
-  useRpc,
   useSdk,
   useSettings,
   type PluginSidebarThread,
-  type PluginSidebarThreadActions,
+  type PluginThreadActionTarget,
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
@@ -21,8 +20,9 @@ import { Select, SelectContent, SelectItem, SelectValue } from "../ui/select";
 import { ThreadCard } from "./thread-card";
 import { SlimRow } from "./slim-row";
 import type { ActiveThreadShelf, RowCommand } from "./thread-actions";
-import type { gtdSidebarRpcContract } from "../../server";
+import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
 import { useCollapsedThreads } from "../../hooks/use-collapsed-threads";
+import { useMachineVisibility } from "../../hooks/use-machine-visibility";
 import { useNamingThreads } from "../../hooks/use-naming-threads";
 import {
   useSidebarDrag,
@@ -31,9 +31,12 @@ import {
 } from "../../hooks/use-nest-drag";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import { useLifecycle, type LifecycleApi } from "../../hooks/use-lifecycle";
+import { useHiddenWorkerActivity } from "../../hooks/use-hidden-worker-activity";
 import { useSettledArchivePaging, useUnsettle } from "../../hooks/use-settled-threads";
 import { useCommittedEvent } from "../../hooks/use-committed-event";
 import { forgetSidebarActions, publishSidebarActions } from "../../lib/sidebar-actions-bridge";
+import { toThreadActionTarget } from "../../lib/thread-action-target";
+import { usePendingArchives } from "./pending-archives";
 import { TRAILING_GLYPH_BOX_CLASS } from "./status-slot";
 import { archiveAsksFirst, filterByProject, nextThreadIdAfterSettle } from "../../lib/inbox";
 import {
@@ -62,9 +65,10 @@ import { isShelvedThread } from "../../lib/settled-threads";
 import { retainUnchangedThreads } from "../../lib/stable-threads";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { useBackgroundCommandAges } from "../../hooks/use-background-command-ages";
-import { gitButlerLabelsMatch, resolveSidebarBranchLabel } from "../../lib/gitbutler";
-import { filterByMachine, sidebarMachines } from "../../lib/machines";
-import { MachineScopePicker, ScopeTrigger, scopeItemClassName } from "./machine-scope-picker";
+import { useRetained } from "../../hooks/use-retained";
+import { resolveSidebarBranchLabel } from "../../lib/gitbutler";
+import { filterHiddenMachines, sidebarMachines } from "../../lib/machines";
+import { MachineVisibilityPicker, ScopeTrigger, scopeItemClassName } from "./machine-scope-picker";
 import { MachineAppearanceProvider } from "./machine-appearance";
 import { RenameProvider } from "./inline-rename";
 import { CompactViewportOverrideProvider } from "../ui/hooks/use-compact-viewport";
@@ -94,14 +98,18 @@ const MOBILE_SCROLL_FADE_STYLE: CSSProperties = {
 };
 
 export function ThreadInbox(props: PluginThreadListProps) {
-  // One subscription to bb's actions for the whole list; rows never take one.
-  const threadActions = useSidebarThreadActions();
+  const sdk = useSdk();
+  // bb's silent title write, the one its own inline rename makes.
+  const renameThread = useCallback(
+    (threadId: string, title: string) => sdk.threads.update({ threadId, title }),
+    [sdk],
+  );
   // bb's slot prop, not a media query, decides compact for the vendored
   // registry hooks, so the rename editor and the rows agree.
   return (
     <CompactViewportOverrideProvider isCompactViewport={props.isCompactViewport}>
-      <RenameProvider renameThread={threadActions.rename}>
-        <InboxList {...props} threadActions={threadActions} />
+      <RenameProvider renameThread={renameThread}>
+        <InboxList {...props} />
       </RenameProvider>
     </CompactViewportOverrideProvider>
   );
@@ -112,13 +120,14 @@ function InboxList({
   isCompactViewport,
   onNavigate,
   searchQuery,
-  threadActions,
-}: PluginThreadListProps & { threadActions: PluginSidebarThreadActions }) {
+}: PluginThreadListProps) {
   const sidebar = useSidebarThreads({ experimental_lifecycles: SIDEBAR_LIFECYCLES });
   const { status, projects } = sidebar;
-  const sidebarThreads = useStableThreads(useBackgroundCommandAges(sidebar.threads));
+  const sidebarThreads = useStableThreads(
+    useBackgroundCommandAges(useHiddenWorkerActivity(sidebar.threads)),
+  );
   const now = useMinuteClock();
-  const lifecycle = useLifecycle();
+  const lifecycle = useLifecycle(sidebarThreads);
   const namingThreads = useNamingThreads();
   // The cut is made against the list's own clock, so a row ages off the shelf
   // while the sidebar sits open rather than on the next unrelated refresh.
@@ -135,8 +144,11 @@ function InboxList({
     [providers],
   );
   const [scope, setScope] = useState<string>(ALL_PROJECTS);
-  const [machineScope, setMachineScope] = useState<string | null>(null);
-  const machines = sidebarMachines(threads, sidebar.experimental_hosts);
+  const machines = useMemo(
+    () => sidebarMachines(threads, sidebar.experimental_hosts),
+    [threads, sidebar.experimental_hosts],
+  );
+  const visibility = useMachineVisibility(machines);
   // Optional enhancements stay off until the SDK confirms an explicit opt-in.
   const { values: settingValues, isLoading: settingsLoading } = useSettings();
   const showProviderIcon = settingValues?.showProviderIcon === true;
@@ -166,16 +178,15 @@ function InboxList({
     threads,
     lifecycle,
     scope,
-    machineScope,
+    visibility.hiddenMachineIds,
     searchQuery,
   );
   const shelvedTotal = Object.values(shelves).reduce((total, rows) => total + rows.length, 0);
   const searching = searchQuery.trim().length > 0;
-  // A machine scope keeps its repository header even when only one repository
-  // remains. The header is the only visible repository identity on compact
-  // rows, and is useful context when scanning one machine's work.
-  const grouped =
-    repositoryGroupsEnabled && (machineScope !== null || shouldGroupByProject(shelves));
+  // An active machine filter keeps its repository header even when only one
+  // repository remains. The header is the only visible repository identity on
+  // compact rows, and is useful context when scanning one machine's work.
+  const grouped = repositoryGroupsEnabled && (visibility.active || shouldGroupByProject(shelves));
   const { isGroupCollapsed, toggleGroup } = useCollapsedGroups();
   // A dropped group draws in its new slot before bb's write lands: the order
   // the drop predicts stands in for bb's until project-order-changed
@@ -225,11 +236,13 @@ function InboxList({
   );
   // A machine scope carries into the composer, which preselects that machine
   // for the new environment when it can host one.
+  const navigate = useBbNavigate();
   const onNewThread = useCommittedEvent((projectId: string) => {
-    threadActions.openNewThread({
+    const hostId = visibility.composerHostId;
+    navigate.toCompose({
       projectId,
-      hostId: machineScope ?? undefined,
       focusPrompt: true,
+      ...(hostId === undefined ? {} : { hostId }),
     });
     onNavigate();
   });
@@ -429,6 +442,7 @@ function InboxList({
   // moves itself through the sortable's transform instead.
   const dragSource = sidebarDrag.drag.source;
   const dragGhostTitle = dragSource?.kind === "thread" ? titleFor(dragSource.threadId) : null;
+  const pendingArchives = usePendingArchives();
   const command = useRowCommands({
     activeThreadId,
     onNavigate,
@@ -436,7 +450,8 @@ function InboxList({
     unsettle,
     visibleActiveRows,
     threads: sidebar.threads,
-    threadActions,
+    archive: pendingArchives.archive,
+    pin: pendingArchives.pin,
   });
   const scrollRef = useRef<HTMLDivElement>(null);
   const focusedRow = useFocusedRow();
@@ -455,7 +470,9 @@ function InboxList({
     <MachineAppearanceProvider
       localMachineId={settingValues?.localMachineId}
       settingsLoading={settingsLoading}
+      knownMachines={sidebar.experimental_hosts}
     >
+      {pendingArchives.runners}
       <DndContext {...sidebarDrag.contextProps}>
         <div
           data-gtd-sidebar-thread-list=""
@@ -494,10 +511,10 @@ function InboxList({
                 ))}
               </SelectContent>
             </Select>
-            <MachineScopePicker
+            <MachineVisibilityPicker
               machines={machines}
-              value={machineScope}
-              onValueChange={setMachineScope}
+              visibility={visibility}
+              onChange={visibility.change}
               isCompactViewport={isCompactViewport}
             />
           </div>
@@ -516,7 +533,13 @@ function InboxList({
           >
             <InboxContent
               status={status}
-              ready={lifecycle.shelvesReady && sidebar.experimental_archived?.status !== "loading"}
+              // Until the saved machine choice loads, every machine counts as
+              // visible, so painting early would flash hidden machines' rows.
+              ready={
+                lifecycle.shelvesReady &&
+                visibility.ready &&
+                sidebar.experimental_archived?.status !== "loading"
+              }
               count={shelvedTotal}
               searchQuery={searchQuery}
             >
@@ -754,7 +777,8 @@ function useRowCommands({
   unsettle,
   visibleActiveRows,
   threads,
-  threadActions,
+  archive,
+  pin,
 }: {
   activeThreadId: PluginThreadListProps["activeThreadId"];
   onNavigate: PluginThreadListProps["onNavigate"];
@@ -765,9 +789,18 @@ function useRowCommands({
     row: VisibleInboxRow;
   }[];
   threads: readonly PluginSidebarThread[];
-  threadActions: PluginSidebarThreadActions;
+  /** bb's own Archive for one thread, confirmation included. */
+  archive: (thread: PluginThreadActionTarget) => void;
+  /** bb's own Pin, or Unpin on a pinned thread. */
+  pin: (thread: PluginThreadActionTarget) => void;
 }) {
   const navigate = useBbNavigate();
+  // bb's split placement rules, or a plain open; either one expands the
+  // thread's conversation if a side panel had collapsed it.
+  const openThread = useCommittedEvent((threadId: string, split = false) => {
+    if (split) navigate.toThread(threadId, { split: true });
+    else navigate.toThread(threadId);
+  });
   // bb's archive sends the viewer to the compose screen once the mutation
   // resolves. Route changes commit inside a React transition, so against a
   // local server that lands before the neighbour's route does and wins. The
@@ -796,8 +829,8 @@ function useRowCommands({
       return;
     }
     pendingAdvanceRef.current = null;
-    threadActions.open(pending.nextThreadId);
-  }, [activeThreadId, threads, threadActions]);
+    openThread(pending.nextThreadId);
+  }, [activeThreadId, threads, openThread]);
 
   const settle = useCommittedEvent((threadId: string) => {
     const settled = visibleActiveRows.find((entry) => entry.row.node.thread.id === threadId);
@@ -823,31 +856,26 @@ function useRowCommands({
         // A parent waits on bb's confirmation, so only the effect above
         // advances, once the archive lands. A cancel leaves the user in place.
         if (!awaitsArchive) {
-          threadActions.open(nextThreadId);
+          openThread(nextThreadId);
           onNavigate();
         }
       }
     }
-    threadActions.archive(threadId);
+    archiveIfActive(threads, threadId, archive);
   });
 
   // The palette's settle row runs this same dispatcher, and a mounted list
   // is the only place it exists.
   useEffect(() => {
-    const published = { actions: threadActions, settle };
+    const published = { settle };
     publishSidebarActions(published);
     return () => forgetSidebarActions(published);
-  }, [threadActions, settle]);
+  }, [settle]);
 
   const command = useCommittedEvent((command: RowCommand) => {
     switch (command.kind) {
       case "open":
-        if (command.shelf === "settled") navigate.toThread(command.threadId);
-        else threadActions.open(command.threadId, { split: command.split });
-        onNavigate();
-        return;
-      case "open-in-split":
-        threadActions.open(command.threadId, { split: true });
+        openThread(command.threadId, command.split);
         onNavigate();
         return;
       case "settle":
@@ -859,35 +887,54 @@ function useRowCommands({
       case "quick-snooze":
         lifecycle.quickSnooze(command.threadId, command.projectId, command.pullRequestUrl);
         return;
+      case "pin": {
+        const thread = threads.find((entry) => entry.id === command.threadId);
+        if (thread !== undefined) pin(toThreadActionTarget(thread));
+        return;
+      }
       case "restore":
         if (command.shelf === "snoozed") lifecycle.unsnooze(command.threadId);
         else unsettle(command.threadId);
-        return;
-      case "pin":
-        void threadActions.setPinned(command.threadId, command.pinned);
-        return;
-      case "set-read":
-        void threadActions.setRead(command.threadId, command.read);
-        return;
-      case "request-delete":
-        threadActions.requestDelete(command.threadId);
     }
   });
 
   return command;
 }
 
+/**
+ * Settle is bb's archive. An archived thread's Archive entry is Unarchive, so
+ * a thread already on the Settled shelf is left where it is.
+ */
+function archiveIfActive(
+  threads: readonly PluginSidebarThread[],
+  threadId: string,
+  archive: (thread: PluginThreadActionTarget) => void,
+): void {
+  const thread = threads.find((entry) => entry.id === threadId);
+  if (thread !== undefined && !thread.isArchived) archive(toThreadActionTarget(thread));
+}
+
 function useInboxTree(
   threads: readonly PluginSidebarThread[],
   lifecycle: LifecycleApi,
   scope: string,
-  machineScope: string | null,
+  hiddenMachineIds: ReadonlySet<string>,
   searchQuery: string,
 ) {
   // Folded families are bb's own preference, shared with the built-in
   // sidebar and kept across reloads. Folded project groups stay session state
   // below: bb has no per-shelf project key and its preference keys are closed.
-  const { collapsedThreads, toggleThread } = useCollapsedThreads();
+  const familyIds = useMemo(() => {
+    const listed = new Set(threads.map((thread) => thread.id));
+    return [
+      ...new Set(
+        threads.flatMap((thread) =>
+          thread.parentThreadId && listed.has(thread.parentThreadId) ? [thread.parentThreadId] : [],
+        ),
+      ),
+    ];
+  }, [threads]);
+  const { collapsedThreads, toggleThread } = useCollapsedThreads(familyIds);
   // The arrival memory lives for the mount: a row keeps the place it earned
   // when it entered its shelf until the shelf itself changes.
   const [arrivals] = useState(createShelfArrivals);
@@ -895,7 +942,7 @@ function useInboxTree(
     () =>
       buildInboxTree(
         filterByProject(
-          filterByMachine(threads, machineScope),
+          filterHiddenMachines(threads, hiddenMachineIds),
           scope === ALL_PROJECTS ? null : scope,
         ),
         (thread) => (lifecycle.shelfFor(thread) === "snoozed" ? "snoozed" : "active"),
@@ -905,7 +952,7 @@ function useInboxTree(
           snoozedAtFor: lifecycle.snoozedAtFor,
         },
       ),
-    [lifecycle, scope, machineScope, searchQuery, threads, arrivals],
+    [lifecycle, scope, hiddenMachineIds, searchQuery, threads, arrivals],
   );
   const shelves = useMemo(() => {
     const rows = (shelf: (typeof tree)[number]["shelf"]) =>
@@ -960,12 +1007,19 @@ function useStableThreads(threads: readonly PluginSidebarThread[]): readonly Plu
   }, [threads]);
 }
 
+const NO_LABELS: ReadonlyMap<string, string> = new Map();
+
+/**
+ * GitButler's branch labels for plain checkouts, re-read on a fixed beat while
+ * the list is open: a checkout's applied branches change without bb hearing
+ * of it. A new set of checkouts keeps the last labels until its read lands,
+ * and a failed read keeps them too; bb's own label remains the fallback.
+ */
 function useGitButlerLabels(
   threads: readonly PluginSidebarThread[],
   enabled: boolean,
 ): ReadonlyMap<string, string> {
-  const rpc = useRpc<typeof gtdSidebarRpcContract>();
-  const gitButlerEnvironmentIds = useMemo(
+  const environmentKey = useMemo(
     () =>
       [
         ...new Set(
@@ -978,49 +1032,36 @@ function useGitButlerLabels(
               : [];
           }),
         ),
-      ].sort(),
+      ]
+        .sort()
+        .join("\u0000"),
     [threads],
   );
-  const gitButlerEnvironmentKey = gitButlerEnvironmentIds.join("\u0000");
-  const [gitButlerLabels, setGitButlerLabels] = useState<ReadonlyMap<string, string>>(
-    () => new Map(),
+  const input = useMemo(
+    () => ({ environmentIds: environmentKey ? environmentKey.split("\u0000") : [] }),
+    [environmentKey],
   );
-
+  const active = enabled && input.environmentIds.length > 0;
+  const { data, refetch } = useRpcQuery({
+    contract: gtdSidebarRpcContract,
+    method: "listEnvironmentBranches",
+    input,
+    enabled: active,
+  });
+  const reread = useCommittedEvent(refetch);
   useEffect(() => {
-    if (!enabled || gitButlerEnvironmentKey.length === 0) {
-      setGitButlerLabels((current) => (current.size === 0 ? current : new Map()));
-      return;
-    }
-
-    const environmentIds = gitButlerEnvironmentKey.split("\u0000");
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const result = await rpc.call("listEnvironmentBranches", { environmentIds });
-        if (!cancelled) {
-          const next = new Map(
-            result.environments.map((environment) => [
-              environment.environmentId,
-              environment.label,
-            ]),
-          );
-          setGitButlerLabels((current) => (gitButlerLabelsMatch(current, next) ? current : next));
-        }
-      } catch {
-        // Keep the last known virtual branch. The host may reconnect before
-        // the next bounded refresh, and bb's own label remains the fallback.
-      }
-    };
-
-    void refresh();
-    const timer = setInterval(() => void refresh(), GITBUTLER_REFRESH_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [enabled, gitButlerEnvironmentKey, rpc]);
-
-  return enabled ? gitButlerLabels : new Map();
+    if (!active) return;
+    const timer = setInterval(() => void reread(), GITBUTLER_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [active, reread]);
+  const labels = useRetained(active ? data : undefined);
+  return useMemo(
+    () =>
+      active && labels !== undefined
+        ? new Map(labels.environments.map(({ environmentId, label }) => [environmentId, label]))
+        : NO_LABELS,
+    [active, labels],
+  );
 }
 
 /** Wait for plugin shelf reads before deciding whether the list is empty. */

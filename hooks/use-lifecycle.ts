@@ -1,23 +1,43 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRpc } from "@get-bb/plugin-sdk/app";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  experimental_useRpcMutation as useRpcMutation,
+  experimental_useRpcQuery as useRpcQuery,
+  type ExperimentalRpcOptimisticCache,
+} from "@get-bb/plugin-sdk/app";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk";
 import { toast } from "sonner";
-import type { gtdSidebarRpcContract } from "../server";
 import {
   canPark,
   formatWakeTime,
   isThreadWorking,
   nextWakeDelayMs,
+  predictLifecycleRows,
   resolveShelf,
-  rowsMatch,
+  type LifecyclePrediction,
   type ThreadActivitySignals,
   type ThreadLifecycleRow,
   type ThreadShelf,
 } from "../lib/lifecycle";
+import { gtdSidebarRpcContract } from "../lib/rpc-contract";
 import { planQuickSnooze, quickSnoozeLabel } from "../lib/snooze-plan";
-import { useLifecycleChannelList } from "./use-lifecycle-channel-list";
+import { rosterFamilyIds } from "../lib/thread-family";
+import { useCommittedEvent } from "./use-committed-event";
+import { useOrderedWrites } from "./use-ordered-writes";
+import { usePaintGate } from "./use-paint-gate";
 
-const LIFECYCLE_REFRESHES = ["lifecycle"] as const;
+const LIFECYCLE_READ = {};
+
+interface LifecycleWrite {
+  threadId: string;
+  /** null wakes the family. */
+  snoozedUntil: number | null;
+  prediction: LifecyclePrediction;
+  /**
+   * Set for the one-click snooze: the server picks the wake time from the
+   * backoff ladder, and `snoozedUntil` is only the sidebar's own forecast.
+   */
+  quick?: { projectId: string; pullRequestUrl: string | null };
+}
 
 function signalsFor(thread: PluginSidebarThread): ThreadActivitySignals {
   return {
@@ -39,44 +59,107 @@ export interface LifecycleApi {
   wakeAtFor(thread: PluginSidebarThread): number | null;
   /** When the current snooze began; null while the thread is not snoozed. */
   snoozedAtFor(thread: PluginSidebarThread): number | null;
+  /** Parks the family on the click; a failed write puts it back. */
   snooze(threadId: string, snoozedUntil: number): void;
+  /** The one-click snooze: the backend picks the wake time. */
   quickSnooze(threadId: string, projectId: string, pullRequestUrl?: string | null): void;
   quickSnoozeLabel(thread: PluginSidebarThread): string;
+  /** Wakes the family on the click; a failed write parks it again. */
   unsnooze(threadId: string): void;
 }
 
 /**
  * Reads the plugin's own lifecycle store and classifies threads onto shelves.
  *
+ * The rows are bb's cached `listLifecycle` read, so a remounted sidebar draws
+ * the last shelves at once and every window refreshes when the backend
+ * invalidates the read. A refresh that fails keeps the rows on screen.
+ *
  * `now` is state, not a render-time clock read: a snooze that elapses must
  * move its row without waiting for an unrelated re-render, and re-reading the
  * clock during render would make the classification unstable.
+ *
+ * Snooze and wake draw on the click: the family comes from `threads`, the
+ * sidebar's own roster. Writes go out one at a time in click order, so an
+ * Undo always lands after its snooze; each draws here until it answers, and
+ * bb's prediction then holds it until a read taken after the write lands. A
+ * failed write drops it. Before the first read lands, writes draw over the
+ * rows the newest write answered with. The backend's database stays the
+ * record.
  */
-export function useLifecycle(): LifecycleApi {
-  const rpc = useRpc<typeof gtdSidebarRpcContract>();
-  const [rows, setRows] = useState<ReadonlyMap<string, ThreadLifecycleRow>>(() => new Map());
-  const [backoff, setBackoff] = useState<
-    ReadonlyMap<string, { ladderStep: number; snoozedAt: number }>
-  >(() => new Map());
-  const [weekdayOnlyProjectIds, setWeekdayOnlyProjectIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+export function useLifecycle(threads: readonly PluginSidebarThread[]): LifecycleApi {
+  const { data, isLoading } = useRpcQuery({
+    contract: gtdSidebarRpcContract,
+    method: "listLifecycle",
+    input: LIFECYCLE_READ,
+  });
+  const shelvesReady = usePaintGate(isLoading);
   const [now, setNow] = useState(() => Date.now());
-  const shelvesReady = useLifecycleChannelList(
-    useCallback(() => rpc.call("listLifecycle", {}), [rpc]),
-    useCallback((result) => {
-      // Most publishes re-read a list that has not changed. `rowsMatch` is what
-      // stops each of those from re-partitioning the whole sidebar.
-      setRows((current) =>
-        rowsMatch(current, result.rows)
-          ? current
-          : new Map(result.rows.map((row) => [row.threadId, row])),
-      );
-      setBackoff(new Map(result.backoff.map((row) => [row.threadId, row])));
-      setWeekdayOnlyProjectIds(new Set(result.weekdayOnlyProjectIds));
-    }, []),
-    LIFECYCLE_REFRESHES,
+
+  // bb asks for a write's prediction once, while `mutate` runs. The family and
+  // its timestamp are fixed before then, so replaying the update is pure.
+  const nextPrediction = useRef<LifecyclePrediction | null>(null);
+  const optimistic = (
+    _input: unknown,
+    cache: ExperimentalRpcOptimisticCache<typeof gtdSidebarRpcContract>,
+  ) => {
+    const prediction = nextPrediction.current;
+    if (prediction === null) return;
+    cache.update("listLifecycle", LIFECYCLE_READ, (current) => ({
+      ...current,
+      rows: predictLifecycleRows(current.rows, prediction),
+    }));
+  };
+  const snoozeWrite = useRpcMutation({
+    contract: gtdSidebarRpcContract,
+    method: "snooze",
+    optimistic,
+  });
+  const wakeWrite = useRpcMutation({
+    contract: gtdSidebarRpcContract,
+    method: "unsnooze",
+    optimistic,
+  });
+  const quickSnoozeWrite = useRpcMutation({
+    contract: gtdSidebarRpcContract,
+    method: "quickSnooze",
+    optimistic,
+  });
+
+  const writes = useOrderedWrites(
+    ({
+      threadId,
+      snoozedUntil,
+      prediction,
+      quick,
+    }: LifecycleWrite): Promise<{ rows: readonly ThreadLifecycleRow[]; snoozedUntil?: number }> => {
+      nextPrediction.current = prediction;
+      try {
+        if (quick !== undefined) {
+          return quickSnoozeWrite.mutate({
+            threadId,
+            projectId: quick.projectId,
+            ...(quick.pullRequestUrl ? { pullRequestUrl: quick.pullRequestUrl } : {}),
+          });
+        }
+        return snoozedUntil === null
+          ? wakeWrite.mutate({ threadId })
+          : snoozeWrite.mutate({ threadId, snoozedUntil });
+      } finally {
+        nextPrediction.current = null;
+      }
+    },
   );
+  const base = data?.rows ?? writes.answer?.rows;
+  // bb keeps an unchanged read's rows, so a refresh that changes nothing
+  // leaves the map, and the sidebar's partition, alone.
+  const drawn = useMemo(() => {
+    const rows = writes.unsettled.reduce<readonly ThreadLifecycleRow[]>(
+      (current, { prediction }) => predictLifecycleRows(current, prediction),
+      base ?? [],
+    );
+    return new Map(rows.map((row) => [row.threadId, row]));
+  }, [base, writes.unsettled]);
 
   // Arm one timer for the soonest wake instead of polling: the shelf empties
   // the moment a snooze expires, and nothing ticks while nothing is snoozed.
@@ -85,7 +168,7 @@ export function useLifecycle(): LifecycleApi {
     // updated when a timer fires, so arming from it after a long idle period
     // would schedule a new snooze far too late.
     const armedAt = Date.now();
-    const snoozedUntilValues = [...rows.values()].flatMap((row) =>
+    const snoozedUntilValues = [...drawn.values()].flatMap((row) =>
       row.snoozedUntil === null ? [] : [row.snoozedUntil],
     );
     // A wake that is past on the wall clock but still ahead of the rendered
@@ -100,66 +183,103 @@ export function useLifecycle(): LifecycleApi {
     if (delay === null) return;
     const timer = setTimeout(() => setNow(Date.now()), delay);
     return () => clearTimeout(timer);
-  }, [now, rows]);
+  }, [now, drawn]);
 
-  // No read after a mutation: the write publishes on the realtime channel, and
-  // that subscription already triggers a refresh for every client.
+  const write = useCommittedEvent(
+    (threadId: string, snoozedUntil: number | null, quick?: LifecycleWrite["quick"]) => {
+      const threadIds = rosterFamilyIds(threads, threadId);
+      const family = new Set(threadIds);
+      const prediction: LifecyclePrediction = {
+        threadIds,
+        // Never earlier than the family's latest attention: bb stamps that on
+        // its own clock, and a snooze that predates it wakes at once.
+        snooze:
+          snoozedUntil === null
+            ? null
+            : {
+                snoozedUntil,
+                snoozedAt: Math.max(
+                  Date.now(),
+                  ...threads
+                    .filter((thread) => family.has(thread.id))
+                    .map((thread) => thread.latestAttentionAt),
+                ),
+              },
+      };
+      return writes.write({ threadId, snoozedUntil, prediction, ...(quick ? { quick } : {}) });
+    },
+  );
+
+  // The roster changes with every status update; reading it at the click
+  // keeps the API stable across them.
+  const findThread = useCommittedEvent((threadId: string) =>
+    threads.find((candidate) => candidate.id === threadId),
+  );
+  const backoff = data?.backoff;
+  const weekdayOnlyProjectIds = data?.weekdayOnlyProjectIds;
+
   return useMemo<LifecycleApi>(() => {
+    const backoffByThread = new Map((backoff ?? []).map((row) => [row.threadId, row]));
+    const weekdayOnly = new Set(weekdayOnlyProjectIds ?? []);
     const planFor = (thread: PluginSidebarThread) => {
-      const previous = backoff.get(thread.id);
+      const previous = backoffByThread.get(thread.id);
       return planQuickSnooze({
         now: Date.now(),
         previousStep: previous?.ladderStep ?? null,
         lastSnoozedAt: previous?.snoozedAt ?? null,
         latestAttentionAt: thread.latestAttentionAt,
-        weekdayOnlyProject: weekdayOnlyProjectIds.has(thread.projectId),
+        weekdayOnlyProject: weekdayOnly.has(thread.projectId),
       });
     };
     const unsnooze = (threadId: string) => {
-      void rpc.call("unsnooze", { threadId }).catch((error: unknown) => {
+      write(threadId, null).catch((error: unknown) => {
         toast.error(error instanceof Error ? error.message : "Couldn’t wake the thread.");
       });
     };
-    const announceSnooze = (threadId: string, snoozedUntil: number) =>
-      toast(`Snoozed until ${formatWakeTime(snoozedUntil, new Date())}`, {
-        id: `snooze-${threadId}`,
-        action: { label: "Undo", onClick: () => unsnooze(threadId) },
-      });
     return {
-      shelfFor: (thread) => resolveShelf(rows.get(thread.id), signalsFor(thread), now),
+      shelfFor: (thread) => resolveShelf(drawn.get(thread.id), signalsFor(thread), now),
       shelvesReady,
       canPark: (thread) => canPark(signalsFor(thread)),
-      wakeAtFor: (thread) => rows.get(thread.id)?.snoozedUntil ?? null,
-      snoozedAtFor: (thread) => rows.get(thread.id)?.snoozedAt ?? null,
+      wakeAtFor: (thread) => drawn.get(thread.id)?.snoozedUntil ?? null,
+      snoozedAtFor: (thread) => drawn.get(thread.id)?.snoozedAt ?? null,
       unsnooze,
       // A snooze fires on pointerdown and folds the row into a closed shelf,
       // so the toast is what tells the user where it went. One id per thread:
-      // a second snooze replaces the toast instead of stacking another.
+      // a second snooze replaces the toast instead of stacking another, and a
+      // failed write replaces it with the error.
       snooze: (threadId, snoozedUntil) => {
-        void rpc.call("snooze", { threadId, snoozedUntil }).then(
-          () => announceSnooze(threadId, snoozedUntil),
+        const toastId = `snooze-${threadId}`;
+        toast(`Snoozed until ${formatWakeTime(snoozedUntil, new Date())}`, {
+          id: toastId,
+          action: { label: "Undo", onClick: () => unsnooze(threadId) },
+        });
+        write(threadId, snoozedUntil).catch((error: unknown) => {
+          toast.error(error instanceof Error ? error.message : "Couldn’t snooze the thread.", {
+            id: toastId,
+          });
+        });
+      },
+      // The row parks on the click at the sidebar's forecast; the toast waits
+      // for the wake time the server actually picked.
+      quickSnooze: (threadId, projectId, pullRequestUrl) => {
+        const toastId = `snooze-${threadId}`;
+        const thread = findThread(threadId);
+        const forecast =
+          thread === undefined ? Date.now() + 60 * 60 * 1000 : planFor(thread).snoozedUntil;
+        write(threadId, forecast, { projectId, pullRequestUrl: pullRequestUrl ?? null }).then(
+          (answer) =>
+            toast(`Snoozed until ${formatWakeTime(answer.snoozedUntil ?? forecast, new Date())}`, {
+              id: toastId,
+              action: { label: "Undo", onClick: () => unsnooze(threadId) },
+            }),
           (error: unknown) => {
-            toast.error(error instanceof Error ? error.message : "Couldn’t snooze the thread.");
+            toast.error(error instanceof Error ? error.message : "Couldn’t snooze the thread.", {
+              id: toastId,
+            });
           },
         );
       },
-      // The server picks the wake time from the backoff ladder, so the toast
-      // waits for its answer instead of guessing from the label.
-      quickSnooze: (threadId, projectId, pullRequestUrl) => {
-        void rpc
-          .call("quickSnooze", {
-            threadId,
-            projectId,
-            ...(pullRequestUrl ? { pullRequestUrl } : {}),
-          })
-          .then(
-            ({ snoozedUntil }) => announceSnooze(threadId, snoozedUntil),
-            (error: unknown) => {
-              toast.error(error instanceof Error ? error.message : "Couldn’t snooze the thread.");
-            },
-          );
-      },
       quickSnoozeLabel: (thread) => quickSnoozeLabel(planFor(thread), Date.now()),
     };
-  }, [backoff, now, rows, rpc, shelvesReady, weekdayOnlyProjectIds]);
+  }, [backoff, drawn, findThread, now, shelvesReady, weekdayOnlyProjectIds, write]);
 }

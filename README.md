@@ -9,7 +9,7 @@
 
 **A thread list organized by who can act next.**
 
-![bb 0.43.1+](https://img.shields.io/badge/bb-0.43.1%2B-88C0D0?style=flat-square)
+![bb 0.47+](https://img.shields.io/badge/bb-0.47%2B-88C0D0?style=flat-square)
 ![any platform](https://img.shields.io/badge/platform-any-3FA266?style=flat-square)
 ![experimental slot](https://img.shields.io/badge/uses-experimental%20SDK%20slot-F1B467?style=flat-square)
 
@@ -59,7 +59,7 @@ reinstall.
 
 ## Requirements
 
-- bb 0.44.0+
+- bb 0.47.0+
 - Sidebar organization needs nothing else.
 - Thread naming needs an existing Codex login on bb's primary host.
 
@@ -78,7 +78,7 @@ plugin.
 
 - **Pinned** — the user's explicit priority, kept in its own shelf above active work. A thread that asks you something, such as an Ask User Question card or an approval, also sits at the top of Pinned for as long as it asks, and goes back to its usual shelf once you answer. Hover any active row, a working one included, and click its pin, or use **Pin** in its menu. With the [Thread limit](../thread-limit/README.md) plugin installed, a pinned thread's turns are never held by the concurrency limit, though they still count toward it.
 - **Next Action** — the agent turn is done, an interaction needs input, or the thread is otherwise quiet.
-- **Waiting** — foreground or background agent work is live, in the thread or in any of its subthreads. A family moves back to Next Action only when one of its threads asks you something. Background commands count for 30 minutes: once every command a quiet thread is running started longer ago than that, such as a dev server or a watcher, the thread moves to Next Action and can be snoozed, while its row still shows the command running.
+- **Waiting** — foreground or background agent work is live, in the thread, any of its subthreads, or the hidden Review and Arena workers it launched. A family moves back to Next Action only when one of its threads asks you something. Background commands count for 30 minutes: once every command a quiet thread is running started longer ago than that, such as a dev server or a watcher, the thread moves to Next Action and can be snoozed, while its row still shows the command running.
 - **Snoozed** — hidden until the wake time you chose. A snoozed thread comes back early if it starts working or asks you something.
 
 Pinned follows bb's own pinned order — the same order the built-in sidebar
@@ -92,11 +92,21 @@ moment it settled; expand Snoozed to see that order.
 An empty section disappears. A pending interaction stays in **Next Action** even if
 background work is also live, because the user can act now.
 
+### Visible machines
+
+The globe menu chooses which machines appear in the thread list. Check several
+machines without closing the menu, use **Only** to see one, or **All machines**
+to reset. The last visible machine stays checked. Choices persist across reloads
+and update other open windows and devices connected to the same bb.
+New machines appear by default; threads without a known machine stay visible.
+When the filter leaves exactly one machine visible, new threads opened from a
+project header preselect that machine.
+
 ### Project groups
 
 Once threads from two or more projects are in view, every shelf splits into
 project groups: a header naming the project, then that project's threads. A
-machine filter keeps these headers visible even when that machine has threads
+machine filter keeps these headers visible even when the visible machines have threads
 in only one project, so the repository context is not lost. Use **Settings → Plugins → GTD Sidebar → Group threads by project**
 to hide or restore project groups. The choice persists across reloads. The project selector stays available with
 repository grouping on or off, and toggling groups preserves the selected project. The
@@ -168,10 +178,13 @@ stays in bb's archive.
 
 ### Child threads
 
-A child sits under its parent with a disclosure chevron. A folded family stays
-folded across reloads and in every window. bb 0.46 retired the shared
-`sidebar.collapsedThreads` preference, so a fold made here no longer shows in bb's
-built-in sidebar. Folded project groups stay session state.
+A child sits under its parent with a disclosure chevron. Families start collapsed,
+including existing families the first time this default is applied;
+expanding or collapsing one saves that choice across reloads. Folding a family uses the
+`collapsedThreads` preference of bb's built-in Thread list plugin, so a family folded
+here is folded in bb's built-in sidebar too, and the fold survives a reload. A fold
+made in bb's sidebar shows here within a few seconds. Folded project groups stay
+session state.
 
 Drag a row onto another row to nest it there, or onto a project group header
 to lift it back to the top level. The move is bb's own parent change, so bb's
@@ -235,15 +248,17 @@ the task has not changed.
 ### The rest
 
 - A project scope picker — the one control the plugin adds.
-- Right-click a row for Settle and Snooze first, followed by bb's split, copy-link,
-  read/unread, pin, section-move, rename, and delete actions. Settle replaces Archive.
-  Settling a thread with subthreads waits for bb's confirmation before moving on.
+- Right-click a row for Settle and Snooze first, followed by every action in bb's own
+  thread menu: split, copy link, pin, read/unread, section moves, rename, delete, and
+  the actions other plugins add, such as per-thread notifications. Settle replaces
+  Archive. Settling a thread with subthreads waits for bb's confirmation before moving on.
 - Rename a thread in place: choose Rename, or double-click its title. Enter saves,
   Escape cancels, and a failed save keeps your text for another try.
   Moving to a section also unpins the thread, as in bb's normal sidebar.
-- On a phone, hold a row for half a second (iOS's own long-press timing) for a short
-  settle, snooze, pin, and delete menu, drawn as an iOS-style frosted sheet.
-  Menu taps can play a haptic on iOS when enabled in settings.
+- On a phone, hold a row for half a second (iOS's own long-press timing) for the same
+  menu, drawn as an iOS-style frosted sheet. A choice list, such as notification
+  levels, opens in place with Back. Menu taps can play a haptic on iOS when enabled
+  in settings.
 - Drag a card to a split pane, or Cmd/Ctrl-click to open one.
 - Drag a card onto another to nest it, or onto a project header to un-nest it.
 - Drag a project group header onto another group to reorder the project in bb.
@@ -268,7 +283,7 @@ services. The explicit naming command below is a separate user-requested inferen
 | Repository groups          | Group shelves by BB repository, keep repository context under machine filters, toggle groups from plugin settings, fold groups, create a thread from a group, and reorder groups.          |
 | Thread families            | Fold using BB's shared preference. Desktop drag or keyboard drag nests/un-nests threads using BB's parent relation.                                                                        |
 | Thread actions             | Pin, snooze until tomorrow at 09:00, settle/archive with native Undo, restore, delete, and insert a thread reference into the composer.                                                    |
-| Navigation                 | Row click, search, repository and machine scope pickers, Cmd/Ctrl-click split-open, and drag-to-split. Preserve BB/Vimium thread shortcut anchors.                                         |
+| Navigation                 | Row click, search, repository scope and persistent machine visibility pickers, Cmd/Ctrl-click split-open, and drag-to-split. Preserve BB/Vimium thread shortcut anchors.                   |
 | Status and details         | Unread titles, activity indicators/counts, time, native branch and PR information, provider tooltips, machine globe/color and host identity. These make thread state and location visible. |
 | Mobile and compact layouts | Mobile/subthreads use one-line rows. Long-press opens the action sheet without requiring haptics. Desktop roots use two-line cards by default.                                             |
 | Explicit naming command    | `bb gtd-sidebar rename [<threadId>]` is an explicit request for Codex title inference even with automatic naming off.                                                                      |

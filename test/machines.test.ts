@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import { filterByMachine, machineColor, sidebarMachines } from "../lib/machines";
+import { filterHiddenMachines, machineVisibility, sidebarMachines } from "../lib/machines";
 import { filterByProject } from "../lib/inbox";
 
 const threads = [
@@ -31,38 +31,44 @@ describe("sidebar machines", () => {
     ]);
   });
 
-  test("filters machine and project together without treating unknown hosts as local", () => {
-    expect(filterByProject(filterByMachine(threads, "host-a"), "repo-a").map((t) => t.id)).toEqual([
-      "one",
-    ]);
-    expect(filterByMachine(threads, "host-b").map((t) => t.id)).toEqual(["three"]);
-    expect(filterByMachine(threads, "disconnected")).toEqual([]);
-    expect(filterByMachine(threads, null).map((t) => t.id)).toEqual([
-      "one",
-      "two",
+  test("hides selected machines while preserving threads without a known host", () => {
+    expect(
+      filterByProject(filterHiddenMachines(threads, new Set(["host-b"])), "repo-a").map(
+        (t) => t.id,
+      ),
+    ).toEqual(["one", "four"]);
+    expect(filterHiddenMachines(threads, new Set(["host-a"])).map((t) => t.id)).toEqual([
       "three",
       "four",
     ]);
+    expect(filterHiddenMachines(threads, new Set(["disconnected"]))).toEqual(threads);
+    expect(filterHiddenMachines(threads, new Set())).toBe(threads);
   });
 
-  test("keeps machine colors stable when labels and roster order change", () => {
-    const renamed = sidebarMachines([
-      { ...threads[2]!, host: { id: "host-b", name: "Alpha" } },
-      { ...threads[0]!, host: { id: "host-a", name: "Zulu" } },
-    ]);
-    expect(renamed.map((host) => [host.id, machineColor(host.id)])).toEqual([
-      ["host-b", "var(--machine-2, var(--ansi-6))"],
-      ["host-a", "var(--machine-1, color-mix(in oklab, var(--ansi-4) 88%, var(--foreground)))"],
-    ]);
+  test("new machines are visible and absent hidden IDs do not activate filtering", () => {
+    const machines = sidebarMachines(threads);
+    const all = machineVisibility(machines, ["retired"]);
+    expect(all.active).toBe(false);
+    expect(all.composerHostId).toBeUndefined();
+    expect(all.visible).toEqual(machines);
+    const filtered = machineVisibility([...machines, { id: "new", name: "New" }], ["host-a"]);
+    expect(filtered.visible.map((machine) => machine.id)).toEqual(["host-b", "new"]);
+    expect(filtered.active).toBe(true);
+    expect(filtered.composerHostId).toBeUndefined();
   });
 
-  test("colors machines with identity hues, never the feedback slots", () => {
-    const colors = new Set(["host-a", "host-b", "host-c", "host-d", "host-e"].map(machineColor));
-    expect([...colors].sort()).toEqual([
-      "var(--machine-1, color-mix(in oklab, var(--ansi-4) 88%, var(--foreground)))",
-      "var(--machine-2, var(--ansi-6))",
-      "var(--machine-3, color-mix(in oklab, var(--ansi-5) 88%, var(--foreground)))",
-      "var(--machine-4, color-mix(in oklab, var(--ansi-5) 52%, var(--foreground)))",
-    ]);
+  test("only an active filter with one visible machine preselects the composer", () => {
+    const machines = sidebarMachines(threads);
+    expect(machineVisibility(machines, ["host-b"]).composerHostId).toBe("host-a");
+    expect(machineVisibility([machines[0]!], []).composerHostId).toBeUndefined();
+    expect(machineVisibility([], ["retired"]).active).toBe(false);
+  });
+
+  test("shows every machine rather than none when the saved list hides them all", () => {
+    const machines = sidebarMachines(threads);
+    const visibility = machineVisibility(machines, ["host-a", "host-b"]);
+    expect(visibility.active).toBe(false);
+    expect(visibility.visible).toEqual(machines);
+    expect(filterHiddenMachines(threads, visibility.hiddenMachineIds)).toBe(threads);
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRealtime, useRealtimeConnectionState, useRpc } from "@get-bb/plugin-sdk/app";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk";
-import type { gtdSidebarRpcContract } from "../server";
+import type { gtdSidebarRpcContract } from "../lib/rpc-contract";
 import { PR_INDEX_CHANNEL } from "../lib/channels";
 import { gitButlerBranchNamesFor } from "../lib/gitbutler";
 import type { SidebarPullRequest } from "../lib/pr-index";

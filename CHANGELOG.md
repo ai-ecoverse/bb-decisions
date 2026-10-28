@@ -4,6 +4,10 @@
 
 ### Minor Changes
 
+- Choose visible machines from a persistent checkbox menu. Use **Only** to focus
+  one machine or **All machines** to reset; open windows stay in sync. New
+  machines and threads without a known host remain visible.
+
 - Remove Cursor Projects coordination, its sidebar rail and panels, shared-context
   tools, and subscriptions. Native threads remain in the ordinary inbox.
 
@@ -38,10 +42,11 @@
   un-settle unarchives it in bb. The automatic un-settle on new activity is gone;
   lifecycle rows without a snooze are removed on the next start.
 
-- Folding a family now writes bb's own `sidebar.collapsedThreads` preference
-  instead of session state, so a fold made here shows in bb's built-in sidebar,
-  a fold made there shows here, and both survive a reload. Folded project
-  groups stay session state: bb has no per-shelf project key.
+- Folding a family now writes the `collapsedThreads` preference of bb's
+  built-in Thread list plugin instead of session state, so a fold made here
+  shows in bb's built-in sidebar, a fold made there shows here within a few
+  seconds, and both survive a reload. Folded project groups stay session
+  state: bb has no per-shelf project key.
 - Drag a row onto another row to nest it there, or onto a project group header
   to lift it back to the top level. The drop is bb's own parent change
   (`threads.update({ parentThreadId })`), so bb's sidebar follows it, and a
@@ -83,16 +88,24 @@
   to Next Action and can be snoozed, and its row still shows the command
   running. A newer command, a turn, a workflow, a background agent, a plan,
   or a goal keeps it in Waiting as before.
-- Folding a family works again on bb 0.46, which retired the
-  `sidebar.collapsedThreads` preference: every fold and unfold failed. Folds
-  now live in the plugin's own storage, still survive a reload, and reach
-  every window, but no longer show in bb's built-in sidebar. Folds made before
-  0.46 start open once. A deleted thread's fold is dropped.
 - The one-click snooze shows the same "Snoozed until …" toast with **Undo** as
   a preset snooze, with the wake time the backoff ladder picked.
 - Snoozing a parent now parks its non-fork descendants together. Quick snooze
   applies the same adaptive backoff step and wake time to the family; waking it
   clears their snoozes together.
+- Folds work again on bb 0.46, which moved the fold list out of bb's
+  `sidebar.collapsedThreads` UI preference. Reading the old key failed every
+  fold read and write, so folds did not persist and every window retried the
+  read after any UI preference change. With Thread list turned off, families
+  keep the folds read earlier in the same session, and the backend checks
+  Thread list less often, down to every 30 s, until it answers again.
+- Snooze, Wake, and the snooze toast's **Undo** now move the thread and its
+  subthreads on the click instead of after a backend round trip and a re-read.
+  Writes reach the backend in the order they were made, and a failed write
+  puts the family back and says why.
+- Hidden Review and Arena worker changes now share one read per 250ms instead
+  of one read each, at most 1 s behind a steady stream of changes, and only a
+  reconnect re-reads on a connection change.
 
 - The machine globe, and the machine name on a card's second line, now mark
   only threads on another machine. An empty **Local machine** setting means
@@ -152,9 +165,12 @@
   on hover or keyboard focus. A title that fits gets no tooltip.
 - Machine globes no longer take red, amber, green, or purple, which read as
   error, attention, success, or merged beside a status glyph. bb Monokai gives
-  them four identity hues (`--machine-1` to `--machine-4`). Other themes fall
-  back to four distinct ANSI blue, cyan, and magenta tones that keep 3:1
-  contrast on the selected row.
+  them six identity hues (`--machine-1` to `--machine-6`). Other themes fall
+  back to matching light and dark hues that keep 3:1 contrast on the selected
+  row.
+- No two machines share a globe color until there are more than six. Colors
+  are assigned across bb's whole machine list instead of hashed per machine,
+  and the GitButler panel colors its machine globes the same way.
 - Match the touch project header's corner radius to the 12px thread rows.
 
 - Machine-scoped inboxes now keep repository group headers visible even when
@@ -171,6 +187,47 @@
   versions left under `gtd-sidebar:v1:*` in `localStorage` are removed the first
   time this version loads. Provider names and marks now come from bb's own cached
   roster instead of a plugin round trip.
+
+## [0.6.0](https://github.com/smsunarto/bb-plugins/compare/gtd-sidebar/v0.5.1...gtd-sidebar/v0.6.0) (2026-10-21)
+
+### Features
+
+- **gtd-sidebar:** choose which machines show in the thread list; preserve visibility across windows ([7d36a2d](https://github.com/smsunarto/bb-plugins/commit/7d36a2dc03bf0095cbd6b42497f6229b54a2ce6f))
+
+- **gtd-sidebar,kitchen-sink:** native haptics on long press and send; CSS blur menus ([9865bcf](https://github.com/smsunarto/bb-plugins/commit/9865bcfd0769110ec49b8439af9950313c33da26))
+- **gtd-sidebar:** adopt bb 0.44 sidebar APIs and port thread-list parity ([abc2211](https://github.com/smsunarto/bb-plugins/commit/abc221165322c3790af1a229ce1fcf36784d27cf))
+- **gtd-sidebar:** draw bb's row jump keys and read the worktree flag ([c12af29](https://github.com/smsunarto/bb-plugins/commit/c12af292f259029fa21b8c29c73293fc399ab6dc))
+- **gtd-sidebar:** draw the queued-message glyphs ([15db145](https://github.com/smsunarto/bb-plugins/commit/15db14559624501527a17d5cc9bfcfc99134f491))
+- **gtd-sidebar:** keep a thread Waiting while its hidden Arena workers run ([5bc82a4](https://github.com/smsunarto/bb-plugins/commit/5bc82a44d7e90aacae1524e8845de3648cc11d17))
+- **gtd-sidebar:** liquid-glass thread menus ([eae260c](https://github.com/smsunarto/bb-plugins/commit/eae260cae8624508bd69d653d3e786576e08d529))
+- **gtd-sidebar:** start Settled project groups folded ([9fa3be7](https://github.com/smsunarto/bb-plugins/commit/9fa3be7dc33cd7734ef1ca2bc38aa20b6fe1dc6e))
+
+### Bug Fixes
+
+- **game-studio:** narrow resolved workspace path before slot lookup ([#145](https://github.com/smsunarto/bb-plugins/issues/145)) ([20e7c83](https://github.com/smsunarto/bb-plugins/commit/20e7c838ef0fc6b2171deb63a896ea578f0b424d))
+- **gtd-sidebar,gitbutler:** give every machine its own globe color ([3d93d16](https://github.com/smsunarto/bb-plugins/commit/3d93d16201d1ad0fb265419f430ae7968edfd3d2))
+- **gtd-sidebar:** align mobile and desktop thread menus ([488bba2](https://github.com/smsunarto/bb-plugins/commit/488bba2107e5023a698122a6fc5f8b5f49ea2d96))
+- **gtd-sidebar:** expose project new-thread action on mobile ([3c4d6a9](https://github.com/smsunarto/bb-plugins/commit/3c4d6a9fd98668d6cda52a92212e7f646e4d4a30))
+- **gtd-sidebar:** include composer chip context in thread titles ([c2cc2ae](https://github.com/smsunarto/bb-plugins/commit/c2cc2ae18088d731b8c2fe8e01e7577a07c620a6))
+- **gtd-sidebar:** keep parents waiting on hidden reviews ([d2219a2](https://github.com/smsunarto/bb-plugins/commit/d2219a28f31ea1b29a88740b11c5cd43d5e36245))
+- **gtd-sidebar:** name threads through bb 0.44's Codex transport ([ae2577e](https://github.com/smsunarto/bb-plugins/commit/ae2577ec0b5ea9a6a4ac8f92cac5c214b23b6099))
+- **gtd-sidebar:** preserve titles for prose keep replies ([fedd5cc](https://github.com/smsunarto/bb-plugins/commit/fedd5cc8df62f2c74aaedbc6c2fa7f5eb00dca73))
+- **gtd-sidebar:** read folds from Thread list and make snooze optimistic ([72d1163](https://github.com/smsunarto/bb-plugins/commit/72d1163edaacdef0aecc9cc34b8e42c1d49cf2dc))
+- **gtd-sidebar:** refresh only shelves affected by deletion ([1a7ed19](https://github.com/smsunarto/bb-plugins/commit/1a7ed19f3748d661060b2de35aa1e799ba51b563))
+- **gtd-sidebar:** satisfy the SDK 0.5.9 sidebar thread shape ([4089838](https://github.com/smsunarto/bb-plugins/commit/408983815dd8d8ad0ab88f90f4b866ae372f56a1))
+- **gtd-sidebar:** separate subthread arrows from tree guides ([e749b6c](https://github.com/smsunarto/bb-plugins/commit/e749b6cf43d8e67f1944cf253d9a3cd9eb5c137e))
+- **gtd-sidebar:** show unread activity in mobile status slots ([3056c29](https://github.com/smsunarto/bb-plugins/commit/3056c2951a7ff14ca025380b489ea60a9e1f3ce1))
+- **gtd-sidebar:** snooze thread families together ([654681d](https://github.com/smsunarto/bb-plugins/commit/654681d034f5e25b7d987f0c8ed8a3c4118a72aa))
+- **gtd-sidebar:** use GPT-6-Luna for thread titles ([b31c309](https://github.com/smsunarto/bb-plugins/commit/b31c3094cd7bec04c77feaaea72f792310af29de))
+- **plugins:** name offline hosts and bound cross-host fan-out ([fefe3a4](https://github.com/smsunarto/bb-plugins/commit/fefe3a4bfd7942df85a0475c0c69fce880b6dfe7))
+- **scott-engineering:** stop Arena rewrites repeating card labels ([69a5eb8](https://github.com/smsunarto/bb-plugins/commit/69a5eb8eaafc43c3d44c61e05bcc24ea6c6d2776))
+
+### Performance Improvements
+
+- **gtd-sidebar:** measure title overflow with one shared observer ([1dc8402](https://github.com/smsunarto/bb-plugins/commit/1dc84023bef57bfa56e265026c190e34281ac7ad))
+- **gtd-sidebar:** re-render only the rows that changed ([dabcfba](https://github.com/smsunarto/bb-plugins/commit/dabcfba6a946acd04da2812a019a920dcf1710f8))
+- **gtd-sidebar:** style rows without :has() ([ac68121](https://github.com/smsunarto/bb-plugins/commit/ac68121ad3e0eca3557ebaadbad982c53497fe47))
+- **gtd-sidebar:** window the thread list ([4c48b6d](https://github.com/smsunarto/bb-plugins/commit/4c48b6d7747558820b6d8c475b559792c11c938e))
 
 ## [0.5.1](https://github.com/smsunarto/bb-plugins/compare/gtd-sidebar/v0.5.0...gtd-sidebar/v0.5.1) (2026-09-22)
 
