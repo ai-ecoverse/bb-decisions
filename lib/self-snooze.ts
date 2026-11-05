@@ -63,3 +63,58 @@ export function selfSnoozeWake(input: SelfSnoozeInput, now: number): SelfSnoozeW
 export function selfSnoozeStartsAt(turnEndedAt: number, latestAttentionAt: number): number {
   return Math.max(turnEndedAt, latestAttentionAt) + SELF_SNOOZE_SETTLE_MS;
 }
+
+/** A thread an agent snoozed, owed a turn when its snooze runs out. */
+export interface AgentWake {
+  threadId: string;
+  snoozedUntil: number;
+  /** When the agent asked; named in the wake message. */
+  requestedAt: number;
+  /** Sends that failed so far; the wake is dropped after a few. */
+  failures: number;
+}
+
+export const agentWakesSchema = z.array(
+  z.object({
+    threadId: z.string(),
+    snoozedUntil: z.number(),
+    requestedAt: z.number(),
+    failures: z.number().int().nonnegative(),
+  }),
+);
+
+/** Give up on a wake whose send keeps failing after this many tries. */
+export const MAX_AGENT_WAKE_FAILURES = 5;
+
+export type AgentWakeVerdict = "wake" | "wait" | "drop";
+
+/**
+ * Whether an agent's snooze is due its wake turn. Only a snooze that ran its
+ * course earns one: a snooze someone else replaced or ended, or one the
+ * thread's own activity already woke, owes the agent nothing.
+ */
+export function agentWakeVerdict({
+  wake,
+  lifecycle,
+  thread,
+  turnPending,
+  now,
+}: {
+  wake: Pick<AgentWake, "snoozedUntil">;
+  /** The thread's lifecycle row; undefined once the snooze is gone. */
+  lifecycle: { snoozedUntil: number | null; snoozedAt: number | null } | undefined;
+  /** null when the thread no longer exists. */
+  thread: { latestAttentionAt: number; status: string; archivedAt: number | null } | null;
+  /** The turn that asked for the snooze has not ended yet. */
+  turnPending: boolean;
+  now: number;
+}): AgentWakeVerdict {
+  // Woken (by the user, a pull request, or a preset snooze) or re-snoozed.
+  if (lifecycle === undefined || lifecycle.snoozedUntil !== wake.snoozedUntil) return "drop";
+  if (now < wake.snoozedUntil || turnPending) return "wait";
+  if (thread === null || thread.archivedAt !== null) return "drop";
+  // Activity after the snooze began already brought the thread back.
+  if (lifecycle.snoozedAt !== null && thread.latestAttentionAt > lifecycle.snoozedAt) return "drop";
+  if (thread.status === "active" || thread.status === "starting") return "drop";
+  return "wake";
+}

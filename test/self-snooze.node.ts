@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import {
   createFakePluginHost,
   makePluginAgentConfigurationContext,
@@ -150,5 +150,93 @@ describe("agent self-snooze", () => {
     } finally {
       await off.lifecycle.dispose();
     }
+  });
+
+  describe("wake turn", () => {
+    async function loadWithSend() {
+      const thread = makeThreadResponse({
+        id: "agent",
+        parentThreadId: null,
+        latestAttentionAt: 100,
+      });
+      const sent: { threadId: string; text: string }[] = [];
+      const { bb, harness } = createFakePluginHost({
+        pluginId: "gtd-sidebar",
+        settings: { agentSelfSnooze: true },
+        agentSkillIds: ["configure-gtd-naming"],
+        sdk: {
+          subscribe: () => () => {},
+          threads: {
+            get: async () => thread,
+            list: async (args) => (args?.parentThreadId === null ? [thread] : []),
+            send: async (args) => {
+              const [part] = args.input;
+              sent.push({ threadId: args.threadId, text: part?.type === "text" ? part.text : "" });
+              return {} as never;
+            },
+          },
+        },
+      });
+      await plugin(bb);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const snooze = async () => {
+        await harness.behavior.callAgentTool("snooze_this_thread", { minutes: 5 }, inThread);
+        await harness.behavior.emitThreadEvent("thread.idle", {
+          thread: { ...thread, latestAttentionAt: Date.now() },
+          lastAssistantText: "Waiting for CI.",
+        });
+      };
+      return { harness, thread, sent, snooze };
+    }
+
+    it("sends the agent a turn once its snooze runs out, and only once", async () => {
+      const { harness, sent, snooze } = await loadWithSend();
+      try {
+        await snooze();
+        await harness.behavior.runSchedule("agent-wakes");
+        assert.deepEqual(sent, [], "not before the wake time");
+
+        mock.timers.enable({ apis: ["Date"], now: Date.now() + 6 * 60_000 });
+        await harness.behavior.runSchedule("agent-wakes");
+        // `deepEqual` above narrowed `sent` to an empty array.
+        const [first] = sent as { threadId: string; text: string }[];
+        assert.equal(sent.length, 1);
+        assert.equal(first!.threadId, "agent");
+        assert.match(first!.text, /Your snooze has ended/u);
+        assert.deepEqual(
+          (await rows(harness)).filter((row) => row.threadId === "agent"),
+          [],
+          "the woken thread leaves Snoozed",
+        );
+
+        await harness.behavior.runSchedule("agent-wakes");
+        assert.equal(sent.length, 1);
+      } finally {
+        mock.timers.reset();
+        await harness.lifecycle.dispose();
+      }
+    });
+
+    it("owes no turn when the user wrote in the thread or woke it first", async () => {
+      const { harness, thread, sent, snooze } = await loadWithSend();
+      try {
+        await snooze();
+        // The user writes while the thread is snoozed: that is the agent's turn.
+        thread.latestAttentionAt = Date.now() + 60_000;
+        mock.timers.enable({ apis: ["Date"], now: Date.now() + 6 * 60_000 });
+        await harness.behavior.runSchedule("agent-wakes");
+        assert.deepEqual(sent, []);
+
+        mock.timers.reset();
+        await snooze();
+        await harness.behavior.callRpc("unsnooze", { threadId: "agent" });
+        mock.timers.enable({ apis: ["Date"], now: Date.now() + 6 * 60_000 });
+        await harness.behavior.runSchedule("agent-wakes");
+        assert.deepEqual(sent, []);
+      } finally {
+        mock.timers.reset();
+        await harness.lifecycle.dispose();
+      }
+    });
   });
 });

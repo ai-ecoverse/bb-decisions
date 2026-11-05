@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  agentWakeVerdict,
   MAX_SELF_SNOOZE_MINUTES,
   SELF_SNOOZE_SETTLE_MS,
   selfSnoozeStartsAt,
@@ -62,5 +63,29 @@ describe("selfSnoozeStartsAt", () => {
       resolveShelf(row, { ...quiet, latestAttentionAt: startsAt + 1 }, turnEnd + 5_000),
       "active",
     );
+  });
+});
+
+describe("agentWakeVerdict", () => {
+  const wake = { snoozedUntil: NOW };
+  const lifecycle = { snoozedUntil: NOW, snoozedAt: NOW - 60 * 60_000 };
+  const thread = { latestAttentionAt: NOW - 61 * 60_000, status: "idle", archivedAt: null };
+  const verdict = (overrides: Partial<Parameters<typeof agentWakeVerdict>[0]>) =>
+    agentWakeVerdict({ wake, lifecycle, thread, turnPending: false, now: NOW, ...overrides });
+
+  it("wakes a snooze that ran its course", () => {
+    assert.equal(verdict({}), "wake");
+  });
+  it("waits for the wake time and for the asking turn to end", () => {
+    assert.equal(verdict({ now: NOW - 1 }), "wait");
+    assert.equal(verdict({ turnPending: true }), "wait");
+  });
+  it("drops a snooze that was woken, replaced, or overtaken by activity", () => {
+    assert.equal(verdict({ lifecycle: undefined }), "drop");
+    assert.equal(verdict({ lifecycle: { ...lifecycle, snoozedUntil: NOW + 1 } }), "drop");
+    assert.equal(verdict({ thread: { ...thread, latestAttentionAt: NOW - 1 } }), "drop");
+    assert.equal(verdict({ thread: { ...thread, status: "active" } }), "drop");
+    assert.equal(verdict({ thread: { ...thread, archivedAt: NOW } }), "drop");
+    assert.equal(verdict({ thread: null }), "drop");
   });
 });

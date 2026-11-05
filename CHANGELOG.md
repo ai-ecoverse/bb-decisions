@@ -77,7 +77,9 @@
   one-click snooze's adaptive wake time, and can watch a pull request to come
   back sooner. The snooze starts when the agent's turn ends, so the turn's own
   last message does not wake it. Off by default; it applies from each thread's
-  next session.
+  next session. When the snooze runs out, the agent gets a new turn
+  to check on what it was waiting for, unless the user or a pull request
+  change brought the thread back first.
 - Every active row, a working one in Waiting included, now shows a **Pin**
   (or **Unpin**) button on hover beside Snooze and Settle. It is bb's own pin,
   the same as the menu's. With the Thread limit plugin, pinning is also how a

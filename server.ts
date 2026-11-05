@@ -35,8 +35,12 @@ import {
 } from "./lib/rest-budget.ts";
 import { planQuickSnooze } from "./lib/snooze-plan.ts";
 import {
+  agentWakesSchema,
+  agentWakeVerdict,
+  MAX_AGENT_WAKE_FAILURES,
   SELF_SNOOZE_TOOL,
   selfSnoozeInputSchema,
+  type AgentWake,
   selfSnoozeStartsAt,
   selfSnoozeWake,
   type SelfSnoozeInput,
@@ -237,6 +241,8 @@ export function migrationsForDatabase(db: {
   }
 }
 const PR_WATCH_RATE_LIMIT_KEY = "pr-watch:rate-limit";
+/** Threads agents snoozed, each owed a wake turn when its snooze runs out. */
+const AGENT_WAKES_KEY = "agent-snooze-wakes";
 /** The index's own pause, separate from the watch's GraphQL budget. */
 const PR_INDEX_REST_BUDGET_KEY = "pr-index:rest-budget";
 
@@ -1850,6 +1856,9 @@ export default async function plugin(bb: BbPluginApi) {
   bb.events.on("thread.deleted", async ({ thread }) => {
     clear(thread.id);
     pendingSelfSnoozes.delete(thread.id);
+    void updateAgentWakes((wakes) => wakes.filter((wake) => wake.threadId !== thread.id)).catch(
+      () => undefined,
+    );
     try {
       await collapsedThreads.remove(thread.id);
     } catch (error) {
@@ -1866,6 +1875,20 @@ export default async function plugin(bb: BbPluginApi) {
   );
   pluginSettings.onChange((next) => (selfSnoozeEnabled = next.agentSelfSnooze));
   const agentText = instructionFiles(import.meta.url);
+
+  // The wakes owed to agents, in plugin storage so they survive a reload.
+  // Updates run one at a time: a snooze and the wake sweep must not race.
+  let agentWakeUpdates: Promise<unknown> = Promise.resolve();
+  const updateAgentWakes = (change: (wakes: AgentWake[]) => AgentWake[]): Promise<AgentWake[]> => {
+    const result = agentWakeUpdates.then(async () => {
+      const stored = agentWakesSchema.safeParse(await bb.storage.kv.get(AGENT_WAKES_KEY));
+      const next = change(stored.success ? stored.data : []);
+      await bb.storage.kv.set(AGENT_WAKES_KEY, next);
+      return next;
+    });
+    agentWakeUpdates = result.catch(() => {});
+    return result;
+  };
   /**
    * A thread snoozing itself, from the agent tool or `bb gtd-sidebar snooze`.
    * The thread is usually mid-turn: its snooze restarts when it goes idle.
@@ -1900,11 +1923,15 @@ export default async function plugin(bb: BbPluginApi) {
     // The turn is still running: its end is activity that would wake the
     // snooze at once. The snooze restarts once the thread goes idle.
     pendingSelfSnoozes.set(threadId, ids);
+    await updateAgentWakes((wakes) => [
+      ...wakes.filter((wake) => wake.threadId !== threadId),
+      { threadId, snoozedUntil, requestedAt: now, failures: 0 },
+    ]);
     bb.log.info(`agent snooze ${threadId} until ${new Date(snoozedUntil).toISOString()}`);
     const watching = input.pullRequestUrl ? `, or when ${input.pullRequestUrl} changes` : "";
     return {
       ok: true,
-      text: `Snoozed until ${formatWakeTime(snoozedUntil, new Date(now))} (${new Date(snoozedUntil).toISOString()}). The thread leaves the user's inbox when this turn ends and comes back then, or sooner when the user writes${watching}.`,
+      text: `Snoozed until ${formatWakeTime(snoozedUntil, new Date(now))} (${new Date(snoozedUntil).toISOString()}). The thread leaves the user's inbox when this turn ends and comes back then, or sooner when the user writes${watching}. When the snooze runs out you get a new turn to check on what you were waiting for.`,
     };
   };
   bb.agents.registerTool({
@@ -2070,6 +2097,87 @@ export default async function plugin(bb: BbPluginApi) {
     if (shutdown.signal.aborted) return;
     await refreshProjectRhythms();
   })();
+
+  /**
+   * Sends each agent whose snooze ran its course a turn to pick the work back
+   * up. A wake that is no longer owed is dropped; a send that fails is tried
+   * again on the next sweep, a few times at most.
+   */
+  const sweepAgentWakes = async (): Promise<void> => {
+    if (shutdown.signal.aborted) return;
+    const now = Date.now();
+    const verdicts = new Map<string, "wake" | "wait" | "drop">();
+    const wakes = await updateAgentWakes((current) => current);
+    for (const wake of wakes) {
+      let thread: Awaited<ReturnType<typeof bb.sdk.threads.get>> | null;
+      try {
+        thread = await bb.sdk.threads.get({ threadId: wake.threadId });
+      } catch {
+        // Unreachable is not gone: try again on the next sweep.
+        thread = null;
+        if (readOne(wake.threadId) !== undefined && now < wake.snoozedUntil + 86_400_000) {
+          verdicts.set(wake.threadId, "wait");
+          continue;
+        }
+      }
+      verdicts.set(
+        wake.threadId,
+        agentWakeVerdict({
+          wake,
+          lifecycle: readOne(wake.threadId),
+          thread,
+          turnPending: pendingSelfSnoozes.has(wake.threadId),
+          now,
+        }),
+      );
+    }
+    const sent = new Set<string>();
+    const failed = new Set<string>();
+    for (const wake of wakes) {
+      if (verdicts.get(wake.threadId) !== "wake") continue;
+      try {
+        await unsnoozeThenSend(wake.threadId, async () => {
+          await bb.sdk.threads.send({
+            threadId: wake.threadId,
+            mode: "auto",
+            input: [
+              {
+                type: "text",
+                text: agentText.read("self-snooze-wake", {
+                  requestedAt: new Date(wake.requestedAt).toISOString(),
+                  snoozedUntil: new Date(wake.snoozedUntil).toISOString(),
+                }),
+                mentions: [],
+              },
+            ],
+          });
+        });
+        sent.add(wake.threadId);
+        bb.log.info(`agent snooze ${wake.threadId} ran out; sent its wake turn`);
+      } catch (error) {
+        failed.add(wake.threadId);
+        bb.log.warn(`agent snooze wake ${wake.threadId} failed: ${String(error)}`);
+      }
+    }
+    if (sent.size > 0) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+    await updateAgentWakes((current) =>
+      current.flatMap((wake) => {
+        // A snooze the agent renewed during the sweep is a new wake.
+        const swept = wakes.find((entry) => entry.threadId === wake.threadId);
+        if (swept === undefined || swept.snoozedUntil !== wake.snoozedUntil) return [wake];
+        const verdict = verdicts.get(wake.threadId);
+        if (verdict === "drop" || sent.has(wake.threadId)) return [];
+        if (failed.has(wake.threadId)) {
+          return wake.failures + 1 >= MAX_AGENT_WAKE_FAILURES
+            ? []
+            : [{ ...wake, failures: wake.failures + 1 }];
+        }
+        return [wake];
+      }),
+    );
+  };
+  // Every minute: the wake lands within a minute of the time the agent asked.
+  bb.background.schedule("agent-wakes", "* * * * *", sweepAgentWakes);
 
   bb.background.schedule("pr-watch", "0 * * * *", async () => {
     if (shutdown.signal.aborted) return;
