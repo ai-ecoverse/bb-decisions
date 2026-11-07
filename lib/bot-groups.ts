@@ -1,5 +1,5 @@
-import type { InboxThreadNode, VisibleInboxRow } from "../../lib/inbox-tree.ts";
-import { needsUser, type ProjectGroup } from "../../lib/project-groups.ts";
+import type { InboxThreadNode, VisibleInboxRow } from "./inbox-tree.ts";
+import { needsUser, type ProjectGroup } from "./project-groups.ts";
 
 /**
  * One bot on the Bots shelf. It reuses the project group's shape, keyed by

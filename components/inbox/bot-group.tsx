@@ -1,19 +1,17 @@
 import { useState, type ReactNode } from "react";
 import * as ContextMenu from "@radix-ui/react-context-menu";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import { Icon, type IconName } from "../../components/ui/icon";
+import { Icon, type IconName } from "../ui/icon";
 import { cn } from "../../lib/utils";
-import { FadingText } from "../../components/inbox/thread-details";
-import {
-  MENU_ITEM_CLASS,
-  MenuSurface,
-  openMenuFromKeyboard,
-} from "../../components/inbox/menu-surface";
-import { SlidingDisclosure } from "../../components/inbox/sliding-disclosure";
+import { FadingText } from "./thread-details";
+import { MENU_ITEM_CLASS, MenuSurface, openMenuFromKeyboard } from "./menu-surface";
+import { SlidingDisclosure } from "./sliding-disclosure";
 import type { HeaderMeasureProps } from "../../hooks/use-inbox-window";
-import type { BotMetadata } from "../contract";
-import { SidebarBotIcon } from "./sidebar-bot-icon";
-import type { BotsActions } from "./bots-controller";
+import {
+  SidebarBotIcon,
+  type BotMetadata,
+  type BotsActions,
+} from "@smsunarto/bb-plugin-bots/shelf";
 
 interface MenuEntry {
   label: string;
