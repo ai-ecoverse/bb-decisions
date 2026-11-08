@@ -1,4 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  DisclosureViewContext,
+  SlidingDisclosure,
+  type DisclosureView,
+} from "./sliding-disclosure";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -14,7 +27,6 @@ import {
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
-import { Icon } from "../ui/icon";
 import { cn } from "../../lib/utils";
 import { Select, SelectContent, SelectItem, SelectValue } from "../ui/select";
 import { ThreadCard } from "./thread-card";
@@ -37,7 +49,6 @@ import { useCommittedEvent } from "../../hooks/use-committed-event";
 import { forgetSidebarActions, publishSidebarActions } from "../../lib/sidebar-actions-bridge";
 import { toThreadActionTarget } from "../../lib/thread-action-target";
 import { usePendingArchives } from "./pending-archives";
-import { TRAILING_GLYPH_BOX_CLASS } from "./status-slot";
 import { archiveAsksFirst, filterByProject, nextThreadIdAfterSettle } from "../../lib/inbox";
 import {
   buildInboxTree,
@@ -61,6 +72,29 @@ import {
   type ProjectGroup as ProjectGroupRows,
 } from "../../lib/project-groups";
 import { ProjectGroup, SortableProjectGroup } from "./project-group";
+import {
+  BotWorkflowRuns,
+  WorkflowRunsContext,
+  conversationRoots,
+  isWorking,
+  type BotMetadata,
+  useBotsController,
+  useBotsModel,
+  useBotsPluginEnabled,
+  useWorkflowRunsData,
+} from "@smsunarto/bb-plugin-bots/shelf";
+import { groupRowsByBot } from "../../lib/bot-groups";
+import {
+  BotRow,
+  BotsError,
+  BotsLoading,
+  BotsOffline,
+  PinnedBotGrid,
+  botShelves,
+  type BotSummary,
+} from "./bot-cards";
+import { useSidebarTab, type SidebarTab } from "../../hooks/use-sidebar-tab";
+import { Icon } from "../ui/icon";
 import { isShelvedThread } from "../../lib/settled-threads";
 import { retainUnchangedThreads } from "../../lib/stable-threads";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
@@ -151,8 +185,6 @@ function InboxList({
   const visibility = useMachineVisibility(machines);
   // Optional enhancements stay off until the SDK confirms an explicit opt-in.
   const { values: settingValues, isLoading: settingsLoading } = useSettings();
-  const showProviderIcon = settingValues?.showProviderIcon === true;
-  const compactThreads = settingValues?.compactThreads === true;
   const repositoryGroupsEnabled = settingValues?.groupThreadsByProject !== false;
 
   const gitButlerLabels = useGitButlerLabels(threads, settingValues?.gitButlerBranches === true);
@@ -174,18 +206,35 @@ function InboxList({
     () => projects.filter((project) => !project.isPersonal).map((project) => project.id),
     [projects],
   );
+  // Bots and their bindings, joined to every listed thread (archived ones
+  // too, so a settled child still knows its bot). They come from the Bots
+  // plugin; with it off there is no Bots shelf and no read.
+  const botsEnabled = useBotsPluginEnabled() === true;
+  const bots = useBotsModel(sidebarThreads, botsEnabled);
+  const { actions: botsActions, dialogs: botDialogs } = useBotsController(bots, onNavigate);
+  const workflowRuns = useWorkflowRunsData(bots.bots.length > 0);
+  // Only a shown bot claims its threads for the Bots shelf: a hidden bot's
+  // conversations stay on their usual shelves until it wakes.
+  const shelfBotOf = useMemo(() => {
+    const shown = new Set(bots.shownBotIds);
+    return (threadId: string) => {
+      const botId = bots.ownerOf(threadId);
+      return botId !== null && shown.has(botId) ? botId : null;
+    };
+  }, [bots]);
   const { tree, shelves, toggleThread, revealFamily } = useInboxTree(
     threads,
     lifecycle,
     scope,
     visibility.hiddenMachineIds,
     searchQuery,
+    shelfBotOf,
   );
   const shelvedTotal = Object.values(shelves).reduce((total, rows) => total + rows.length, 0);
   const searching = searchQuery.trim().length > 0;
   // An active machine filter keeps its repository header even when only one
   // repository remains. The header is the only visible repository identity on
-  // compact rows, and is useful context when scanning one machine's work.
+  // a row, and is useful context when scanning one machine's work.
   const grouped = repositoryGroupsEnabled && (visibility.active || shouldGroupByProject(shelves));
   const { isGroupCollapsed, toggleGroup } = useCollapsedGroups();
   // A dropped group draws in its new slot before bb's write lands: the order
@@ -194,7 +243,68 @@ function InboxList({
   const [projectOrderOverride, setProjectOrderOverride] = useState<readonly string[] | null>(null);
   useEffect(() => setProjectOrderOverride(null), [projectOrder]);
   const orderedProjectIds = projectOrderOverride ?? projectOrder;
-  const groupedShelves = useMemo(() => {
+  // Only the Bots grouping reads the open thread, so navigation regroups it alone.
+  const botShelfGroups = useMemo(
+    () =>
+      groupRowsByBot(shelves.bots, {
+        botIds: bots.shownBotIds,
+        ownerOf: shelfBotOf,
+        isCompleted: bots.isCompleted,
+        showCompleted: NO_BOT_IDS,
+        activeThreadId,
+      }),
+    [shelves.bots, bots, shelfBotOf, activeThreadId],
+  );
+  // The Bots tab shows once Bots has loaded; until then, and with Bots off,
+  // the list is the Code tab alone.
+  const [chosenTab, setTab] = useSidebarTab();
+  // The tabs show as soon as Bots is on; the Bots tab draws its own loading,
+  // failed, and offline states. With Bots off the list is the Code tab alone.
+  const tab: SidebarTab = botsEnabled ? chosenTab : "code";
+  const disclosureView = useDisclosureView(tab);
+  const activeBotId = activeThreadId === null ? null : shelfBotOf(activeThreadId);
+  // Opening a bot's conversation from anywhere (a link, the composer, bb's
+  // keys) brings the Bots tab forward, so its bot shows as the open one.
+  // Adjusted during render, once per open thread and its bot (which may load
+  // after the thread), so the list never paints the wrong tab first and a
+  // later switch back to Code sticks.
+  const followKey = activeBotId === null ? null : `${activeThreadId}:${activeBotId}`;
+  const [followedKey, setFollowedKey] = useState<string | null>(null);
+  if (followKey !== followedKey) {
+    setFollowedKey(followKey);
+    if (activeBotId !== null) setTab("bots");
+  }
+  // Attention comes from the shelf's rows; a row's second line is the bot's
+  // latest main-chat reply, searched or not.
+  const botSummaries = useMemo(() => {
+    const attention = new Map(botShelfGroups.map((group) => [group.projectId, group.attention]));
+    const excerpts = new Map(
+      (bots.list?.lastMessages ?? []).map((message) => [message.botId, message.text]),
+    );
+    const summaries = new Map<string, BotSummary>();
+    for (const botId of bots.shownBotIds) {
+      const threads = bots.threadsByBot.get(botId) ?? [];
+      let newest: PluginSidebarThread | null = null;
+      // A root is any conversation whose parent is not among the bot's own,
+      // so a child moved to this bot, or one that outlived its parent, counts.
+      for (const thread of conversationRoots(threads))
+        if (newest === null || thread.updatedAt > newest.updatedAt) newest = thread;
+      summaries.set(botId, {
+        attention: attention.get(botId) ?? 0,
+        working: threads.some(isWorking),
+        excerpt: excerpts.get(botId) ?? null,
+        finished: newest !== null && bots.isCompleted(newest.id),
+      });
+    }
+    return summaries;
+  }, [botShelfGroups, bots]);
+  // The Bots tab lists bots, not conversations; a search lists every bot's
+  // matching conversations instead.
+  const botTabGroups = useMemo(
+    () => (searching ? botShelfGroups.filter((group) => group.rows.length > 0) : NO_GROUPS),
+    [botShelfGroups, searching],
+  );
+  const projectShelfGroups = useMemo(() => {
     const groupsFor = (shelf: InboxShelf): ProjectGroupRows[] =>
       groupRowsByProject(shelves[shelf], orderedProjectIds, (projectId) =>
         personalProjectIds.has(projectId),
@@ -203,40 +313,87 @@ function InboxList({
       pinned: groupsFor("pinned"),
       nextAction: groupsFor("nextAction"),
       waiting: groupsFor("waiting"),
+      slopcop: groupsFor("slopcop"),
       snoozed: groupsFor("snoozed"),
       settled: groupsFor("settled"),
     };
   }, [shelves, orderedProjectIds, personalProjectIds]);
-  const { pinned, nextAction, waiting } = groupedShelves;
-  const { shelfViews, windowLayout, waitingOpen } = useShelfWindow(
+  const groupedShelves = useMemo(
+    () => ({ ...projectShelfGroups, bots: botShelfGroups }),
+    [projectShelfGroups, botShelfGroups],
+  );
+  const { pinned, nextAction, waiting, slopcop } = groupedShelves;
+  const { shelfViews, windowLayout, waitingOpen, slopcopOpen } = useShelfWindow(
     groupedShelves,
     grouped,
     searching,
     isGroupCollapsed,
+    tab,
+    botTabGroups,
   );
   // The rows the user can see, in the order they see them and tagged with the
   // shelf they sit under, so settling walks to the visible neighbour in its
   // own section and never into a folded group or another shelf.
   const visibleActiveRows = useMemo(
     () =>
-      (
-        [
-          ["pinned", pinned],
-          ["nextAction", nextAction],
-          ["waiting", waitingOpen ? waiting : []],
-        ] as const
-      ).flatMap(([shelf, groups]) =>
-        groups.flatMap((group) =>
-          grouped && !searching && isGroupCollapsed(groupCollapseKey(shelf, group.projectId))
-            ? []
-            : group.rows.map((row) => ({ shelf, row })),
-        ),
-      ),
-    [pinned, nextAction, waiting, waitingOpen, searching, grouped, isGroupCollapsed],
+      tab === "bots"
+        ? botTabGroups.flatMap((group) =>
+            group.rows.map((row) => ({ shelf: "bots" as const, row })),
+          )
+        : (
+            [
+              ["pinned", pinned],
+              ["nextAction", nextAction],
+              ["waiting", waitingOpen ? waiting : []],
+              ["slopcop", slopcopOpen ? slopcop : []],
+            ] as const
+          ).flatMap(([shelf, groups]) =>
+            groups.flatMap((group) =>
+              grouped && !searching && isGroupCollapsed(groupCollapseKey(shelf, group.projectId))
+                ? []
+                : group.rows.map((row) => ({ shelf, row })),
+            ),
+          ),
+    [
+      tab,
+      botTabGroups,
+      pinned,
+      nextAction,
+      waiting,
+      waitingOpen,
+      slopcop,
+      slopcopOpen,
+      searching,
+      grouped,
+      isGroupCollapsed,
+    ],
   );
   // A machine scope carries into the composer, which preselects that machine
   // for the new environment when it can host one.
   const navigate = useBbNavigate();
+  const selectableBots = useMemo(() => {
+    const shown = new Set(bots.shownBotIds);
+    return bots.bots.filter((bot) => shown.has(bot.id));
+  }, [bots.bots, bots.shownBotIds]);
+  const pinnedBots = useMemo(
+    () => selectableBots.filter((bot) => bot.pinned === true),
+    [selectableBots],
+  );
+  const botShelfList = useMemo(
+    () => botShelves(selectableBots, bots.list?.sections ?? NO_SECTIONS),
+    [selectableBots, bots.list?.sections],
+  );
+  // Opening a bot goes to its main chat, the one conversation the user talks
+  // in, starting it when it is gone.
+  const openBot = useCommittedEvent((bot: BotMetadata) => {
+    const live = bots.threadsByBot.get(bot.id) ?? [];
+    if (bot.mainThreadId === null || !live.some((thread) => thread.id === bot.mainThreadId)) {
+      botsActions.openMainChat(bot);
+      return;
+    }
+    navigate.toThread(bot.mainThreadId);
+    onNavigate();
+  });
   const onNewThread = useCommittedEvent((projectId: string) => {
     const hostId = visibility.composerHostId;
     navigate.toCompose({
@@ -322,7 +479,6 @@ function InboxList({
           isUnread={row.isUnread}
           isNaming={namingThreads.has(thread.id)}
           thread={thread}
-          compactThreads={compactThreads}
           projectName={projectNameById.get(thread.projectId) ?? null}
           provider={providerInfoById.get(thread.providerId)}
           branchName={branchName}
@@ -340,15 +496,13 @@ function InboxList({
         />
       );
     }
-    return (
+    const card = (
       <ThreadCard
         isUnread={row.isUnread}
         isNaming={namingThreads.has(thread.id)}
         thread={thread}
         shelf={shelf}
         provider={providerInfoById.get(thread.providerId)}
-        showProviderIcon={showProviderIcon}
-        compactThreads={compactThreads}
         depth={row.depth}
         parentId={row.parentId}
         parentTitle={row.parentTitle}
@@ -368,6 +522,19 @@ function InboxList({
         drag={drag}
         dropAllowed={threadDropAllowed(drag, tree, thread.id)}
       />
+    );
+    return shelf === "bots" ? (
+      <>
+        {card}
+        <BotWorkflowRuns
+          threadId={thread.id}
+          depth={row.depth}
+          activeThreadId={activeThreadId}
+          onNavigate={onNavigate}
+        />
+      </>
+    ) : (
+      card
     );
   };
   const renderRows = (
@@ -458,7 +625,7 @@ function InboxList({
   const inboxWindow = useInboxWindow({
     layout: windowLayout,
     scrollRef,
-    estimateSize: (item) => estimateInboxItemSize(item, { isCompactViewport, compactThreads }),
+    estimateSize: (item) => estimateInboxItemSize(item, isCompactViewport),
     pinnedThreadIds: [
       activeThreadId,
       focusedRow.focusedThreadId,
@@ -473,116 +640,222 @@ function InboxList({
       knownMachines={sidebar.experimental_hosts}
     >
       {pendingArchives.runners}
-      <DndContext {...sidebarDrag.contextProps}>
-        <div
-          data-gtd-sidebar-thread-list=""
-          className="flex min-h-0 flex-1 flex-col"
-          onClickCapture={(event) => {
-            // A drag's trailing click must not act on what it lands on.
-            if (performance.now() - lastDragEndAt.current < 200) {
-              event.preventDefault();
-              event.stopPropagation();
-            }
-          }}
-        >
-          <div className="flex shrink-0 items-center gap-1 px-2 pb-0.5">
-            <Select value={scope} onValueChange={setScope}>
-              {/* It sizes to its label, so the chevron sits beside it. The
-                machine picker takes the slack. */}
-              <ScopeTrigger
-                isCompactViewport={isCompactViewport}
-                className="min-w-0 flex-initial justify-start font-medium"
-                aria-label={`Project scope: ${scopeLabel}`}
-              >
-                <SelectValue />
-              </ScopeTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_PROJECTS} className={scopeItemClassName(isCompactViewport)}>
-                  All projects
-                </SelectItem>
-                {projects.map((project) => (
-                  <SelectItem
-                    key={project.id}
-                    value={project.id}
-                    className={scopeItemClassName(isCompactViewport)}
-                  >
-                    {project.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <MachineVisibilityPicker
-              machines={machines}
-              visibility={visibility}
-              onChange={visibility.change}
-              isCompactViewport={isCompactViewport}
-            />
-          </div>
-
+      {botDialogs}
+      <WorkflowRunsContext.Provider value={workflowRuns}>
+        <DndContext {...sidebarDrag.contextProps}>
           <div
-            ref={scrollRef}
-            className={cn(
-              "min-h-0 flex-1 overflow-y-auto px-1.5",
-              isCompactViewport ? "pb-8" : "pb-2",
-            )}
-            // bb's compact footer overlays the list edge. Fade content into that
-            // surface, while the matching padding lets the final row scroll clear.
-            style={isCompactViewport ? MOBILE_SCROLL_FADE_STYLE : undefined}
-            onFocus={focusedRow.onFocus}
-            onBlur={focusedRow.onBlur}
-          >
-            <InboxContent
-              status={status}
-              // Until the saved machine choice loads, every machine counts as
-              // visible, so painting early would flash hidden machines' rows.
-              ready={
-                lifecycle.shelvesReady &&
-                visibility.ready &&
-                sidebar.experimental_archived?.status !== "loading"
+            data-gtd-sidebar-thread-list=""
+            className="flex min-h-0 flex-1 flex-col"
+            onClickCapture={(event) => {
+              // A drag's trailing click must not act on what it lands on.
+              if (performance.now() - lastDragEndAt.current < 200) {
+                event.preventDefault();
+                event.stopPropagation();
               }
-              count={shelvedTotal}
-              searchQuery={searchQuery}
-            >
-              {shelfViews.map(({ shelf, label, expanded, onToggle }) =>
-                groupedShelves[shelf].length > 0 ? (
-                  <Shelf
-                    key={label}
-                    label={label}
-                    count={shelves[shelf].length}
+            }}
+          >
+            {botsEnabled ? (
+              <SidebarTabs
+                tab={tab}
+                onChange={setTab}
+                codeCount={shelves.nextAction.length}
+                isCompactViewport={isCompactViewport}
+              />
+            ) : null}
+            {/* Project and machine filters sort code threads; bots have neither. */}
+            {tab === "code" ? (
+              <div className="flex shrink-0 items-center gap-1 px-2 pb-0.5">
+                <Select value={scope} onValueChange={setScope}>
+                  {/* It sizes to its label, so the chevron sits beside it. The
+                machine picker takes the slack. */}
+                  <ScopeTrigger
                     isCompactViewport={isCompactViewport}
-                    expanded={expanded}
-                    onToggle={onToggle}
-                    measureRef={inboxWindow.measureRef}
-                    measureIndex={windowLayout.headerIndex.get(shelfKey(shelf))}
+                    className="min-w-0 flex-initial justify-start font-medium"
+                    aria-label={`Project scope: ${scopeLabel}`}
                   >
-                    {renderGroups(shelf, groupedShelves[shelf])}
-                  </Shelf>
-                ) : null,
+                    <SelectValue />
+                  </ScopeTrigger>
+                  <SelectContent>
+                    <SelectItem
+                      value={ALL_PROJECTS}
+                      className={scopeItemClassName(isCompactViewport)}
+                    >
+                      All projects
+                    </SelectItem>
+                    {projects.map((project) => (
+                      <SelectItem
+                        key={project.id}
+                        value={project.id}
+                        className={scopeItemClassName(isCompactViewport)}
+                      >
+                        {project.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <MachineVisibilityPicker
+                  machines={machines}
+                  visibility={visibility}
+                  onChange={visibility.change}
+                  isCompactViewport={isCompactViewport}
+                />
+              </div>
+            ) : null}
+
+            <div
+              ref={scrollRef}
+              className={cn(
+                "min-h-0 flex-1 overflow-y-auto px-1.5",
+                isCompactViewport ? "pb-8" : "pb-2",
               )}
-            </InboxContent>
+              // bb's compact footer overlays the list edge. Fade content into that
+              // surface, while the matching padding lets the final row scroll clear.
+              style={isCompactViewport ? MOBILE_SCROLL_FADE_STYLE : undefined}
+              onFocus={focusedRow.onFocus}
+              onBlur={focusedRow.onBlur}
+            >
+              <DisclosureViewContext.Provider value={disclosureView}>
+                <InboxContent
+                  status={status}
+                  // Until the saved machine choice loads, every machine counts as
+                  // visible, so painting early would flash hidden machines' rows.
+                  ready={
+                    lifecycle.shelvesReady &&
+                    visibility.ready &&
+                    sidebar.experimental_archived?.status !== "loading"
+                  }
+                  count={shelvedTotal}
+                  // The Bots tab lists bots, so an empty thread list leaves it whole.
+                  keepShelves={tab === "bots"}
+                  searchQuery={searchQuery}
+                >
+                  {tab === "bots" ? (
+                    <section aria-label="Bots">
+                      <div
+                        // oxlint-disable-next-line react/refs -- passes the virtualizer's callback ref; nothing reads .current
+                        ref={inboxWindow.measureRef}
+                        data-index={windowLayout.headerIndex.get(shelfKey("bots"))}
+                      >
+                        {bots.list === undefined ? (
+                          bots.failed ? (
+                            <BotsError onRetry={bots.retry} />
+                          ) : (
+                            <BotsLoading />
+                          )
+                        ) : searching ? (
+                          <BotConversationsHeading
+                            empty={botTabGroups.every((group) => group.rows.length === 0)}
+                          />
+                        ) : (
+                          <>
+                            {bots.failed ? <BotsOffline onRetry={bots.retry} /> : null}
+                            <PinnedBotGrid
+                              bots={pinnedBots}
+                              threadsByBot={bots.threadsByBot}
+                              activeBotId={activeBotId}
+                              onOpen={openBot}
+                              actions={botsActions}
+                              canMove={!isCompactViewport}
+                            />
+                            {botShelfList.map((botShelf) => (
+                              <Shelf
+                                key={botShelf.key}
+                                label={botShelf.label}
+                                count={botShelf.bots.length}
+                                isCompactViewport={isCompactViewport}
+                                measureRef={IGNORE_MEASURE}
+                                measureIndex={undefined}
+                              >
+                                <ul className="flex flex-col">
+                                  {botShelf.bots.map((bot, index) => (
+                                    <li key={bot.id}>
+                                      <BotRow
+                                        bot={bot}
+                                        summary={botSummaries.get(bot.id)}
+                                        threads={bots.threadsByBot.get(bot.id) ?? NO_BOT_THREADS}
+                                        active={bot.id === activeBotId}
+                                        onOpen={openBot}
+                                        actions={botsActions}
+                                        group={botShelf.bots}
+                                        canMoveUp={!isCompactViewport && index > 0}
+                                        canMoveDown={
+                                          !isCompactViewport && index < botShelf.bots.length - 1
+                                        }
+                                      />
+                                    </li>
+                                  ))}
+                                </ul>
+                              </Shelf>
+                            ))}
+                          </>
+                        )}
+                      </div>
+                      <ul className="flex flex-col">
+                        {renderRows(
+                          "bots",
+                          shelfKey("bots"),
+                          botTabGroups.flatMap((group) => group.rows),
+                          false,
+                        )}
+                      </ul>
+                    </section>
+                  ) : null}
+                  {shelfViews.map(({ shelf, label, fold, showEmpty }) =>
+                    groupedShelves[shelf].length > 0 || showEmpty === true ? (
+                      <Shelf
+                        key={label}
+                        label={label}
+                        count={shelves[shelf].length}
+                        isCompactViewport={isCompactViewport}
+                        fold={fold}
+                        measureRef={inboxWindow.measureRef}
+                        measureIndex={windowLayout.headerIndex.get(shelfKey(shelf))}
+                      >
+                        {renderGroups(shelf, groupedShelves[shelf])}
+                      </Shelf>
+                    ) : null,
+                  )}
+                </InboxContent>
+              </DisclosureViewContext.Provider>
+            </div>
           </div>
-        </div>
-        {/* The ghost rides the pointer from document.body, clear of the list's
+          {/* The ghost rides the pointer from document.body, clear of the list's
           scroll clip, so the rows themselves never shift under the drag. */}
-        {createPortal(
-          <div {...portalScope}>
-            <DragOverlay dropAnimation={null}>
-              {dragGhostTitle === null ? null : <NestDragGhost title={dragGhostTitle} />}
-            </DragOverlay>
-          </div>,
-          document.body,
-        )}
-      </DndContext>
+          {createPortal(
+            <div {...portalScope}>
+              <DragOverlay dropAnimation={null}>
+                {dragGhostTitle === null ? null : <NestDragGhost title={dragGhostTitle} />}
+              </DragOverlay>
+            </div>,
+            document.body,
+          )}
+        </DndContext>
+      </WorkflowRunsContext.Provider>
     </MachineAppearanceProvider>
   );
 }
+
+/** A shelf's collapse toggle: its open state and the click that flips it. */
+interface ShelfFold {
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+const NO_BOT_IDS: ReadonlySet<string> = new Set();
+const NO_GROUPS: readonly ProjectGroupRows[] = [];
+const NO_SECTIONS: readonly { id: string; name: string; order: number }[] = [];
+const NO_BOT_THREADS: readonly PluginSidebarThread[] = [];
+/** Bot shelves sit inside the Bots tab's one measured header, so they measure nothing. */
+const IGNORE_MEASURE = () => {};
+const NO_SHELF_VIEWS: readonly ShelfView[] = [];
 
 interface ShelfView {
   shelf: InboxShelf;
   label: string;
   /** Present on the shelves that fold; absent, the shelf always shows. */
-  expanded?: boolean;
-  onToggle?: () => void;
+  fold?: ShelfFold;
+  /** Draw the header even with nothing on the shelf. */
+  showEmpty?: boolean;
 }
 
 /**
@@ -594,56 +867,88 @@ function useShelfWindow(
   grouped: boolean,
   searching: boolean,
   isGroupCollapsed: (key: string) => boolean,
+  tab: SidebarTab,
+  /** The Bots tab's conversations: the selected bot's, or every match while searching. */
+  botTabGroups: readonly ProjectGroupRows[],
 ) {
   const [showSnoozed, setShowSnoozed] = useState(false);
   const [showSettled, setShowSettled] = useState(false);
-  // Waiting is the one active shelf worth folding away: its rows are work you
-  // cannot act on, and they can outnumber Next Action several times over.
+  // Waiting and SlopCop are the active shelves worth folding away: Waiting's
+  // rows are work you cannot act on, SlopCop's are reviews no one asked for
+  // in this list, and either can outnumber Next Action several times over.
   const [showWaiting, setShowWaiting] = useState(true);
+  const [showSlopcop, setShowSlopcop] = useState(false);
   // Pinned and Next Action always show; the rest fold, and a search opens
   // them all.
   const waitingOpen = showWaiting || searching;
+  const slopcopOpen = showSlopcop || searching;
   const snoozedOpen = showSnoozed || searching;
   const settledOpen = showSettled || searching;
-  // Every shelf in the order it draws.
-  const shelfViews: readonly ShelfView[] = [
+  // Every Code shelf in the order it draws. The Bots tab draws its own.
+  const codeShelfViews: readonly ShelfView[] = [
     { shelf: "pinned", label: "Pinned" },
     { shelf: "nextAction", label: "Next Action" },
     {
       shelf: "waiting",
       label: "Waiting",
-      expanded: waitingOpen,
-      onToggle: () => setShowWaiting((open) => !open),
+      fold: { expanded: waitingOpen, onToggle: () => setShowWaiting((open) => !open) },
+    },
+    {
+      shelf: "slopcop",
+      label: "SlopCop",
+      fold: { expanded: slopcopOpen, onToggle: () => setShowSlopcop((open) => !open) },
     },
     {
       shelf: "snoozed",
       label: "Snoozed",
-      expanded: snoozedOpen,
-      onToggle: () => setShowSnoozed((open) => !open),
+      fold: { expanded: snoozedOpen, onToggle: () => setShowSnoozed((open) => !open) },
     },
     {
       shelf: "settled",
       label: "Settled",
-      expanded: settledOpen,
-      onToggle: () => setShowSettled((open) => !open),
+      fold: { expanded: settledOpen, onToggle: () => setShowSettled((open) => !open) },
     },
   ];
+  const shelfViews = tab === "bots" ? NO_SHELF_VIEWS : codeShelfViews;
   const windowLayout = useMemo(
     () =>
       buildInboxWindow(
-        [
-          { shelf: "pinned", expanded: true, groups: groupedShelves.pinned },
-          { shelf: "nextAction", expanded: true, groups: groupedShelves.nextAction },
-          { shelf: "waiting", expanded: waitingOpen, groups: groupedShelves.waiting },
-          { shelf: "snoozed", expanded: snoozedOpen, groups: groupedShelves.snoozed },
-          { shelf: "settled", expanded: settledOpen, groups: groupedShelves.settled },
-        ],
+        tab === "bots"
+          ? // One header (the cards and the list's heading), then the rows.
+            [
+              {
+                shelf: "bots",
+                expanded: true,
+                groups: botTabGroups,
+                grouped: false,
+                showEmpty: true,
+              },
+            ]
+          : [
+              { shelf: "pinned", expanded: true, groups: groupedShelves.pinned },
+              { shelf: "nextAction", expanded: true, groups: groupedShelves.nextAction },
+              { shelf: "waiting", expanded: waitingOpen, groups: groupedShelves.waiting },
+              { shelf: "slopcop", expanded: slopcopOpen, groups: groupedShelves.slopcop },
+              { shelf: "snoozed", expanded: snoozedOpen, groups: groupedShelves.snoozed },
+              { shelf: "settled", expanded: settledOpen, groups: groupedShelves.settled },
+            ],
         grouped,
         (key) => searching || !isGroupCollapsed(key),
       ),
-    [groupedShelves, waitingOpen, snoozedOpen, settledOpen, grouped, searching, isGroupCollapsed],
+    [
+      groupedShelves,
+      tab,
+      botTabGroups,
+      waitingOpen,
+      slopcopOpen,
+      snoozedOpen,
+      settledOpen,
+      grouped,
+      searching,
+      isGroupCollapsed,
+    ],
   );
-  return { shelfViews, windowLayout, waitingOpen };
+  return { shelfViews, windowLayout, waitingOpen, slopcopOpen };
 }
 
 /**
@@ -920,10 +1225,10 @@ function useInboxTree(
   scope: string,
   hiddenMachineIds: ReadonlySet<string>,
   searchQuery: string,
+  botOf: (threadId: string) => string | null,
 ) {
-  // Folded families are bb's own preference, shared with the built-in
-  // sidebar and kept across reloads. Folded project groups stay session state
-  // below: bb has no per-shelf project key and its preference keys are closed.
+  // Folded families are the backend's `expandedThreads` preference, kept
+  // across reloads and windows. Folded project groups stay session state below.
   const familyIds = useMemo(() => {
     const listed = new Set(threads.map((thread) => thread.id));
     return [
@@ -950,9 +1255,10 @@ function useInboxTree(
         {
           arrivals,
           snoozedAtFor: lifecycle.snoozedAtFor,
+          botOf,
         },
       ),
-    [lifecycle, scope, hiddenMachineIds, searchQuery, threads, arrivals],
+    [lifecycle, scope, hiddenMachineIds, searchQuery, threads, arrivals, botOf],
   );
   const shelves = useMemo(() => {
     const rows = (shelf: (typeof tree)[number]["shelf"]) =>
@@ -963,8 +1269,10 @@ function useInboxTree(
       );
     return {
       pinned: rows("pinned"),
+      bots: rows("bots"),
       nextAction: rows("nextAction"),
       waiting: rows("waiting"),
+      slopcop: rows("slopcop"),
       snoozed: rows("snoozed"),
       settled: rows("settled"),
     };
@@ -1069,12 +1377,15 @@ function InboxContent({
   status,
   ready,
   count,
+  keepShelves,
   searchQuery,
   children,
 }: {
   status: ReturnType<typeof useSidebarThreads>["status"];
   ready: boolean;
   count: number;
+  /** Draw the children in place of the empty message, for a list that is not threads. */
+  keepShelves: boolean;
   searchQuery: string;
   children: React.ReactNode;
 }) {
@@ -1084,7 +1395,10 @@ function InboxContent({
   }
   if (!ready) return null;
   if (count === 0) {
-    return <InboxStatus>{searchQuery.trim() ? "No threads found" : "No threads yet"}</InboxStatus>;
+    const empty = (
+      <InboxStatus>{searchQuery.trim() ? "No threads found" : "No threads yet"}</InboxStatus>
+    );
+    return keepShelves ? children : empty;
   }
   return children;
 }
@@ -1100,15 +1414,14 @@ function InboxStatus({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * A shelf of full cards. Passing `expanded` and `onToggle` turns the header
- * into a collapse toggle; without them the header is a plain label and the
- * rows always show.
+ * A shelf of full cards. Passing `fold` turns the header into a collapse
+ * toggle; without it the header is a plain label and the rows always show.
  */
 function Shelf({
   label,
   count,
-  expanded,
-  onToggle,
+  fold,
+  action,
   children,
   isCompactViewport,
   measureRef,
@@ -1116,8 +1429,9 @@ function Shelf({
 }: {
   label: string;
   count: number;
-  expanded?: boolean;
-  onToggle?: () => void;
+  fold?: ShelfFold;
+  /** A button at the header's end, such as Bots' New bot. */
+  action?: React.ReactNode;
   children: React.ReactNode;
   isCompactViewport: boolean;
 } & HeaderMeasureProps) {
@@ -1126,16 +1440,17 @@ function Shelf({
       <ShelfHeader
         label={label}
         count={count}
-        expanded={expanded}
-        onToggle={onToggle}
+        fold={fold}
+        action={action}
         isCompactViewport={isCompactViewport}
         measureRef={measureRef}
         measureIndex={measureIndex}
       />
-      {/* Cards need a real gap, not a hairline: their own padding is 6px, so a
-          1px seam let two stacked cards read as one block. Slim rows below get
-          less — a single centred line already carries its own air. */}
-      {expanded === false ? null : children}
+      {fold === undefined ? (
+        children
+      ) : (
+        <SlidingDisclosure open={fold.expanded}>{children}</SlidingDisclosure>
+      )}
     </section>
   );
 }
@@ -1148,27 +1463,27 @@ function Shelf({
 function ShelfHeader({
   label,
   count,
-  expanded,
-  onToggle,
+  fold,
+  action,
   isCompactViewport,
   measureRef,
   measureIndex,
 }: {
   label: string;
   count: number;
-  expanded?: boolean;
-  onToggle?: () => void;
+  fold?: ShelfFold;
+  action?: React.ReactNode;
   isCompactViewport: boolean;
 } & HeaderMeasureProps) {
   const mutedClass = isCompactViewport ? "text-muted-foreground" : "text-muted-foreground/70";
   const title = (
     <span className={cn("text-2xs font-medium", mutedClass)}>
-      {expanded === false ? `${label} (${count})` : label}
+      {fold?.expanded === false ? `${label} (${count})` : label}
     </span>
   );
   const rule = <span className="h-px flex-1 bg-sidebar-border" />;
 
-  if (expanded === undefined || onToggle === undefined) {
+  if (fold === undefined) {
     return (
       <h2
         ref={measureRef}
@@ -1180,9 +1495,6 @@ function ShelfHeader({
       >
         {title}
         {rule}
-        {/* The chevron's empty box, so this rule ends where a folding
-            shelf's does. */}
-        <span aria-hidden className={TRAILING_GLYPH_BOX_CLASS} />
       </h2>
     );
   }
@@ -1191,14 +1503,13 @@ function ShelfHeader({
   // inside it reaches back over the heading's left inset (app.css), so it
   // stays the whole hit target.
   return (
-    <h2 ref={measureRef} data-index={measureIndex} className="gtd-shelf-header flex">
+    <h2 ref={measureRef} data-index={measureIndex} className="gtd-shelf-header group/shelf flex">
       <button
         type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-        // Padded like a card, so the chevron ends on the same right edge as
-        // every row's status and provider glyph. `cursor-pointer` is explicit
-        // because Tailwind v4's preflight gives a button `cursor: default`,
+        onClick={fold.onToggle}
+        aria-expanded={fold.expanded}
+        // The folded count is the only sign of a fold; there is no chevron.
+        // `cursor-pointer` is explicit because Tailwind v4's preflight gives a button `cursor: default`,
         // and the whole header is the hit target for collapsing the shelf.
         className={cn(
           "flex cursor-pointer items-center gap-2 pr-2.5 text-left",
@@ -1207,17 +1518,69 @@ function ShelfHeader({
       >
         {title}
         {rule}
-        <span className={TRAILING_GLYPH_BOX_CLASS}>
-          <Icon
-            name="ChevronDown"
-            className={cn(
-              "size-3 transition-transform motion-reduce:transition-none",
-              mutedClass,
-              !expanded && "-rotate-90",
-            )}
-          />
-        </span>
       </button>
+      {action}
     </h2>
+  );
+}
+
+/** Code (the shelves) and Bots, as one segmented control above the list. */
+function SidebarTabs({
+  tab,
+  onChange,
+  codeCount,
+  isCompactViewport,
+}: {
+  tab: SidebarTab;
+  onChange: (tab: SidebarTab) => void;
+  codeCount: number;
+  isCompactViewport: boolean;
+}) {
+  const option = (value: SidebarTab, label: string, icon: "Code" | "Bot", trailing: ReactNode) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={tab === value}
+      onClick={() => onChange(value)}
+      className="gtd-sidebar-tab"
+    >
+      <Icon name={icon} className="size-3.5 shrink-0" />
+      {label}
+      {trailing}
+    </button>
+  );
+  return (
+    <div
+      role="tablist"
+      aria-label="Sidebar view"
+      className={cn("gtd-sidebar-tabs", isCompactViewport && "gtd-sidebar-tabs-touch")}
+    >
+      {option(
+        "code",
+        "Code",
+        "Code",
+        codeCount > 0 ? <span className="gtd-sidebar-tab-count">{codeCount}</span> : null,
+      )}
+      {option("bots", "Bots", "Bot", null)}
+    </div>
+  );
+}
+
+/** Lets the panels a tab switch mounts appear in place. */
+function useDisclosureView(tab: SidebarTab): DisclosureView {
+  const shown = useRef<unknown>(tab);
+  useEffect(() => {
+    shown.current = tab;
+  }, [tab]);
+  return useMemo(() => ({ current: tab, shown }), [tab]);
+}
+
+/** The label over the Bots tab's search results. */
+function BotConversationsHeading({ empty }: { empty: boolean }) {
+  return (
+    <>
+      <h2 className="gtd-bot-conversations-heading">Results</h2>
+      {empty ? <p className="gtd-bot-conversations-empty">No conversations found</p> : null}
+    </>
   );
 }

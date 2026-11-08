@@ -1,4 +1,6 @@
-// @smsunarto/bb-plugin-gtd-sidebar backend — the settled / snoozed store.
+// @smsunarto/bb-plugin-gtd-sidebar backend — the settled / snoozed store, the
+// forked Thread list's layout preferences, thread naming, GitButler labels, and
+// the GitHub PR watch.
 //
 // This state lives in the plugin's own SQLite database, never on bb's thread.
 // Putting it on the thread would mean a schema change, a wire change, and a
@@ -12,9 +14,8 @@ import { createHash, randomBytes } from "node:crypto";
 // as a path source, so nothing rewrites tsconfig paths for it.
 import { formatWakeTime, parseArchivedThreadIds } from "./lib/lifecycle.ts";
 import { gtdSidebarHostContract } from "./lib/host-contract.ts";
+import type { ThreadLifecycleRow } from "./lib/lifecycle.ts";
 import { createMachineVisibilityStore } from "./lib/machine-visibility-store.ts";
-import { createCollapsedThreadsStore } from "./lib/collapsed-threads.ts";
-import { createThreadNester } from "./lib/nest-thread.ts";
 import { threadFamilyIds } from "./lib/thread-family.ts";
 import { isWithinSettledWindow } from "./lib/settled-threads.ts";
 import { createThreadNamer, subscribeToThreadNaming } from "./thread-namer.ts";
@@ -93,8 +94,14 @@ import {
   type WebhookTunnelStatus,
 } from "./lib/github-webhook-tunnel.ts";
 import { RETIRED_PROJECT_MIGRATIONS } from "./lib/retired-project-migrations.ts";
+import { RETIRED_BOT_MIGRATIONS, registerRetiredBotsExport } from "./lib/retired-bots.ts";
 import { GTD_TAGS, gtdSidebarRpcContract } from "./lib/rpc-contract.ts";
 import { GITHUB_PR_STATUS_PLUGIN_ID, githubPrStatusContract } from "./lib/pull-requests.ts";
+import {
+  createPreferenceStore,
+  preferenceCliCommands,
+  preferencesRpcContract,
+} from "./lib/preference-store.ts";
 
 const baseMigrations = [
   `CREATE TABLE IF NOT EXISTS thread_lifecycle (
@@ -176,17 +183,29 @@ const forkMigrationOrder = [
   ...forkMigrations,
   retirePluginSettlesMigration,
   ...RETIRED_PROJECT_MIGRATIONS,
+  ...RETIRED_BOT_MIGRATIONS,
 ];
 const upstreamMigrationOrder = [
   ...baseMigrations,
   retirePluginSettlesMigration,
   ...forkMigrations,
   ...RETIRED_PROJECT_MIGRATIONS,
+  ...RETIRED_BOT_MIGRATIONS,
 ];
 const currentUpstreamMigrationOrder = [
   ...baseMigrations,
   retirePluginSettlesMigration,
   ...RETIRED_PROJECT_MIGRATIONS,
+  ...forkMigrations,
+  ...RETIRED_BOT_MIGRATIONS,
+];
+// Upstream then appended the retired Bots tables, so a pure upstream database
+// from after that has them where the fork's own tables would go.
+const upstreamWithBotsMigrationOrder = [
+  ...baseMigrations,
+  retirePluginSettlesMigration,
+  ...RETIRED_PROJECT_MIGRATIONS,
+  ...RETIRED_BOT_MIGRATIONS,
   ...forkMigrations,
 ];
 
@@ -211,6 +230,14 @@ export function migrationsForDatabase(db: {
         return upstreamMigrationOrder;
       }
       if (next?.statement_hash === migrationHash(RETIRED_PROJECT_MIGRATIONS[0]!)) {
+        const afterProjects = db
+          .prepare(`SELECT statement_hash FROM _bb_migrations WHERE id = ?`)
+          .get(3 + RETIRED_PROJECT_MIGRATIONS.length) as
+          | { statement_hash: string | null }
+          | undefined;
+        if (afterProjects?.statement_hash === migrationHash(RETIRED_BOT_MIGRATIONS[0]!)) {
+          return upstreamWithBotsMigrationOrder;
+        }
         return currentUpstreamMigrationOrder;
       }
       // A pure upstream database that has only reached the archive migration
@@ -293,11 +320,6 @@ function asPersistedBrowserTab(
   };
 }
 
-/** How often the backend checks thread-list for folds made in bb's sidebar. */
-const FOLD_CHECK_MS = 2_000;
-/** The slowest check while thread-list keeps failing. */
-const FOLD_CHECK_MAX_MS = 30_000;
-
 export { PR_INDEX_CHANNEL, WEBHOOK_TUNNEL_CHANNEL } from "./lib/channels.ts";
 export { gtdSidebarRpcContract } from "./lib/rpc-contract.ts";
 /** Releases are hourly news at best; the reconcile runs every ten minutes. */
@@ -319,20 +341,6 @@ export default async function plugin(bb: BbPluginApi) {
       label: "Group threads by project",
       description: "Organize each sidebar shelf into project groups.",
       default: true,
-    },
-    compactThreads: {
-      type: "boolean",
-      label: "Compact thread rows",
-      description:
-        "Show desktop threads on one line. Subthreads and mobile rows always use compact rows.",
-      default: false,
-    },
-    showProviderIcon: {
-      type: "boolean",
-      label: "Show the agent icon on each card",
-      description:
-        "Show icons on two-line cards. Compact rows use tooltips; mobile rows use the long-press menu.",
-      default: false,
     },
     debugPullRequests: {
       type: "boolean",
@@ -364,7 +372,8 @@ export default async function plugin(bb: BbPluginApi) {
     mobileHaptics: {
       type: "boolean",
       label: "Enable mobile haptics",
-      description: "Opt in to tactile feedback on iOS menu taps. Long-press menus work without it.",
+      description:
+        "Opt in to a tactile tap when a long press opens a row's menu in bb's iOS app. Long-press menus work without it.",
       default: false,
     },
     gitButlerBranches: {
@@ -389,17 +398,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   const db = bb.storage.database();
   bb.storage.migrate(db, migrationsForDatabase(db));
-  // Every thread-list call stops when the plugin unloads, so a hung one cannot
-  // outlive it.
-  const foldsLifetime = new AbortController();
-  bb.onDispose(() => foldsLifetime.abort());
-  const collapsedThreads = createCollapsedThreadsStore(bb.sdk.plugins, {
-    defaults: bb.storage.kv,
-    signal: foldsLifetime.signal,
-    // Whichever call saw the change, a window's fold or the check below,
-    // every window re-reads.
-    onChange: () => bb.rpc.experimental_invalidate([GTD_TAGS.collapsed]),
-  });
+  registerRetiredBotsExport(bb);
   const machineVisibility = createMachineVisibilityStore(bb.storage.kv);
   /** Agent snoozes made mid-turn, by thread, with the family ids they cover. */
   const pendingSelfSnoozes = new Map<string, readonly string[]>();
@@ -738,21 +737,20 @@ export default async function plugin(bb: BbPluginApi) {
       });
   };
 
-  const readAll = (): StoredLifecycleRow[] =>
+  // The columns stay nullable because migrations are append-only, so the
+  // read drops any row an older build left with one time missing.
+  const readAll = (): ThreadLifecycleRow[] =>
     (
       db
         .prepare(
-          `SELECT thread_id, settled_at, snoozed_until, snoozed_at,
-                  archived_thread_ids
-             FROM thread_lifecycle`,
+          `SELECT thread_id, snoozed_until, snoozed_at FROM thread_lifecycle
+             WHERE snoozed_until IS NOT NULL AND snoozed_at IS NOT NULL`,
         )
         .all() as LifecycleDbRow[]
     ).map((row) => ({
       threadId: row.thread_id,
-      settledAt: row.settled_at,
-      snoozedUntil: row.snoozed_until,
-      snoozedAt: row.snoozed_at,
-      archivedThreadIds: parseArchivedThreadIds(row.archived_thread_ids),
+      snoozedUntil: row.snoozed_until as number,
+      snoozedAt: row.snoozed_at as number,
     }));
 
   const readOne = (threadId: string): StoredLifecycleRow | undefined => {
@@ -1158,8 +1156,9 @@ export default async function plugin(bb: BbPluginApi) {
       ARCHIVED_PAGE_SIZE,
     );
 
-  // A snooze RPC refreshes every window through its contract's `invalidates`;
-  // other callers (the agent's own snooze, a GitHub wake) ask for it here.
+  // Each write refreshes every window's lifecycle read. A caller that writes
+  // more lifecycle state right after (the quick snooze's ladder) passes
+  // `invalidate: false` and refreshes once when it is done.
   const writeFamilySnooze = (
     ids: readonly string[],
     snoozedUntil: number,
@@ -1307,7 +1306,6 @@ export default async function plugin(bb: BbPluginApi) {
     },
     { auth: "none" },
   );
-  const threadNester = createThreadNester(bb.sdk.threads);
 
   /** The one-click snooze's wake time: this thread's ladder, its project's rhythm. */
   const planAdaptiveSnooze = async (threadId: string, projectId: string, now: number) => {
@@ -1343,17 +1341,44 @@ export default async function plugin(bb: BbPluginApi) {
     return result;
   };
 
+  // Layout preferences, family folds among them, synced to every window over
+  // realtime. A fold written by any path, CLI included, refreshes fold reads.
+  const preferences = createPreferenceStore(bb, (key) => {
+    if (key === "expandedThreads") bb.rpc.experimental_invalidate([GTD_TAGS.collapsed]);
+  });
+  // Each fold reads the stored list before it writes, so folds run one at a
+  // time: two windows toggling different families must both land.
+  let foldWrites: Promise<unknown> = Promise.resolve();
+  const serializeFolds = <T>(write: () => Promise<T>): Promise<T> => {
+    const result = foldWrites.then(write);
+    foldWrites = result.catch(() => {});
+    return result;
+  };
+  const setExpanded = (threadId: string, expanded: boolean) =>
+    serializeFolds(async () => {
+      const current = await preferences.read("expandedThreads");
+      const next = current.filter((id) => id !== threadId);
+      if (expanded) next.push(threadId);
+      if (next.length !== current.length || current.some((id, index) => id !== next[index])) {
+        await preferences.write("expandedThreads", next, null);
+      }
+      return next;
+    });
+
   bb.rpc.register(gtdSidebarRpcContract, {
     listNamingThreads: threadNamer.listNamingThreads,
     listMachineVisibility: async () => ({ hiddenMachineIds: await machineVisibility.read() }),
-    changeMachineVisibility: async (change) => ({
-      hiddenMachineIds: await machineVisibility.change(change),
-    }),
+    changeMachineVisibility: async (change) => {
+      const hiddenMachineIds = await machineVisibility.change(change);
+      bb.rpc.experimental_invalidate([GTD_TAGS.machines]);
+      return { hiddenMachineIds };
+    },
     async listCollapsedThreads({ familyIds }) {
-      return { threadIds: await collapsedThreads.list(familyIds) };
+      const expanded = new Set(await preferences.read("expandedThreads"));
+      return { threadIds: familyIds.filter((id) => !expanded.has(id)) };
     },
     async setThreadCollapsed({ threadId, collapsed }) {
-      return { threadIds: await collapsedThreads.set(threadId, collapsed) };
+      return { expandedThreadIds: await setExpanded(threadId, !collapsed) };
     },
     async listEnvironmentBranches({ environmentIds }) {
       if (!(await pluginSettings.get()).gitButlerBranches) return { environments: [] };
@@ -1675,7 +1700,6 @@ export default async function plugin(bb: BbPluginApi) {
               backgroundAgents: thread.activity.activeBackgroundAgentCount,
               backgroundCommands: thread.activity.activeBackgroundCommandCount,
               planMode: thread.activity.activePlanModeCount,
-              goals: thread.activity.activeGoalCount,
             },
             createdAt: thread.createdAt,
             updatedAt: thread.updatedAt,
@@ -1720,7 +1744,6 @@ export default async function plugin(bb: BbPluginApi) {
       clear(threadId);
       return { ok: true };
     },
-    // The contract's `invalidates` refreshes every window's lifecycle read.
     snooze: ({ threadId, snoozedUntil, pullRequestUrl }) =>
       serializeLifecycle(async () => {
         const now = Date.now();
@@ -1729,7 +1752,7 @@ export default async function plugin(bb: BbPluginApi) {
         // until bb reports it again.
         await unarchiveThreads(archivedIdsFor(threadId));
         const ids = await familyIds(threadId);
-        writeFamilySnooze(ids, snoozedUntil, now, { invalidate: false });
+        writeFamilySnooze(ids, snoozedUntil, now, { invalidate: true });
         rememberPullRequestUrl(threadId, pullRequestUrl);
         // Recorded, but it does not move the ladder. A preset is a wake time you
         // chose deliberately, so it is evidence about this thread rather than
@@ -1764,6 +1787,7 @@ export default async function plugin(bb: BbPluginApi) {
             kind: "quick",
           });
         }
+        bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
         bb.log.info(
           `quick snooze ${threadId} step=${plan.step} days=${plan.ladderDays}` +
             `${plan.shiftedOffWeekend ? " shifted-off-weekend" : ""}${plan.reset ? " reset" : ""}`,
@@ -1778,7 +1802,7 @@ export default async function plugin(bb: BbPluginApi) {
       }),
     unsnooze: ({ threadId }) =>
       serializeLifecycle(async () => {
-        clearFamilySnooze(await familyIds(threadId), { invalidate: false });
+        clearFamilySnooze(await familyIds(threadId), { invalidate: true });
         return { ok: true, rows: readAll() };
       }),
     async logPrDebug(payload) {
@@ -1823,16 +1847,6 @@ export default async function plugin(bb: BbPluginApi) {
       }
       return { tab: browserTab };
     },
-    async nestThread({ threadId, parentThreadId }) {
-      const result = await threadNester.nest(threadId, parentThreadId);
-      if (!result.ok) {
-        bb.log.warn(
-          `nest thread ${threadId} under ${parentThreadId ?? "top level"} refused: ${result.reason}`,
-        );
-        return { ok: false, reason: result.reason };
-      }
-      return { ok: true };
-    },
     async reorderProject({ projectId, previousProjectId, nextProjectId }) {
       try {
         const projects = await bb.sdk.projects.reorder({
@@ -1859,10 +1873,9 @@ export default async function plugin(bb: BbPluginApi) {
     void updateAgentWakes((wakes) => wakes.filter((wake) => wake.threadId !== thread.id)).catch(
       () => undefined,
     );
-    try {
-      await collapsedThreads.remove(thread.id);
-    } catch (error) {
-      bb.log.warn(`cannot remove deleted thread fold: ${String(error)}`);
+    // An opened family whose parent is gone would otherwise stay listed.
+    if ((await preferences.read("expandedThreads")).includes(thread.id)) {
+      await setExpanded(thread.id, false);
     }
   });
 
@@ -1973,42 +1986,17 @@ export default async function plugin(bb: BbPluginApi) {
     bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
   });
 
-  // thread-list publishes its own `preferences` channel. SDK 0.6.75 still
-  // subscribes only to the current plugin's signals (`useRealtime` takes no
-  // plugin id, and `bb.realtime` only publishes), thread-list's
-  // `listPreferences` declares no tags a cross-plugin query could refresh
-  // on, and `collapsedThreads` is not one of bb's synced UI preferences. So
-  // check on the server rather than adding WAN polling in every window; the
-  // store invalidates the fold read when something changed.
-  // Checks never overlap. While thread-list cannot answer (turned off, missing,
-  // or hung) they back off to 30 s, and only the outage and the recovery log.
-  let foldTimer: ReturnType<typeof setTimeout> | undefined;
-  let foldCheckDelay = FOLD_CHECK_MS;
-  let foldsUnreadable = false;
-  const checkFolds = async () => {
-    try {
-      await collapsedThreads.read();
-      if (foldsUnreadable) bb.log.info("thread-list folds are readable again");
-      foldsUnreadable = false;
-      foldCheckDelay = FOLD_CHECK_MS;
-    } catch (error) {
-      if (foldsLifetime.signal.aborted) return;
-      if (!foldsUnreadable) {
-        bb.log.warn(
-          `cannot read thread-list folds, checking less often until it answers: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
-      foldsUnreadable = true;
-      foldCheckDelay = Math.min(foldCheckDelay * 2, FOLD_CHECK_MAX_MS);
-    }
-    if (foldsLifetime.signal.aborted) return;
-    foldTimer = setTimeout(() => void checkFolds(), foldCheckDelay);
-    foldTimer.unref?.();
-  };
-  void checkFolds();
-  bb.onDispose(() => clearTimeout(foldTimer));
+  bb.rpc.register(preferencesRpcContract, {
+    async listPreferences() {
+      return { preferences: await preferences.readAll() };
+    },
+    async setPreference({ key, value, origin }) {
+      return { key, value: await preferences.write(key, value, origin ?? null) };
+    },
+    async resetPreference({ key }) {
+      return { key, value: await preferences.reset(key) };
+    },
+  });
 
   subscribeToThreadNaming(bb, threadNamer);
 
@@ -2274,9 +2262,10 @@ export default async function plugin(bb: BbPluginApi) {
   bb.cli.register(
     defineCli({
       name: "gtd-sidebar",
-      summary: "Manage GTD Sidebar threads.",
+      summary: "Manage GTD Sidebar threads and layout preferences.",
       usageErrorExitCode: 2,
       commands: {
+        ...preferenceCliCommands(preferences),
         rename: cliCommand({
           summary: "Generate a new title for a thread.",
           positionals: [

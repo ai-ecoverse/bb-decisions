@@ -17,6 +17,7 @@ function thread(overrides: Partial<PluginSidebarThread> = {}): PluginSidebarThre
     projectId: "proj_1",
     title: "A thread",
     titleFallback: null,
+    parentNotifications: "auto",
     parentThreadId: null,
     sectionId: null,
     originKind: null,
@@ -28,7 +29,6 @@ function thread(overrides: Partial<PluginSidebarThread> = {}): PluginSidebarThre
       backgroundAgents: 0,
       backgroundCommands: 0,
       planMode: 0,
-      goals: 0,
     },
     indicator: "none",
     indicatorLabel: null,
@@ -70,7 +70,6 @@ describe("active sections", () => {
             backgroundAgents: 0,
             backgroundCommands: 1,
             planMode: 0,
-            goals: 0,
           },
         }),
       ),
@@ -88,7 +87,6 @@ describe("active sections", () => {
             backgroundAgents: 0,
             backgroundCommands: 0,
             planMode: 0,
-            goals: 0,
           },
         }),
       ),
@@ -272,6 +270,37 @@ describe("inbox families", () => {
     assert.equal(tree.find((node) => node.thread.id === "active")?.lifecycle, "active");
   });
 
+  it("keeps settled descendants nested on the Settled shelf", () => {
+    const tree = buildInboxTree(
+      [
+        thread({ id: "root", isArchived: true, archivedAt: 100 }),
+        thread({ id: "child", parentThreadId: "root", isArchived: true, archivedAt: 100 }),
+        thread({ id: "grandchild", parentThreadId: "child", isArchived: true, archivedAt: 100 }),
+        thread({ id: "later", isArchived: true, archivedAt: 50 }),
+        thread({ id: "active" }),
+        thread({
+          id: "settled-child",
+          parentThreadId: "active",
+          isArchived: true,
+          archivedAt: 200,
+        }),
+      ],
+      active,
+    );
+    const settled = tree.filter((node) => node.shelf === "settled");
+    const rows = visibleInboxRows(settled, new Set());
+    assert.deepEqual(ids(rows), ["settled-child", "root", "child", "grandchild", "later"]);
+    assert.deepEqual(
+      rows.map((row) => row.parentId),
+      [null, null, "root", "child", null],
+    );
+    assert.deepEqual(ids(visibleInboxRows(settled, new Set(["root"]))), [
+      "settled-child",
+      "root",
+      "later",
+    ]);
+  });
+
   it("keeps forks and orphans reachable and breaks cycles", () => {
     const input = [
       thread({ id: "root" }),
@@ -358,6 +387,104 @@ describe("inbox families", () => {
   it("counts the question glyph alone as asking", () => {
     const tree = buildInboxTree([thread({ id: "asking", indicator: "waiting-for-input" })], active);
     assert.equal(tree[0]?.shelf, "pinned");
+  });
+
+  it("shelves SlopCop's threads apart, after Waiting, with their subthreads", () => {
+    const tree = buildInboxTree(
+      [
+        thread({ id: "mine" }),
+        thread({ id: "busy", indicator: "runtime" }),
+        thread({ id: "review", originPluginId: "slopcop", latestAttentionAt: 900 }),
+        thread({ id: "helper", parentThreadId: "review", indicator: "runtime" }),
+        thread({ id: "pinned-review", originPluginId: "slopcop", isPinned: true }),
+        thread({ id: "snoozed-review", originPluginId: "slopcop" }),
+        thread({ id: "other-plugin", originPluginId: "html" }),
+      ],
+      (item) => (item.id === "snoozed-review" ? "snoozed" : "active"),
+    );
+    assert.deepEqual(
+      tree.map((node) => [node.thread.id, node.shelf]),
+      [
+        ["pinned-review", "pinned"],
+        ["mine", "nextAction"],
+        ["other-plugin", "nextAction"],
+        ["busy", "waiting"],
+        ["review", "slopcop"],
+        ["snoozed-review", "snoozed"],
+      ],
+    );
+    assert.deepEqual(
+      tree[4]?.children.map((node) => node.thread.id),
+      ["helper"],
+    );
+  });
+
+  // This fork pins a thread while it asks the user something, SlopCop's too.
+  it("pins a SlopCop thread that needs the user", () => {
+    const tree = buildInboxTree(
+      [
+        thread({ id: "asking", originPluginId: "slopcop", hasPendingInteraction: true }),
+        thread({ id: "running", originPluginId: "slopcop", indicator: "runtime" }),
+      ],
+      active,
+    );
+    assert.deepEqual(
+      tree.map((node) => [node.thread.id, node.shelf]),
+      [
+        ["asking", "pinned"],
+        ["running", "slopcop"],
+      ],
+    );
+  });
+
+  it("counts a SlopCop thread nested under the user's work like any child", () => {
+    const tree = buildInboxTree(
+      [
+        thread({ id: "idle-root" }),
+        thread({
+          id: "working-review",
+          parentThreadId: "idle-root",
+          originPluginId: "slopcop",
+          indicator: "runtime",
+        }),
+        thread({ id: "busy-root", indicator: "runtime" }),
+        thread({
+          id: "asking-review",
+          parentThreadId: "busy-root",
+          originPluginId: "slopcop",
+          hasPendingInteraction: true,
+        }),
+      ],
+      active,
+    );
+    assert.deepEqual(
+      tree.map((node) => [node.thread.id, node.shelf]),
+      [
+        ["busy-root", "pinned"],
+        ["idle-root", "waiting"],
+      ],
+    );
+  });
+
+  it("lifts a SlopCop review to the top of its shelf when it finishes", () => {
+    const arrivals = createShelfArrivals();
+    const build = (now: number, aWorking: boolean) =>
+      buildInboxTree(
+        [
+          thread({
+            id: "a",
+            originPluginId: "slopcop",
+            indicator: aWorking ? "runtime" : "none",
+            updatedAt: 100,
+          }),
+          thread({ id: "b", originPluginId: "slopcop", updatedAt: 200, latestAttentionAt: 200 }),
+        ],
+        active,
+        "",
+        { arrivals, now },
+      ).map((node) => node.thread.id);
+    assert.deepEqual(build(1_000, true), ["b", "a"]);
+    assert.deepEqual(build(2_000, false), ["a", "b"]);
   });
 
   it("keeps a family pinned when a descendant is pinned", () => {

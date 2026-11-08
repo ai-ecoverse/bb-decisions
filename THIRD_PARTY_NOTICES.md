@@ -24,6 +24,29 @@ Source: <https://github.com/get-bb/bb>
 
 ---
 
+## Bots Sidebar — `tobi/bb-bots-sidebar`
+
+Forked at `v1.1.0` (`ff5853061ea1cffda1992b85dd4dc6631a1f085a`) in the Bots
+plugin (`plugins/bots`), whose shelf client, editor, and avatar components GTD
+Sidebar bundles for its Bots shelf. The repository publishes no license; this
+fork is kept for personal use until it does. It ships in `dist/app.js`.
+
+Source: <https://github.com/tobi/bb-bots-sidebar>
+
+---
+
+## bloub — `jeremy-prt/bloub`
+
+MIT License, Copyright (c) 2026 Jérémy Perret.
+
+Bot avatar shapes, chromatic colors, and rest-expression concepts are compact 2D
+SVG adaptations of bloub, carried over with Bots Sidebar. The particle engine is
+not included. It ships in `dist/app.js`.
+
+Source: <https://github.com/jeremy-prt/bloub>
+
+---
+
 ## bb-plugin-thread-namer — `suiramdev/bb-plugin-thread-namer`
 
 MIT License, Copyright (c) 2026 Marius Nouchet.
@@ -51,9 +74,7 @@ Source: <https://github.com/shadcn-ui/ui>
 MIT License, Copyright (c) 2025 Hugeicons.
 
 Covers `@hugeicons/react` and the free icon artwork of `@hugeicons/core-free-icons`.
-The React component and the icon paths it draws are compiled into `dist/app.js`. The
-plugin icon and logos in `assets/icon.svg`, `assets/logo.svg` and `assets/logo-dark.svg`
-are Hugeicons free artwork.
+The React component and the icon paths it draws are compiled into `dist/app.js`.
 
 Source: <https://github.com/hugeicons/hugeicons-react>
 

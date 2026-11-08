@@ -18,6 +18,10 @@ export interface InboxShelfLayout {
   /** False folds the shelf to its header. */
   expanded: boolean;
   groups: readonly ProjectGroup[];
+  /** Overrides the list's grouping for this shelf; Bots always groups by bot. */
+  grouped?: boolean;
+  /** Keep the header while the shelf is empty, for its own create action. */
+  showEmpty?: boolean;
 }
 
 export interface InboxWindowLayout {
@@ -51,12 +55,12 @@ export function buildInboxWindow(
       items.push({ kind: "row", key: `row:${row.node.thread.id}`, row, shelf });
     }
   };
-  for (const { shelf, expanded, groups } of shelves) {
-    if (groups.length === 0) continue;
+  for (const { shelf, expanded, groups, showEmpty = false, ...layout } of shelves) {
+    if (groups.length === 0 && !showEmpty) continue;
     headerIndex.set(shelfKey(shelf), items.length);
     items.push({ kind: "shelf", key: shelfKey(shelf) });
     if (!expanded) continue;
-    if (!grouped) {
+    if (!(layout.grouped ?? grouped)) {
       pushRows(
         shelf,
         shelfKey(shelf),
@@ -145,10 +149,7 @@ export function pinnedRowIndexes(
  * mounted yet. The numbers mirror the stylesheet (app.css, the row
  * components); a mounted item is measured and its real height replaces this.
  */
-export function estimateInboxItemSize(
-  item: InboxWindowItem,
-  { isCompactViewport, compactThreads }: { isCompactViewport: boolean; compactThreads: boolean },
-): number {
+export function estimateInboxItemSize(item: InboxWindowItem, isCompactViewport: boolean): number {
   // Rows and project headers sit 2px below whatever precedes them.
   const gap = 2;
   switch (item.kind) {
@@ -159,8 +160,7 @@ export function estimateInboxItemSize(
     case "row": {
       const slim = item.shelf === "snoozed" || item.shelf === "settled";
       if (isCompactViewport) return (slim ? 44 : 40) + gap;
-      if (slim || compactThreads || item.row.depth > 0) return 32 + gap;
-      return 52 + gap;
+      return 32 + gap;
     }
   }
 }

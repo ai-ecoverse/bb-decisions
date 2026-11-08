@@ -21,13 +21,14 @@ function thread(id: string, overrides: Partial<PluginSidebarThread> = {}): Plugi
     projectId: "one",
     title: id,
     titleFallback: null,
+    parentNotifications: "auto",
     parentThreadId: null,
     sectionId: null,
     originKind: null,
     originPluginId: null,
     providerId: "codex",
     hasPendingInteraction: false,
-    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 },
+    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
     indicator: "none",
     indicatorLabel: null,
     isUnread: false,
@@ -156,8 +157,10 @@ describe("project groups", () => {
     assert.equal(
       shouldGroupByProject({
         pinned: empty,
+        bots: empty,
         nextAction: one,
         waiting: empty,
+        slopcop: empty,
         snoozed: empty,
         settled: empty,
       }),
@@ -166,8 +169,10 @@ describe("project groups", () => {
     assert.equal(
       shouldGroupByProject({
         pinned: empty,
+        bots: empty,
         nextAction: one,
         waiting: empty,
+        slopcop: empty,
         snoozed: rows([thread("z", { projectId: "two" })]),
         settled: empty,
       }),
@@ -177,11 +182,13 @@ describe("project groups", () => {
     assert.equal(
       shouldGroupByProject({
         pinned: empty,
+        bots: empty,
         nextAction: rows([
           thread("root"),
           thread("child", { parentThreadId: "root", projectId: "two" }),
         ]),
         waiting: empty,
+        slopcop: empty,
         snoozed: empty,
         settled: empty,
       }),

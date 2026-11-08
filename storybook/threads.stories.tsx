@@ -11,12 +11,13 @@ const thread: PluginSidebarThread = {
   title: "Preserve cached reviews across reconnects",
   titleFallback: null,
   parentThreadId: null,
+  parentNotifications: "auto",
   sectionId: null,
   originKind: null,
   originPluginId: null,
   providerId: "codex",
   hasPendingInteraction: false,
-  activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 },
+  activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
   indicator: "none",
   indicatorLabel: null,
   isUnread: false,
@@ -59,7 +60,6 @@ const meta = {
     statusThread: thread,
     isUnread: false,
     shelf: "nextAction",
-    compactThreads: false,
     depth: 0,
     parentId: null,
     parentTitle: null,
@@ -72,7 +72,6 @@ const meta = {
     branchName: "maya/offline-review-recovery",
     isActive: false,
     canPark: true,
-    showProviderIcon: true,
     isCompactViewport: false,
     command: fn(),
     dropAllowed: false,
@@ -103,7 +102,7 @@ export const NeedsInput: Story = {
   },
 };
 export const WithChildren: Story = { args: { childCount: 3, expanded: true } };
-export const Compact: Story = { args: { compactThreads: true, isCompactViewport: true } };
+export const CompactViewport: Story = { args: { isCompactViewport: true } };
 export const LongTitle: Story = {
   args: {
     thread: {

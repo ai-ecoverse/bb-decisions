@@ -46,7 +46,7 @@ if (process.env.GTD_BACKGROUND_AGES_TEST_CHILD !== "1") {
   const { activeSectionFor } = await import("../lib/inbox.ts");
 
   const MINUTE = 60_000;
-  const IDLE = { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 };
+  const IDLE = { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 };
 
   function thread(
     id: string,

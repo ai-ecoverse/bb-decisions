@@ -22,7 +22,6 @@ export function waitsOnlyOnBackgroundCommands(thread: PluginSidebarThread): bool
     activity.workflows === 0 &&
     activity.backgroundAgents === 0 &&
     activity.planMode === 0 &&
-    activity.goals === 0 &&
     thread.indicator !== "runtime" &&
     thread.indicator !== "working-draft"
   );

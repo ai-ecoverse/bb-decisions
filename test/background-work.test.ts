@@ -16,7 +16,6 @@ const IDLE_ACTIVITY = {
   backgroundAgents: 0,
   backgroundCommands: 0,
   planMode: 0,
-  goals: 0,
 };
 
 function thread(
@@ -39,7 +38,7 @@ describe("waitsOnlyOnBackgroundCommands", () => {
 
   it("does not hold without a command, or beside any other live work", () => {
     assert.equal(waitsOnlyOnBackgroundCommands(thread()), false);
-    for (const other of ["workflows", "backgroundAgents", "planMode", "goals"] as const) {
+    for (const other of ["workflows", "backgroundAgents", "planMode"] as const) {
       assert.equal(
         waitsOnlyOnBackgroundCommands(thread({ backgroundCommands: 1, [other]: 1 })),
         false,

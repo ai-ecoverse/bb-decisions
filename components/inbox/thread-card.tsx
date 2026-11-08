@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  experimental_ThreadRowMetadata as ThreadRowMetadata,
   experimental_useSidebarThreadSplit as useSidebarThreadSplit,
   useSidebarThreadShortcut,
   type PluginSidebarThread,
@@ -31,15 +32,13 @@ import {
   type DispatchRowCommand,
   type ThreadActionPlan,
 } from "./thread-actions";
-import { ProviderGlyph, type ProviderGlyphInfo } from "./provider-glyph";
-import { STATUS_SLOT_CLASS, StatusOrTime, rowDescribedBy } from "./status-slot";
+import type { ProviderGlyphInfo } from "./provider-glyph";
+import { STATUS_SLOT_CLASS, StatusOrTime, useRowDescribedBy } from "./status-slot";
 import { FadingText, HostLead, ThreadDetails } from "./thread-details";
-import { useRemoteMachine } from "./machine-appearance";
+import { useRowPullRequest } from "../../hooks/use-row-pull-request";
 import { useIosLongPress } from "../../hooks/use-ios-long-press";
 import { useCommittedEvent } from "../../hooks/use-committed-event";
 import { useNestRow, type SidebarDragApi } from "../../hooks/use-nest-drag";
-import { useRowPullRequest } from "../../hooks/use-row-pull-request";
-import type { RowPullRequest } from "../../lib/pull-requests";
 
 /** Horizontal step per nesting level, in px. Mirrors --gtd-depth-step in app.css. */
 const DEPTH_STEP = 16;
@@ -50,7 +49,6 @@ interface ThreadCardProps {
   thread: PluginSidebarThread;
   isUnread: boolean;
   shelf: ActiveThreadShelf;
-  compactThreads: boolean;
   depth: number;
   parentId: string | null;
   parentTitle: string | null;
@@ -70,8 +68,6 @@ interface ThreadCardProps {
   canPark: boolean;
   /** The adaptive snooze destination, e.g. “Snooze until Monday”. */
   quickSnoozeLabel: string;
-  /** The `showProviderIcon` setting, on by default. */
-  showProviderIcon: boolean;
   isCompactViewport: boolean;
   command: DispatchRowCommand;
   /** Sidebar drag state; absent on compact viewports, where there is no drag. */
@@ -82,7 +78,6 @@ interface ThreadCardProps {
 
 export const ThreadCard = memo(function ThreadCard(props: ThreadCardProps) {
   const { splitProps, layout } = useSidebarThreadSplit(props.thread.id);
-  const pullRequest = useRowPullRequest(props.thread.environment?.id ?? null);
   const onSplitPointerDown = useCommittedEvent((event: PointerEvent<HTMLElement>) => {
     splitProps.onPointerDown?.(event);
   });
@@ -109,7 +104,6 @@ export const ThreadCard = memo(function ThreadCard(props: ThreadCardProps) {
   return (
     <ThreadCardBody
       {...props}
-      pullRequest={pullRequest}
       isOpenInSplit={layout !== null}
       isFocusedInSplit={layout?.panes.some((pane) => pane.isMe && pane.isFocused)}
       onSplitPointerDown={splitProps.onPointerDown ? onSplitPointerDown : undefined}
@@ -123,10 +117,10 @@ export const ThreadCard = memo(function ThreadCard(props: ThreadCardProps) {
 });
 
 /**
- * One thread as a two-line card: title and status, then project, branch and
- * activity. Status stays in the row while section placement answers the larger
- * question: whether the user or the agent can act next. The compact viewport
- * folds the card to its first line.
+ * One thread on one line: title, then activity, PR and status-or-age, with
+ * project, branch and agent in the hover details. Status stays in the row
+ * while section placement answers the larger question: whether the user or
+ * the agent can act next.
  *
  * The row is a positioned container with a full-bleed anchor UNDER the
  * controls, the way bb's own thread row does it: a `<button>` inside an `<a>`
@@ -136,7 +130,6 @@ const ThreadCardBody = memo(function ThreadCardBody({
   thread,
   isUnread,
   shelf,
-  compactThreads,
   depth,
   parentId,
   parentTitle,
@@ -153,11 +146,9 @@ const ThreadCardBody = memo(function ThreadCardBody({
   isNaming = false,
   canPark,
   quickSnoozeLabel,
-  showProviderIcon,
   isCompactViewport,
   command,
   drag,
-  pullRequest,
   isOpenInSplit,
   isFocusedInSplit,
   onSplitPointerDown,
@@ -167,7 +158,6 @@ const ThreadCardBody = memo(function ThreadCardBody({
   nestIsOver,
   setNestRef,
 }: ThreadCardProps & {
-  pullRequest: RowPullRequest | null;
   isOpenInSplit: boolean;
   isFocusedInSplit: boolean | undefined;
   onSplitPointerDown?: (event: PointerEvent<HTMLElement>) => void;
@@ -177,6 +167,8 @@ const ThreadCardBody = memo(function ThreadCardBody({
   nestIsOver: boolean;
   setNestRef: (node: HTMLDivElement | null) => void;
 }) {
+  // Only for the quick snooze's PR watch; GitHub PR Status draws the chip.
+  const pullRequest = useRowPullRequest(thread.environment?.id ?? null);
   const plan = buildThreadActionPlan({
     kind: "active",
     canPark,
@@ -214,7 +206,6 @@ const ThreadCardBody = memo(function ThreadCardBody({
     [setNestRef],
   );
 
-  const compact = !isCompactViewport && (compactThreads || depth > 0);
   const shortcut = useSidebarThreadShortcut(thread.id);
   const showActions = shelf === "nextAction" || canPark;
   const relation = parentTitle
@@ -222,11 +213,9 @@ const ThreadCardBody = memo(function ThreadCardBody({
     : childCount > 0
       ? `${childCount} subthreads`
       : undefined;
-  // The metadata line starts under the title, past the globe HostLead draws.
-  const remote = useRemoteMachine(thread.host);
   const unreadId = useId();
   const statusId = useId();
-  const describedBy = rowDescribedBy(statusId, unreadId, {
+  const describedBy = useRowDescribedBy(statusId, unreadId, {
     thread: statusThread,
     isUnread,
     shortcut,
@@ -235,7 +224,6 @@ const ThreadCardBody = memo(function ThreadCardBody({
     depth,
     childCount,
     isCompactViewport,
-    compact,
     isActive,
     isOpenInSplit,
     isPressing,
@@ -262,14 +250,18 @@ const ThreadCardBody = memo(function ThreadCardBody({
       {title(editable)}
     </>
   );
+  // The touch menu's lifted copy leaves the badges out: they are other
+  // plugins' mounts, and a second copy would mount them twice.
+  const metadata = (interactive: boolean) =>
+    interactive ? <RowMetadata thread={thread} hidden={rename.isEditing} /> : null;
   const mobileRow = (interactive: boolean) => (
     <MobileThreadSummary
       title={rowTitle(interactive)}
+      metadata={metadata(interactive)}
       thread={statusThread}
       isUnread={isUnread}
       shortcut={shortcut}
       activity={thread.activity}
-      pullRequest={pullRequest}
       interactive={interactive}
       statusId={statusId}
     />
@@ -311,7 +303,6 @@ const ThreadCardBody = memo(function ThreadCardBody({
             provider={provider}
             relation={relation}
             showDetails={!isCompactViewport}
-            detailsWhen={compact ? "always" : "overflow"}
             shortcut={shortcut}
             threadId={thread.id}
             title={titleText}
@@ -358,8 +349,7 @@ const ThreadCardBody = memo(function ThreadCardBody({
           <div
             className={cn(
               "pointer-events-none relative flex items-center gap-1.5",
-              summaryHeight(isCompactViewport, compact),
-              !isCompactViewport && "gtd-summary",
+              isCompactViewport ? "h-10" : "gtd-summary h-8",
             )}
           >
             {isCompactViewport ? (
@@ -367,48 +357,49 @@ const ThreadCardBody = memo(function ThreadCardBody({
             ) : (
               <DesktopThreadSummary
                 title={rowTitle(true)}
+                metadata={metadata(true)}
                 thread={statusThread}
                 isUnread={isUnread}
                 shortcut={shortcut}
                 plan={plan}
-                compact={compact}
                 showActions={showActions}
                 pin={() => command({ kind: "pin", threadId: thread.id })}
                 canPark={canPark}
                 activity={thread.activity}
-                pullRequest={pullRequest}
                 statusId={statusId}
               />
             )}
           </div>
-          {isCompactViewport || compact ? null : (
-            <ThreadMetadata
-              thread={thread}
-              remote={remote}
-              provider={provider}
-              projectName={projectName}
-              branchName={branchName}
-              pullRequest={pullRequest}
-              showProviderIcon={showProviderIcon}
-            />
-          )}
         </div>
       </div>
     </RowContextMenu>
   );
 });
 
+/**
+ * Other plugins' row badges, drawn on the title line between the title and
+ * the row's signals. bb's badges take their own pointer events; a row with no
+ * badges takes no space (app.css). Like bb's row, it hides while the row is
+ * renamed.
+ */
+function RowMetadata({ thread, hidden }: { thread: PluginSidebarThread; hidden: boolean }) {
+  if (hidden) return null;
+  return (
+    <span className="gtd-row-metadata relative flex max-w-[45%] shrink-0 overflow-hidden">
+      <ThreadRowMetadata thread={thread} />
+    </span>
+  );
+}
+
 function threadCardPresentation({
   depth,
   childCount,
   isCompactViewport,
-  compact,
   isActive,
   isOpenInSplit,
   isPressing,
   isMenuOpen,
 }: Pick<ThreadCardProps, "depth" | "childCount" | "isCompactViewport" | "isActive"> & {
-  compact: boolean;
   isOpenInSplit: boolean;
   isPressing: boolean;
   isMenuOpen: boolean;
@@ -421,7 +412,6 @@ function threadCardPresentation({
     className: cn(
       "group/card relative rounded-xl px-2.5",
       !isCompactViewport && "gtd-thread-row",
-      compact && "gtd-compact-row",
       LIST_HOVER_TRANSITION,
       isCompactViewport ? "min-h-10 py-0" : "rounded-md",
       isActive ? "bg-state-active" : "hover:bg-sidebar-accent",
@@ -445,11 +435,6 @@ export function compactRowPaddingLeft(depth: number, childCount: number): string
   return depth > 0 || childCount > 0
     ? `calc(${MOBILE_DISCLOSURE_WIDTH + 8 + depth * DEPTH_STEP}px + var(--gtd-group-indent, 0px))`
     : "calc(22px + var(--gtd-leaf-group-indent, 0px))";
-}
-
-function summaryHeight(mobile: boolean, compact: boolean) {
-  if (mobile) return "h-10";
-  return compact ? "h-8" : "h-5";
 }
 
 function ThreadTitle({
@@ -502,27 +487,27 @@ function ThreadTitle({
 }
 
 /**
- * The compact viewport's row: the same line a compact desktop row draws,
- * project chip, title, then activity, PR and status-or-age, minus the hover
+ * The compact viewport's row: the line a desktop row draws, minus the hover
  * affordances a touch screen cannot reach. The long-press menu stands in for
  * the tooltip and the trailing actions.
  */
 function MobileThreadSummary({
   title,
+  metadata,
   thread,
   isUnread,
   shortcut,
   activity,
-  pullRequest,
   interactive,
   statusId,
 }: {
   title: ReactNode;
+  /** Other plugins' row badges, drawn after the title. */
+  metadata: ReactNode;
   thread: PluginSidebarThread;
   isUnread: boolean;
   shortcut: PluginSidebarThreadShortcut | null;
   activity: PluginSidebarThread["activity"];
-  pullRequest: RowPullRequest | null;
   interactive: boolean;
   /** The slot's id, which the row's link names as its description. */
   statusId: string;
@@ -530,15 +515,9 @@ function MobileThreadSummary({
   return (
     <>
       {title}
+      {metadata}
       <span className="gtd-rest-signals flex shrink-0 items-center gap-1.5">
         <ActivityCounts activity={activity} isCompactViewport />
-        {pullRequest ? (
-          <PullRequestNumber
-            pullRequest={pullRequest}
-            interactive={interactive}
-            className={cn("z-[1]", interactive && "pointer-events-auto")}
-          />
-        ) : null}
         {/* Only the live row names its slot: the touch menu's lifted copy
            would otherwise duplicate the id. */}
         <span id={interactive ? statusId : undefined} className={STATUS_SLOT_CLASS}>
@@ -601,7 +580,11 @@ export function ThreadHierarchy({
         >
           <Icon
             name="ChevronDown"
-            className={cn(mobile ? "size-4" : "size-3", !expanded && "-rotate-90")}
+            className={cn(
+              "gtd-chevron-motion",
+              mobile ? "size-4" : "size-3",
+              !expanded && "-rotate-90",
+            )}
           />
         </button>
       ) : null}
@@ -629,7 +612,10 @@ export function TouchDisclosureGlyph({
       className="gtd-disclosure gtd-disclosure-touch"
       style={{ "--gtd-depth": depth } as CSSProperties}
     >
-      <Icon name="ChevronDown" className={cn("size-4", !expanded && "-rotate-90")} />
+      <Icon
+        name="ChevronDown"
+        className={cn("size-4 gtd-chevron-motion", !expanded && "-rotate-90")}
+      />
     </span>
   );
 }
@@ -642,7 +628,6 @@ function ThreadRowLink({
   provider,
   relation,
   showDetails,
-  detailsWhen,
   shortcut,
   threadId,
   title,
@@ -667,8 +652,6 @@ function ThreadRowLink({
   provider?: ProviderGlyphInfo;
   relation: string | undefined;
   showDetails: boolean;
-  /** Two-line cards show their details only while the title is clipped. */
-  detailsWhen: "always" | "overflow";
   shortcut: PluginSidebarThreadShortcut | null;
   threadId: string;
   title: string;
@@ -695,7 +678,6 @@ function ThreadRowLink({
       provider={provider}
       relation={relation}
       enabled={showDetails}
-      when={detailsWhen}
     >
       {/* oxlint-disable-next-line jsx-a11y/anchor-is-valid -- must stay an
              anchor: the shortcut-target contract below and modifier-click
@@ -760,30 +742,29 @@ function ThreadRowLink({
 
 function DesktopThreadSummary({
   title,
+  metadata,
   thread,
   isUnread,
   shortcut,
   plan,
-  compact,
   showActions,
   pin,
   canPark,
   activity,
-  pullRequest,
   statusId,
 }: {
   title: ReactNode;
+  /** Other plugins' row badges, drawn after the title. */
+  metadata: ReactNode;
   thread: PluginSidebarThread;
   isUnread: boolean;
   shortcut: PluginSidebarThreadShortcut | null;
   plan: ThreadActionPlan;
-  compact: boolean;
   showActions: boolean;
   /** bb's own Pin or Unpin. */
   pin: () => void;
   canPark: boolean;
   activity: PluginSidebarThread["activity"];
-  pullRequest: RowPullRequest | null;
   /** The slot's id, which the row's link names as its description. */
   statusId: string;
 }) {
@@ -792,11 +773,9 @@ function DesktopThreadSummary({
   return (
     <>
       {title}
+      {metadata}
       <span className="gtd-rest-signals flex shrink-0 items-center gap-1.5">
-        {compact ? <ActivityCounts activity={activity} isCompactViewport={false} /> : null}
-        {compact && pullRequest ? (
-          <PullRequestNumber pullRequest={pullRequest} interactive />
-        ) : null}
+        <ActivityCounts activity={activity} isCompactViewport={false} />
         <span id={statusId} className={STATUS_SLOT_CLASS}>
           <StatusOrTime thread={thread} isUnread={isUnread} shortcut={shortcut} />
         </span>
@@ -828,75 +807,6 @@ function DesktopThreadSummary({
         ) : null}
       </span>
     </>
-  );
-}
-
-function ThreadMetadata({
-  thread,
-  remote,
-  provider,
-  projectName,
-  branchName,
-  pullRequest,
-  showProviderIcon,
-}: {
-  thread: PluginSidebarThread;
-  remote: boolean;
-  provider?: ProviderGlyphInfo;
-  projectName: string | null;
-  branchName: string | null;
-  pullRequest: RowPullRequest | null;
-  showProviderIcon: boolean;
-}) {
-  return (
-    /* One step below the title, not half a step: at 10px the size drop
-       alone does not carry the hierarchy, so the line also starts at the
-       tint the provider glyph already uses. Segments that rank below the
-       project dim further from here. */
-    <div
-      className={cn(
-        "gtd-thread-metadata pointer-events-none relative mt-1 flex h-4 items-center gap-1.5 text-2xs text-muted-foreground/70",
-        remote && "gtd-thread-metadata-remote",
-      )}
-    >
-      {/* The project holds its full name and the branch yields: which
-         repository a thread belongs to outranks which branch it sits
-         on, and the branch is the one that grows without bound. The
-         wrapper is the flexible cell either way, so a card missing
-         both still holds the line's right side still. */}
-      <span className="flex min-w-0 flex-1 items-center gap-1">
-        {projectName ? <span className="min-w-0 truncate">{projectName}</span> : null}
-        {projectName && (branchName || (remote && thread.host)) ? (
-          <span aria-hidden className="shrink-0 text-muted-foreground/40">
-            ·
-          </span>
-        ) : null}
-        {/* Weighted rather than capped, so the project keeps its full
-           name whenever the line has room for both and only starts
-           truncating once this one has already given up everything.
-           A thread without a worktree on another machine names that
-           machine in the branch's place. The local machine goes
-           unnamed, the same as its missing globe. */}
-        {branchName ? (
-          <span className="min-w-0 shrink-[9999] truncate font-mono text-muted-foreground/50">
-            {branchName}
-          </span>
-        ) : remote && thread.host ? (
-          <span className="min-w-0 shrink-[9999] truncate text-muted-foreground/50">
-            {thread.host.name}
-          </span>
-        ) : null}
-      </span>
-      <span className="gtd-rest-signals flex shrink-0 items-center gap-1.5">
-        <ActivityCounts activity={thread.activity} isCompactViewport={false} />
-        {pullRequest ? <PullRequestNumber pullRequest={pullRequest} interactive /> : null}
-        {/* Drawn for every card or for none, never per thread, so the line
-         keeps a fixed right edge whichever way the setting is set. */}
-        {showProviderIcon ? (
-          <ProviderGlyph providerId={thread.providerId} provider={provider} />
-        ) : null}
-      </span>
-    </div>
   );
 }
 
@@ -932,45 +842,6 @@ function ParkButton({
     >
       <Icon name={icon} className="size-3.5" />
     </button>
-  );
-}
-
-/** The PR number in its state's tint; a link only where the row takes clicks. */
-function PullRequestNumber({
-  pullRequest,
-  interactive,
-  className,
-}: {
-  pullRequest: RowPullRequest;
-  interactive: boolean;
-  className?: string;
-}) {
-  // Sized like the time and activity labels beside it. Inherited, it takes
-  // the sidebar's body size on a compact row's title line and dwarfs the title.
-  const classes = cn(
-    "relative shrink-0 font-mono text-2xs",
-    className,
-    pullRequest.state === "merged"
-      ? "text-[color:var(--pr-merged)]"
-      : pullRequest.attention === "checks_failed" || pullRequest.attention === "conflicts"
-        ? "text-destructive-text"
-        : pullRequest.attention === "ready_to_merge"
-          ? "text-success-foreground"
-          : "text-muted-foreground",
-  );
-  return interactive ? (
-    <a
-      href={pullRequest.url}
-      target="_blank"
-      rel="noreferrer"
-      onClick={(event) => event.stopPropagation()}
-      title={pullRequest.title}
-      className={cn(classes, "hover:underline")}
-    >
-      #{pullRequest.number}
-    </a>
-  ) : (
-    <span className={classes}>#{pullRequest.number}</span>
   );
 }
 
