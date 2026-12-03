@@ -4,6 +4,7 @@ import {
   agentWakeVerdict,
   MAX_SELF_SNOOZE_MINUTES,
   SELF_SNOOZE_SETTLE_MS,
+  selfSnoozeFamilyIds,
   selfSnoozeStartsAt,
   selfSnoozeWake,
 } from "../lib/self-snooze.ts";
@@ -62,6 +63,23 @@ describe("selfSnoozeStartsAt", () => {
     assert.equal(
       resolveShelf(row, { ...quiet, latestAttentionAt: startsAt + 1 }, turnEnd + 5_000),
       "active",
+    );
+  });
+});
+
+describe("selfSnoozeFamilyIds", () => {
+  const family = ["parent", "waiting", "stale", "plain"];
+  const rows: Record<string, number | undefined> = { waiting: NOW + 5, stale: NOW + 9 };
+  const wakes = [
+    { threadId: "waiting", snoozedUntil: NOW + 5 },
+    // Its row moved on since: the wake is no longer owed.
+    { threadId: "stale", snoozedUntil: NOW + 7 },
+    { threadId: "parent", snoozedUntil: NOW + 3 },
+  ];
+  it("leaves out subthreads still owed a wake of their own, never the caller", () => {
+    assert.deepEqual(
+      selfSnoozeFamilyIds("parent", family, wakes, (id) => rows[id]),
+      ["parent", "stale", "plain"],
     );
   });
 });

@@ -183,7 +183,9 @@ tool for when their work waits on something outside the thread, such as CI, a
 review, or another person. An agent can snooze until a time, for some minutes,
 or until the same adaptive time as the hover button, and can name a pull
 request whose changes bring the thread back sooner. The snooze starts when the
-agent's turn ends and covers the thread's subthreads, like a snooze you make.
+agent's turn ends and covers the thread's subthreads, like a snooze you make,
+except a subthread whose own agent snoozed it: that subthread keeps its own
+wake time and its turn when the snooze ends.
 The same snooze is `bb gtd-sidebar snooze [--minutes <n> | --until <time>] [--pr <url>]`,
 which snoozes the thread it runs from, so a session that started before the
 setting was on can snooze itself too. The tool's description and its note to

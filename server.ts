@@ -40,6 +40,7 @@ import {
   agentWakeVerdict,
   MAX_AGENT_WAKE_FAILURES,
   SELF_SNOOZE_TOOL,
+  selfSnoozeFamilyIds,
   selfSnoozeInputSchema,
   type AgentWake,
   selfSnoozeStartsAt,
@@ -1920,7 +1921,12 @@ export default async function plugin(bb: BbPluginApi) {
     const plan =
       wake.kind === "adaptive" ? await planAdaptiveSnooze(threadId, projectId, now) : null;
     const snoozedUntil = plan?.snoozedUntil ?? (wake.kind === "at" ? wake.snoozedUntil : now);
-    const ids = await familyIds(threadId);
+    const ids = selfSnoozeFamilyIds(
+      threadId,
+      await familyIds(threadId),
+      await updateAgentWakes((wakes) => wakes),
+      (id) => readOne(id)?.snoozedUntil,
+    );
     writeFamilySnooze(ids, snoozedUntil, now, { invalidate: true });
     rememberPullRequestUrl(threadId, input.pullRequestUrl);
     for (const id of ids) {

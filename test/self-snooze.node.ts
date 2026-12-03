@@ -239,4 +239,75 @@ describe("agent self-snooze", () => {
       }
     });
   });
+
+  describe("in a family", () => {
+    async function loadFamily() {
+      const threads = [
+        makeThreadResponse({ id: "agent", parentThreadId: null, latestAttentionAt: 100 }),
+        makeThreadResponse({ id: "helper", parentThreadId: "agent", latestAttentionAt: 100 }),
+      ];
+      const sent: string[] = [];
+      const { bb, harness } = createFakePluginHost({
+        pluginId: "gtd-sidebar",
+        settings: { agentSelfSnooze: true },
+        agentSkillIds: ["configure-gtd-naming"],
+        sdk: {
+          subscribe: () => () => {},
+          threads: {
+            get: async ({ threadId }) => threads.find((thread) => thread.id === threadId)!,
+            list: async (args) =>
+              threads.filter((thread) => thread.parentThreadId === args?.parentThreadId),
+            send: async (args) => {
+              sent.push(args.threadId);
+              return {} as never;
+            },
+          },
+        },
+      });
+      await plugin(bb);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const snooze = async (threadId: string, minutes: number) => {
+        await harness.behavior.callAgentTool(
+          "snooze_this_thread",
+          { minutes },
+          { threadId, projectId: "project" },
+        );
+        const thread = threads.find((entry) => entry.id === threadId)!;
+        await harness.behavior.emitThreadEvent("thread.idle", {
+          thread: { ...thread, latestAttentionAt: Date.now() },
+          lastAssistantText: "Waiting.",
+        });
+      };
+      return { harness, sent, snooze };
+    }
+
+    it("keeps a subthread's own snooze and wake turn when its parent snoozes later", async () => {
+      const { harness, sent, snooze } = await loadFamily();
+      try {
+        await snooze("helper", 5);
+        await snooze("agent", 90);
+        const helper = (await rows(harness)).find((row) => row.threadId === "helper");
+        assert.ok(helper!.snoozedUntil! < Date.now() + 10 * 60_000, "helper keeps its 5 minutes");
+
+        mock.timers.enable({ apis: ["Date"], now: Date.now() + 6 * 60_000 });
+        await harness.behavior.runSchedule("agent-wakes");
+        assert.deepEqual(sent, ["helper"]);
+      } finally {
+        mock.timers.reset();
+        await harness.lifecycle.dispose();
+      }
+    });
+
+    it("still covers subthreads that are not waiting on a snooze of their own", async () => {
+      const { harness, snooze } = await loadFamily();
+      try {
+        await snooze("agent", 90);
+        const until = (await rows(harness)).map((row) => row.snoozedUntil);
+        assert.equal(until.length, 2);
+        assert.equal(until[0], until[1]);
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+  });
 });

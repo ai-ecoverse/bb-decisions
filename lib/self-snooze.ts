@@ -86,6 +86,27 @@ export const agentWakesSchema = z.array(
 /** Give up on a wake whose send keeps failing after this many tries. */
 export const MAX_AGENT_WAKE_FAILURES = 5;
 
+/**
+ * The family members an agent's snooze covers. A subthread whose own agent
+ * snoozed it keeps that snooze: overwriting its row would drop the wake turn
+ * that subthread's agent is owed, and the parent's wake turn goes to the
+ * parent alone, so the subthread would never pick its work back up.
+ */
+export function selfSnoozeFamilyIds(
+  threadId: string,
+  familyIds: readonly string[],
+  wakes: readonly Pick<AgentWake, "threadId" | "snoozedUntil">[],
+  snoozedUntilOf: (threadId: string) => number | null | undefined,
+): string[] {
+  const owed = new Map(wakes.map((wake) => [wake.threadId, wake.snoozedUntil]));
+  return familyIds.filter((id) => {
+    if (id === threadId) return true;
+    const until = owed.get(id);
+    // A wake whose row was replaced or cleared is no longer owed.
+    return until === undefined || snoozedUntilOf(id) !== until;
+  });
+}
+
 export type AgentWakeVerdict = "wake" | "wait" | "drop";
 
 /**
