@@ -1,6 +1,6 @@
-import { Icon } from "../ui/icon";
+import { Icon } from "../hugeicon";
 import type { SidebarMachine } from "../../lib/machines";
-import { cn } from "../../lib/utils";
+import { cn } from "@bb-plugins/ui/utils";
 import { useIsBoatMachine, useMachineColors } from "./machine-appearance";
 
 export function MachineGlobe({
@@ -22,7 +22,6 @@ export function MachineGlobe({
             ? { color: colorOf(machine.id) }
             : undefined
       }
-      title={machine?.name}
       aria-hidden="true"
       data-machine-id={machine?.id}
     >

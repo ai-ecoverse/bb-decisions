@@ -7,48 +7,12 @@ import {
   needsOlderArchivePage,
   SETTLED_WINDOW_MS,
 } from "../lib/settled-threads.ts";
+import { makeSidebarThread } from "./helpers.ts";
 
 const now = 10 * SETTLED_WINDOW_MS;
 
-function thread(overrides: Partial<PluginSidebarThread> = {}): PluginSidebarThread {
-  return {
-    id: "thr_1",
-    projectId: "proj_1",
-    title: "A thread",
-    titleFallback: null,
-    parentNotifications: "auto",
-    parentThreadId: null,
-    sectionId: null,
-    originKind: null,
-    originPluginId: null,
-    providerId: "codex",
-    hasPendingInteraction: false,
-    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
-    indicator: "none",
-    indicatorLabel: null,
-    isUnread: false,
-    isPinned: false,
-    isArchived: false,
-    environment: null,
-    host: null,
-    displayTitle: "A thread",
-    lifecycleOwnerThreadId: null,
-    sourceThreadId: null,
-    status: "idle",
-    runtimeStatus: "idle",
-    queuedWork: "none",
-    pinnedAt: null,
-    pinSortKey: null,
-    archivedAt: null,
-    href: "",
-    isHidden: false,
-    createdAt: 100,
-    updatedAt: 100,
-    lastReadAt: 100,
-    latestAttentionAt: 100,
-    ...overrides,
-  };
-}
+const thread = (overrides: Partial<PluginSidebarThread> = {}) =>
+  makeSidebarThread({ projectId: "proj_1", title: "A thread", ...overrides });
 
 function settled(id: string, archivedAt: number): PluginSidebarThread {
   return thread({ id, isArchived: true, archivedAt });
@@ -84,8 +48,10 @@ describe("isWithinSettledWindow", () => {
     assert.equal(isWithinSettledWindow(now + SETTLED_WINDOW_MS, now), true);
   });
 
-  it("is a day by default", () => {
-    assert.equal(SETTLED_WINDOW_MS, 24 * 60 * 60 * 1000);
+  it("defaults to a 24-hour window", () => {
+    const reference = Date.UTC(2026, 0, 2, 12, 0, 0);
+    assert.equal(isWithinSettledWindow(Date.UTC(2026, 0, 1, 12, 1, 0), reference), true);
+    assert.equal(isWithinSettledWindow(Date.UTC(2026, 0, 1, 11, 59, 0), reference), false);
   });
 });
 

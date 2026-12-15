@@ -2,7 +2,92 @@
 
 ## Unreleased
 
+### Minor Changes
+
+- Captains hidden with Captain's Hide menu item move to a Shelved group at
+  the bottom of the Captains shelf, folded by default; unfold it to see and
+  open them. A hidden Captain with a Needs you item stays in the main list
+  until it clears. The list draws from this browser's copy of Captain's
+  `hiddenCaptains` answer until the answer lands, so nothing jumps at first
+  paint.
+
 ### Patch Changes
+
+- A folded shelf's header shows only its name, such as `SlopCop` instead
+  of `SlopCop (13)`. Screen readers still hear the count, and a folded
+  shelf with asks keeps its needs-you badge. A shelf name too long for the
+  sidebar ends in an ellipsis instead of wrapping.
+
+- Renaming a thread in place no longer saves or cancels on the Enter or
+  Escape that confirms a Chinese, Japanese or Korean input-method candidate
+  in Safari, which sends that key after composition ends. Ported from bb
+  desktop-v0.51.0 (get-bb/bb#7793).
+
+- Double-clicking a row no longer opens its inline rename, so clicking the
+  open thread's row again, or clicking twice, only opens it. Rename stays in
+  the row's right-click menu (Shift+F10 from the keyboard).
+
+- On a phone, New thread and Settle move from icon buttons in the open
+  thread's header into the header's "…" menu, as its rows after bb's "Open
+  workspace in …" rows, and the "…" menu shows again. They are bb 0.48's
+  header thread actions (`placement: "header"`) in place of the retired
+  `experimental_threadHeaderAction` slot, which logged a warning on every
+  reload. Settle shows only while the inbox is mounted and the thread can
+  settle; elsewhere bb's own Archive row stays. The desktop header is
+  unchanged.
+- bb 0.51 cleanups: the list no longer reads the host's deprecated
+  `searchQuery` (bb always passes `""`; the quick palette owns thread search),
+  hidden Review and Arena worker lists are read 500 rows a page instead of
+  unbounded, and "GTD Sidebar: settle thread" registers through
+  `app.commands.register` instead of the deprecated `commandPaletteAction`.
+  No visible change.
+- Settling a plain thread moves its row to Settled as soon as bb's archive
+  request goes out. Before anything is drawn, the sidebar reads bb's
+  "confirm before archiving" setting and asks bb whether anything follows
+  the thread into the archive: children (hidden ones included), threads
+  sourced from it, or its archive cascade. Only with confirmation off and
+  nothing following does it settle the thread itself; every other settle,
+  and the open thread, runs bb's own Archive as before. While a request for
+  a thread is on its way, its Settle and Un-settle wait. A failed or lost
+  answer is checked against bb, and the row shows what bb reports. "Thread
+  archived" offers Undo only when this window's request archived the
+  thread, and Undo restores every thread bb archived with it.
+- Background agents no longer rename threads. Codex's memory-consolidation
+  agent renamed threads to "Consolidate agent memories" after their turn
+  ended. A thread's agent now renames it only while a turn runs, once per
+  request, and the naming instruction addresses only the agent answering the
+  user.
+
+- Threads are now named by their own agent. Each root thread's agent sets the
+  title with one `bb gtd-sidebar rename --title "<title>"` call on its first
+  request, and again only when the work clearly changes direction. Its
+  instructions carry the title rules and the project's naming rules, so it
+  looks nothing up first. GTD no longer runs Codex on prompts to name threads,
+  so automatic naming needs no Codex login. The setting is now **Let agents
+  name threads**.
+
+- Thread naming now follows your project naming rules reliably. The prompt
+  used to list them among the thread content it marked as data to ignore; they
+  now come first, with the naming rules, and each part of the thread content
+  sits in its own tag. Titles write identifiers and ticket IDs as they appear,
+  put a ticket ID first, and use the language of the request.
+
+- The thread list shares one right-click menu and one touch sheet between its
+  rows instead of mounting a menu per row. A row no longer adds a document key
+  listener (one per row on desktop, two on a phone), so typing anywhere in bb
+  no longer runs a handler for every thread in view.
+
+- A right-clicked row stays highlighted while its menu is open, and the menu
+  scrolls inside a window too short to hold it.
+
+- The phone's long-press sheet opens beside the row with room for all its
+  actions: below a row in the top half of the screen, above one in the bottom
+  half, and on a short screen the row slides to make room before the sheet
+  has to scroll. The lifted row is the row itself, other plugins' badges
+  included. One blur now sits behind the sheet instead of two stacked.
+
+- On a tablet, holding a row for half a second opens its menu, at iOS's timing
+  instead of the previous 700 ms.
 
 - Other plugins' row badges draw as chips under the title, and the card no
   longer draws its own pull request number beside the title, so a pull request
@@ -17,7 +102,19 @@
   deleted machines no longer add a `host_…` entry each, and disposable
   sandboxes such as Boat stay out of the menu.
 
+- A title the auto-namer is still writing uses bb's own working sweep, which
+  the browser animates off the main thread. The old shimmer repainted on the
+  main thread every frame and stalled whenever bb was busy, such as during a
+  thread switch. With reduced motion on, the title dims instead of sweeping.
+
 ### Minor Changes
+
+- GTD Sidebar now draws bb's navigation, Search included, as a list above the
+  thread list: 28px rows of an icon and a label, in the order bb gives them,
+  with hidden items under More and Customize navigation choosing which rows
+  show. On phones the rows are 44px and scroll within about 40% of the drawer
+  while More stays pinned below them, leaving the rest to the threads. The
+  drawer opens with the current row in view.
 
 - Add a Bots shelf above Next Action while the separate Bots plugin is enabled:
   each bot is a group of its conversations drawn as GTD cards. Thread menus gain

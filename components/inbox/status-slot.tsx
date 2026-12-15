@@ -1,11 +1,12 @@
 import {
+  experimental_ShortcutHint as ShortcutHint,
   experimental_ThreadStatusGlyph as ThreadStatusGlyph,
   useSidebarThreadRowStatus,
   type PluginSidebarThread,
   type PluginSidebarThreadRowStatus,
   type PluginSidebarThreadShortcut,
 } from "@get-bb/plugin-sdk/app";
-import { cn } from "../../lib/utils";
+import { cn } from "@bb-plugins/ui/utils";
 import { relativeTimeLabel } from "../../lib/relative-time";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
 
@@ -19,17 +20,7 @@ import { useMinuteClock } from "../../hooks/use-minute-clock";
  * override the width to fit the content, keeping the chip 10px from the
  * time or glyph even as that content changes width.
  */
-export const STATUS_SLOT_CLASS = "flex w-7 shrink-0 items-center justify-end";
-
-/**
- * The box every trailing glyph sits in, whatever its artwork measures.
- *
- * The status glyph and the provider glyph end a line at
- * the same inset, but they are drawn at different sizes. A shared box centres
- * each one on the same vertical axis, so right-aligning the boxes lines the
- * icons up instead of leaving them one or two pixels apart.
- */
-export const TRAILING_GLYPH_BOX_CLASS = "flex size-3.5 shrink-0 items-center justify-center";
+export const STATUS_SLOT_CLASS = "gtd-status-slot flex w-7 shrink-0 items-center justify-end";
 
 /**
  * Status OR age, never both: the glyph already implies the row is current, and
@@ -108,8 +99,9 @@ export function useRowDescribedBy(
 
 /**
  * Reads the minute clock itself, so a tick re-renders the ages, not the rows.
- * A phone lifts the age to the readback tier: on a settled row it is the only
- * signal left, and the desktop's ghost tint is too faint to read there.
+ * On a read row the age is the only signal left, so it reads at full muted
+ * tone on desktop (WCAG AA on the sidebar ground); a phone lifts it further,
+ * to the readback tier, for arm's length.
  */
 function AgeLabel({ at, isCompactViewport }: { at: number; isCompactViewport: boolean }) {
   const now = useMinuteClock();
@@ -117,7 +109,7 @@ function AgeLabel({ at, isCompactViewport }: { at: number; isCompactViewport: bo
     <span
       className={cn(
         "tabular-nums text-2xs",
-        isCompactViewport ? "text-readback-foreground" : "text-muted-foreground/40",
+        isCompactViewport ? "text-readback-foreground" : "text-muted-foreground",
       )}
     >
       {relativeTimeLabel(at, now)}
@@ -132,12 +124,10 @@ function AgeLabel({ at, isCompactViewport }: { at: number; isCompactViewport: bo
  * and bb's own row swaps its trailing cell the same way.
  */
 export function ShortcutPill({ shortcut }: { shortcut: PluginSidebarThreadShortcut }) {
+  // The row already names its key through aria-keyshortcuts.
   return (
-    <kbd
-      aria-hidden
-      className="pointer-events-none inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-sm bg-sidebar-accent px-1 py-0.5 font-sans text-2xs font-normal leading-none tabular-nums text-muted-foreground"
-    >
-      {shortcut.label}
-    </kbd>
+    <span aria-hidden className="pointer-events-none inline-flex shrink-0">
+      <ShortcutHint shortcut={shortcut} />
+    </span>
   );
 }

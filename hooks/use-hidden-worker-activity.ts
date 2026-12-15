@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   useRealtimeConnectionState,
   useSdk,
@@ -19,10 +19,34 @@ const WORKER_CHANGES = new Set([
   "thread-deleted",
 ]);
 
+/** bb's largest `threads.list` page; a short page ends the read. */
+export const WORKER_PAGE_SIZE = 500;
+
 /** How long a burst of worker changes waits for quiet before one lookup. */
 const BURST_DEBOUNCE_MS = 250;
 /** The longest a steady stream of changes holds its lookup back. */
 const BURST_MAX_WAIT_MS = 1000;
+
+/** Every unarchived thread one worker plugin started, read a page at a time. */
+async function listWorkers(
+  sdk: PluginBrowserBbSdk,
+  originPluginId: string,
+  signal: AbortSignal,
+): Promise<WorkerList> {
+  const workers: WorkerList[number][] = [];
+  for (let offset = 0; ; offset += WORKER_PAGE_SIZE) {
+    const page = await sdk.threads.list({
+      originPluginId,
+      includeHidden: true,
+      archived: false,
+      limit: WORKER_PAGE_SIZE,
+      offset,
+      signal,
+    });
+    workers.push(...page);
+    if (page.length < WORKER_PAGE_SIZE || signal.aborted) return workers;
+  }
+}
 
 /** Running hidden workers per owning thread, across every worker plugin's list. */
 function runningByOwner(lists: readonly WorkerList[]): Map<string, number> {
@@ -37,6 +61,12 @@ function runningByOwner(lists: readonly WorkerList[]): Map<string, number> {
   return running;
 }
 
+export interface HiddenWorkerActivityState {
+  threads: readonly PluginSidebarThread[];
+  /** Triggers an immediate hidden-worker refresh without re-rendering the list. */
+  refresh: () => void;
+}
+
 /**
  * Hidden Review and Arena workers are absent from the sidebar roster; the
  * thread that launched them still has live work. Reviewers are children of
@@ -44,10 +74,11 @@ function runningByOwner(lists: readonly WorkerList[]): Map<string, number> {
  */
 export function useHiddenWorkerActivity(
   threads: readonly PluginSidebarThread[],
-): readonly PluginSidebarThread[] {
+): HiddenWorkerActivityState {
   const sdk = useSdk();
   const connection = useRealtimeConnectionState();
   const refreshRef = useRef<(() => void) | null>(null);
+  const refreshNowRef = useRef<(() => void) | null>(null);
   const previousConnection = useRef(connection);
   const [counts, setCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
 
@@ -72,12 +103,7 @@ export function useHiddenWorkerActivity(
       try {
         const results = await Promise.allSettled(
           WORKER_PLUGINS.map((originPluginId) =>
-            sdk.threads.list({
-              originPluginId,
-              includeHidden: true,
-              archived: false,
-              signal: controller.signal,
-            }),
+            listWorkers(sdk, originPluginId, controller.signal),
           ),
         );
         if (controller.signal.aborted) return;
@@ -116,7 +142,15 @@ export function useHiddenWorkerActivity(
         Math.max(0, Math.min(BURST_DEBOUNCE_MS, burstStartedAt + BURST_MAX_WAIT_MS - now)),
       );
     };
+    const refreshNow = () => {
+      if (inFlight) {
+        dirty = true;
+        return;
+      }
+      void refresh();
+    };
     refreshRef.current = schedule;
+    refreshNowRef.current = refreshNow;
     const unsubscribe = sdk.subscribe({
       event: "thread:changed",
       callback: (event) => {
@@ -129,6 +163,7 @@ export function useHiddenWorkerActivity(
       clearTimeout(timer);
       unsubscribe();
       if (refreshRef.current === schedule) refreshRef.current = null;
+      if (refreshNowRef.current === refreshNow) refreshNowRef.current = null;
     };
   }, [sdk]);
 
@@ -138,19 +173,24 @@ export function useHiddenWorkerActivity(
     if (previous !== "connected" && connection === "connected") refreshRef.current?.();
   }, [connection]);
 
-  return useMemo(
-    () =>
-      threads.map((thread) => {
-        const workers = counts.get(thread.id) ?? 0;
-        if (workers === 0) return thread;
-        return {
-          ...thread,
-          activity: {
-            ...thread.activity,
-            backgroundAgents: thread.activity.backgroundAgents + workers,
-          },
-        };
-      }),
-    [threads, counts],
-  );
+  const refresh = useCallback(() => {
+    refreshNowRef.current?.();
+  }, []);
+
+  const enrichedThreads = useMemo(() => {
+    if (counts.size === 0) return threads;
+    return threads.map((thread) => {
+      const workers = counts.get(thread.id) ?? 0;
+      if (workers === 0) return thread;
+      return {
+        ...thread,
+        activity: {
+          ...thread.activity,
+          backgroundAgents: thread.activity.backgroundAgents + workers,
+        },
+      };
+    });
+  }, [threads, counts]);
+
+  return useMemo(() => ({ threads: enrichedThreads, refresh }), [enrichedThreads, refresh]);
 }

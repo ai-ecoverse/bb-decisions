@@ -2,61 +2,38 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk";
 import { buildInboxTree, visibleInboxRows } from "../lib/inbox-tree.ts";
+import { isLongLivedThread } from "../lib/long-lived.ts";
 import {
   applyProjectMove,
   groupCollapseKey,
   groupRowsByProject,
   groupStartsCollapsed,
   needsUser,
+  overriddenProjectOrder,
   projectDropEdge,
   projectDropReorderArgs,
   projectReorderArgs,
+  settleProjectOrderDrop,
   settleProjectOrderOverride,
+  shelveHiddenFamilies,
+  shelvedCaptainIds,
+  confirmNeedsYou,
+  SHELVED_GROUP_ID,
   shouldGroupByProject,
 } from "../lib/project-groups.ts";
+import { makeSidebarThread } from "./helpers.ts";
 
-function thread(id: string, overrides: Partial<PluginSidebarThread> = {}): PluginSidebarThread {
-  return {
-    id,
-    projectId: "one",
-    title: id,
-    titleFallback: null,
-    parentNotifications: "auto",
-    parentThreadId: null,
-    sectionId: null,
-    originKind: null,
-    originPluginId: null,
-    providerId: "codex",
-    hasPendingInteraction: false,
-    activity: { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0 },
-    indicator: "none",
-    indicatorLabel: null,
-    isUnread: false,
-    isPinned: false,
-    isArchived: false,
-    environment: null,
-    host: null,
-    displayTitle: "",
-    lifecycleOwnerThreadId: null,
-    sourceThreadId: null,
-    status: "idle",
-    runtimeStatus: "idle",
-    queuedWork: "none",
-    pinnedAt: null,
-    pinSortKey: null,
-    archivedAt: null,
-    href: "",
-    isHidden: false,
-    createdAt: 100,
-    updatedAt: 100,
-    lastReadAt: 100,
-    latestAttentionAt: 100,
-    ...overrides,
-  };
-}
+const thread = (id: string, overrides: Partial<PluginSidebarThread> = {}) =>
+  makeSidebarThread(id, { displayTitle: "", ...overrides });
 
-function rows(threads: PluginSidebarThread[], shelf = "nextAction") {
-  const tree = buildInboxTree(threads, () => "active").filter((node) => node.shelf === shelf);
+function rows(
+  threads: PluginSidebarThread[],
+  shelf = "nextAction",
+  captainIds?: ReadonlySet<string>,
+) {
+  const tree = buildInboxTree(threads, () => "active", { captainIds }).filter(
+    (node) => node.shelf === shelf,
+  );
   return visibleInboxRows(tree, new Set());
 }
 
@@ -151,16 +128,69 @@ describe("project groups", () => {
     assert.equal(groups[0]!.attention, 2);
   });
 
+  it("ignores stale crew isUnread in folded Captain attention counts while keeping real Captain or crew alerts", () => {
+    for (const crewOrigin of ["scott-tasks", "captain"] as const) {
+      // Running crew child with stale recovered-error isUnread must nest under Captain and not increment attention.
+      const runningThreads = [
+        thread("captain", { originPluginId: "captain", isUnread: false }),
+        thread("crew", {
+          parentThreadId: "captain",
+          originPluginId: crewOrigin,
+          indicator: "runtime",
+          isUnread: true,
+        }),
+      ];
+      const runningCaptainIds = new Set(runningThreads.filter(isLongLivedThread).map((t) => t.id));
+      const runningCrew = groupRowsByProject(rows(runningThreads, "captains", runningCaptainIds));
+      assert.equal(runningCrew[0]!.families, 1);
+      assert.equal(runningCrew[0]!.rows.find((row) => row.node.thread.id === "crew")?.depth, 1);
+      assert.equal(runningCrew[0]!.attention, 0);
+
+      // Captain's own unread response still counts even while crew is running.
+      const unreadThreads = [
+        thread("captain", { originPluginId: "captain", isUnread: true }),
+        thread("crew", {
+          parentThreadId: "captain",
+          originPluginId: crewOrigin,
+          indicator: "runtime",
+          isUnread: false,
+        }),
+      ];
+      const unreadCaptainIds = new Set(unreadThreads.filter(isLongLivedThread).map((t) => t.id));
+      const unreadCaptain = groupRowsByProject(rows(unreadThreads, "captains", unreadCaptainIds));
+      assert.equal(unreadCaptain[0]!.families, 1);
+      assert.equal(unreadCaptain[0]!.rows.find((row) => row.node.thread.id === "crew")?.depth, 1);
+      assert.equal(unreadCaptain[0]!.attention, 1);
+
+      // Blocked crew child nests under Captain and lifts the family to Next Action.
+      const blockedThreads = [
+        thread("captain", { originPluginId: "captain", isUnread: false }),
+        thread("crew", {
+          parentThreadId: "captain",
+          originPluginId: crewOrigin,
+          hasPendingInteraction: true,
+          indicator: "waiting-for-input",
+        }),
+      ];
+      const blockedCaptainIds = new Set(blockedThreads.filter(isLongLivedThread).map((t) => t.id));
+      const blockedCrew = groupRowsByProject(rows(blockedThreads, "nextAction", blockedCaptainIds));
+      assert.equal(blockedCrew[0]!.families, 1);
+      assert.equal(blockedCrew[0]!.rows.find((row) => row.node.thread.id === "crew")?.depth, 1);
+      assert.equal(blockedCrew[0]!.attention, 1);
+    }
+  });
+
   it("asks for headers only once a second project shows up anywhere", () => {
     const one = rows([thread("a"), thread("b")]);
     const empty: never[] = [];
     assert.equal(
       shouldGroupByProject({
         pinned: empty,
-        bots: empty,
+        captains: empty,
         nextAction: one,
         waiting: empty,
         slopcop: empty,
+        automation: empty,
         snoozed: empty,
         settled: empty,
       }),
@@ -169,30 +199,87 @@ describe("project groups", () => {
     assert.equal(
       shouldGroupByProject({
         pinned: empty,
-        bots: empty,
+        captains: empty,
         nextAction: one,
         waiting: empty,
         slopcop: empty,
+        automation: empty,
         snoozed: rows([thread("z", { projectId: "two" })]),
         settled: empty,
       }),
       true,
     );
+    // Captains render flat on their own shelf, so their project does not count.
+    assert.equal(
+      shouldGroupByProject({
+        pinned: empty,
+        captains: rows([thread("cap", { projectId: "proj_captains" })]),
+        nextAction: one,
+        waiting: empty,
+        slopcop: empty,
+        automation: empty,
+        snoozed: empty,
+        settled: empty,
+      }),
+      false,
+    );
+    // An ungrouped Captain-holding project on another shelf does not earn headers either.
+    assert.equal(
+      shouldGroupByProject(
+        {
+          pinned: empty,
+          captains: empty,
+          nextAction: one,
+          waiting: empty,
+          slopcop: empty,
+          automation: empty,
+          snoozed: empty,
+          settled: rows(
+            [thread("old-cap", { projectId: "proj_captains", isArchived: true })],
+            "settled",
+          ),
+        },
+        new Set(["proj_captains"]),
+      ),
+      false,
+    );
     // A child from another project does not count: it sits under its root.
     assert.equal(
       shouldGroupByProject({
         pinned: empty,
-        bots: empty,
+        captains: empty,
         nextAction: rows([
           thread("root"),
           thread("child", { parentThreadId: "root", projectId: "two" }),
         ]),
         waiting: empty,
         slopcop: empty,
+        automation: empty,
         snoozed: empty,
         settled: empty,
       }),
       false,
+    );
+  });
+
+  it("keeps ungrouped projects flat ahead of named project groups", () => {
+    const groups = groupRowsByProject(
+      rows([
+        thread("a", { projectId: "one", latestAttentionAt: 300 }),
+        thread("cap-other", { projectId: "proj_captains", latestAttentionAt: 200 }),
+        thread("b", { projectId: "two", latestAttentionAt: 100 }),
+      ]),
+      ["two", "one"],
+      () => false,
+      (projectId) => projectId === "proj_captains",
+    );
+    assert.deepEqual(
+      groups.map((group) => [group.projectId, Boolean(group.ungrouped), ids(group)]),
+      [
+        ["", true, ["cap-other"]],
+        ["two", false, ["b"]],
+        ["one", false, ["a"]],
+      ],
     );
   });
 
@@ -201,10 +288,93 @@ describe("project groups", () => {
     assert.equal(groupCollapseKey("waiting", "one"), groupCollapseKey("waiting", "one"));
   });
 
-  it("starts only Settled groups folded", () => {
+  it("starts only Settled groups and the Captains shelf's Shelved group folded", () => {
     assert.equal(groupStartsCollapsed(groupCollapseKey("settled", "one")), true);
     assert.equal(groupStartsCollapsed(groupCollapseKey("snoozed", "one")), false);
     assert.equal(groupStartsCollapsed(groupCollapseKey("nextAction", "settled")), false);
+    assert.equal(groupStartsCollapsed(groupCollapseKey("captains", SHELVED_GROUP_ID)), true);
+    assert.equal(groupStartsCollapsed(groupCollapseKey("nextAction", SHELVED_GROUP_ID)), false);
+  });
+
+  describe("the Captains shelf's Shelved group", () => {
+    const captain = (id: string, overrides: Partial<PluginSidebarThread> = {}) =>
+      thread(id, { originPluginId: "captain", projectId: `proj_${id}`, ...overrides });
+    const crew = (id: string, parent: string) =>
+      thread(id, { originPluginId: "captain", parentThreadId: parent, projectId: "proj_work" });
+    const captainIds = new Set(["cap_a", "cap_b", "cap_c"]);
+    const captainRows = (threads: PluginSidebarThread[]) => {
+      const tree = buildInboxTree(threads, () => "active", { captainIds }).filter(
+        (node) => node.shelf === "captains",
+      );
+      return visibleInboxRows(tree, new Set());
+    };
+    const threads = [
+      captain("cap_a", { latestAttentionAt: 300 }),
+      crew("crew_a", "cap_a"),
+      captain("cap_b", { latestAttentionAt: 200 }),
+      crew("crew_b", "cap_b"),
+      captain("cap_c", { latestAttentionAt: 100 }),
+    ];
+
+    it("moves each hidden Captain with its crew into one trailing group", () => {
+      const all = captainRows(threads);
+      const { shown, shelved } = shelveHiddenFamilies(all, new Set(["cap_b", "cap_c"]));
+      assert.deepEqual(
+        shown.map((row) => row.node.thread.id),
+        all.map((row) => row.node.thread.id).filter((id) => ["cap_a", "crew_a"].includes(id)),
+      );
+      assert.ok(shelved !== null);
+      assert.equal(shelved.projectId, SHELVED_GROUP_ID);
+      assert.equal(shelved.shelved, true);
+      assert.equal(shelved.families, 2);
+      assert.deepEqual(
+        ids(shelved).filter((id) => id.startsWith("cap_")),
+        ["cap_b", "cap_c"],
+      );
+    });
+
+    it("shelves a hidden Captain only on a confirmed Needs you count of 0", () => {
+      const hidden = new Set(["cap_b", "cap_c"]);
+      assert.equal(shelvedCaptainIds(hidden, { cap_b: 0, cap_c: 0, cap_a: 3 }), hidden);
+      assert.deepEqual([...shelvedCaptainIds(hidden, { cap_b: 2, cap_c: 0 })], ["cap_c"]);
+      // An unknown count never shelves: it keeps the Captain where it is.
+      assert.deepEqual([...shelvedCaptainIds(hidden, { cap_c: 0 })], ["cap_c"]);
+      assert.equal(shelvedCaptainIds(new Set(), {}).size, 0);
+    });
+
+    it("keeps the last confirmed count while an answer is missing, through a reload", () => {
+      const hidden = new Set(["cap_b"]);
+      // An open ask is confirmed: the Captain stays in the main list.
+      let confirmed = confirmNeedsYou({}, { cap_b: 1 }, hidden);
+      assert.deepEqual([...shelvedCaptainIds(hidden, confirmed)], []);
+      // Reload: Captain has not answered yet (and the copy carried the 1).
+      const reloaded = confirmNeedsYou(confirmed, undefined, hidden);
+      assert.equal(reloaded, confirmed);
+      assert.deepEqual([...shelvedCaptainIds(hidden, reloaded)], []);
+      // A keyed answer without this Captain is still unknown.
+      assert.equal(confirmNeedsYou(reloaded, { cap_a: 0 }, hidden), reloaded);
+      // The answer lands with the ask still open, then cleared: only now shelved.
+      confirmed = confirmNeedsYou(reloaded, { cap_b: 1 }, hidden);
+      assert.equal(confirmed, reloaded);
+      confirmed = confirmNeedsYou(confirmed, { cap_b: 0 }, hidden);
+      assert.deepEqual([...shelvedCaptainIds(hidden, confirmed)], ["cap_b"]);
+      // A Captain no longer hidden drops out of the kept counts.
+      assert.deepEqual(confirmNeedsYou(confirmed, undefined, new Set()), {});
+    });
+
+    it("counts the Captains it holds, not their unread replies", () => {
+      const unread = [captain("cap_b", { isUnread: true })];
+      const { shelved } = shelveHiddenFamilies(captainRows(unread), new Set(["cap_b"]));
+      assert.equal(shelved?.families, 1);
+      assert.equal(shelved?.attention, 0);
+    });
+
+    it("draws no group when nothing on the shelf is hidden", () => {
+      const all = captainRows(threads);
+      const { shown, shelved } = shelveHiddenFamilies(all, new Set(["thr_elsewhere"]));
+      assert.equal(shelved, null);
+      assert.equal(shown.length, all.length);
+    });
   });
 
   it("treats every raised-hand status as needing the user", () => {
@@ -399,5 +569,40 @@ describe("settleProjectOrderOverride", () => {
     const second = ["gamma", "beta", "alpha"];
 
     assert.equal(settleProjectOrderOverride(second, first, ["alpha", "beta", "gamma"]), second);
+  });
+});
+
+describe("project order override", () => {
+  const base = ["alpha", "beta", "gamma"];
+  const optimistic = ["beta", "alpha", "gamma"];
+
+  it("draws a drop's prediction while bb's order is the one it was made against", () => {
+    assert.equal(overriddenProjectOrder({ base, order: optimistic }, base), optimistic);
+    assert.equal(overriddenProjectOrder(null, base), base);
+  });
+
+  it("lapses once bb republishes its order, even with the same contents", () => {
+    const republished = [...optimistic];
+    assert.equal(overriddenProjectOrder({ base, order: optimistic }, republished), republished);
+  });
+
+  it("settles a drop to bb's answer, or drops it when bb refuses", () => {
+    const canonical = ["beta", "alpha", "gamma"];
+    assert.deepEqual(
+      settleProjectOrderDrop({ base, order: optimistic }, base, optimistic, canonical),
+      {
+        base,
+        order: canonical,
+      },
+    );
+    assert.equal(settleProjectOrderDrop({ base, order: optimistic }, base, optimistic, null), null);
+  });
+
+  it("leaves a newer drop, or one made against another order, alone", () => {
+    const newer = { base, order: ["gamma", "beta", "alpha"] };
+    assert.equal(settleProjectOrderDrop(newer, base, optimistic, base), newer);
+    const later = { base: [...base], order: optimistic };
+    assert.equal(settleProjectOrderDrop(later, base, optimistic, base), later);
+    assert.equal(settleProjectOrderDrop(null, base, optimistic, base), null);
   });
 });

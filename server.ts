@@ -1,25 +1,19 @@
-// @smsunarto/bb-plugin-gtd-sidebar backend — the settled / snoozed store, the
-// forked Thread list's layout preferences, thread naming, GitButler labels, and
-// the GitHub PR watch.
+// GTD Sidebar stores snoozes, watches pull requests and manages thread shelves.
 //
 // This state lives in the plugin's own SQLite database, never on bb's thread.
 // Putting it on the thread would mean a schema change, a wire change, and a
 // HOST_DAEMON_PROTOCOL_VERSION bump for something only this sidebar
-// understands. Here, uninstalling the plugin removes this database with it —
-// see `lib/warm-start.ts` for the browser-side copy of the same rows, which is
-// the one part it does not take.
+// understands. Uninstalling the plugin removes this database with it.
 import { cliCommand, defineCli, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { createHash, randomBytes } from "node:crypto";
 // Relative, not the `@/` alias the frontend uses: bb loads this file directly
 // as a path source, so nothing rewrites tsconfig paths for it.
 import { formatWakeTime, parseArchivedThreadIds } from "./lib/lifecycle.ts";
-import { gtdSidebarHostContract } from "./lib/host-contract.ts";
+import { gitButlerHostContract } from "./lib/gitbutler-contract.ts";
 import type { ThreadLifecycleRow } from "./lib/lifecycle.ts";
-import { createMachineVisibilityStore } from "./lib/machine-visibility-store.ts";
 import { threadFamilyIds } from "./lib/thread-family.ts";
-import { isWithinSettledWindow } from "./lib/settled-threads.ts";
-import { createThreadNamer, subscribeToThreadNaming } from "./thread-namer.ts";
-import { createThreadTitleInference } from "./thread-title-inference.ts";
+import { stayOpenReason } from "./lib/long-lived.ts";
+import { registerThreadNaming } from "./thread-naming-server.ts";
 import {
   classifyProjectRhythm,
   recentThreadTurnStamps,
@@ -95,14 +89,13 @@ import {
   type WebhookTunnelStatus,
 } from "./lib/github-webhook-tunnel.ts";
 import { RETIRED_PROJECT_MIGRATIONS } from "./lib/retired-project-migrations.ts";
-import { RETIRED_BOT_MIGRATIONS, registerRetiredBotsExport } from "./lib/retired-bots.ts";
+import { RETIRED_BOT_MIGRATIONS } from "./lib/retired-bot-migrations.ts";
 import { GTD_TAGS, gtdSidebarRpcContract } from "./lib/rpc-contract.ts";
 import { GITHUB_PR_STATUS_PLUGIN_ID, githubPrStatusContract } from "./lib/pull-requests.ts";
 import {
-  createPreferenceStore,
-  preferenceCliCommands,
-  preferencesRpcContract,
-} from "./lib/preference-store.ts";
+  createAutomationThreadsStore,
+  createExpandedThreadsStore,
+} from "./lib/expanded-threads-store.ts";
 
 const baseMigrations = [
   `CREATE TABLE IF NOT EXISTS thread_lifecycle (
@@ -291,8 +284,6 @@ interface LifecycleDbRow {
   archived_thread_ids: string | null;
 }
 
-/** The skill this plugin ships; a `configure` result must keep listing it. */
-const GTD_SKILL = "configure-gtd-naming";
 /** The host's 5 s limit on `but status`, plus the trip to and from the machine. */
 const BRANCH_SUMMARY_TIMEOUT_MS = 8_000;
 
@@ -329,8 +320,14 @@ const WEBHOOK_SECRET_KEY = "github-webhook-secret";
 const WEBHOOK_LAST_URL_KEY = "github-webhook-last-url";
 
 export default async function plugin(bb: BbPluginApi) {
-  const host = bb.hosts.experimental_client({ contract: gtdSidebarHostContract });
+  const host = bb.hosts.experimental_client({ contract: gitButlerHostContract });
   const pluginSettings = bb.settings.define({
+    railVisibility: {
+      type: "string",
+      label: "Rail visibility",
+      description: "Per-item visibility overrides. Use Threads → Customize rail to edit.",
+      default: "",
+    },
     localMachineId: {
       type: "string",
       label: "Local machine",
@@ -365,16 +362,16 @@ export default async function plugin(bb: BbPluginApi) {
     },
     automaticallyNameThreads: {
       type: "boolean",
-      label: "Automatically name threads",
+      label: "Let agents name threads",
       description:
-        "Opt in to Codex inference on user prompts. Sends request context and naming rules to generate titles. Manual CLI rename remains available.",
+        "Opt in to instructions that have each main thread's agent title it on the first request and rename it when the work changes direction, following your project naming rules.",
       default: false,
     },
     mobileHaptics: {
       type: "boolean",
       label: "Enable mobile haptics",
       description:
-        "Opt in to a tactile tap when a long press opens a row's menu in bb's iOS app. Long-press menus work without it.",
+        "Opt in to a selection haptic when tapping an item in a row's long-press sheet in bb's mobile app (iOS and Android). Long-press menus work without it.",
       default: false,
     },
     gitButlerBranches: {
@@ -392,15 +389,25 @@ export default async function plugin(bb: BbPluginApi) {
       default: false,
     },
   });
-  const threadNamer = createThreadNamer(bb, {
-    automaticallyNameThreads: async () => (await pluginSettings.get()).automaticallyNameThreads,
-    inference: createThreadTitleInference(bb, host),
-  });
+  // Agents snooze their own thread. The tool is offered only while the
+  // setting is on; `configure` is synchronous, so the setting is mirrored.
+  let selfSnoozeEnabled = false;
+  void pluginSettings.get().then(
+    (values) => (selfSnoozeEnabled = values.agentSelfSnooze),
+    () => undefined,
+  );
+  pluginSettings.onChange((next) => (selfSnoozeEnabled = next.agentSelfSnooze));
+  const agentText = instructionFiles(import.meta.url);
 
+  const { renameCommand } = registerThreadNaming(bb, {
+    settings: pluginSettings,
+    agentTool: () =>
+      selfSnoozeEnabled
+        ? { name: SELF_SNOOZE_TOOL, instructions: agentText.tool(SELF_SNOOZE_TOOL).instructions }
+        : null,
+  });
   const db = bb.storage.database();
   bb.storage.migrate(db, migrationsForDatabase(db));
-  registerRetiredBotsExport(bb);
-  const machineVisibility = createMachineVisibilityStore(bb.storage.kv);
   /** Agent snoozes made mid-turn, by thread, with the family ids they cover. */
   const pendingSelfSnoozes = new Map<string, readonly string[]>();
 
@@ -1060,88 +1067,8 @@ export default async function plugin(bb: BbPluginApi) {
     ).run(threadId, canonical);
   };
 
-  /**
-   * bb's own archive, kept in step with the settled shelf.
-   *
-   * "Settled" and "archived" are the same statement — this work is done — so
-   * saying it in one place and not the other leaves the built-in sidebar, the
-   * archived filter, and worktree reuse disagreeing with the shelf.
-   *
-   * Returns every id bb took, which for a thread with children is more than
-   * the one asked for. An empty array means the archive did not happen.
-   */
-  const archiveThread = async (threadId: string): Promise<string[]> => {
-    try {
-      const result = await bb.sdk.threads.archive({ threadId });
-      const ids = result.archivedThreadIds ?? [];
-      return ids.includes(threadId) ? ids : [...ids, threadId];
-    } catch (error) {
-      // Archiving reaches the thread's host, which can be offline. The flag is
-      // read — `visibleInboxThreads` drops an archived thread — but the row
-      // outranks it, so a failure here costs the archive and nothing else: the
-      // flag stays false, the row still shelves the thread, and it sits where
-      // the user put it.
-      bb.log.warn(`archive failed for thread ${threadId}: ${String(error)}`);
-      return [];
-    }
-  };
-
-  /** The mirror: every id the settle took, given back one by one. */
-  const unarchiveThreads = async (threadIds: readonly string[]) => {
-    for (const threadId of threadIds) {
-      try {
-        await bb.sdk.threads.unarchive({ threadId });
-      } catch (error) {
-        // One child that cannot be reached must not strand the rest, and the
-        // parent is the id that matters most — it is the one on the shelf.
-        // This direction is not the benign one `archiveThread` describes: the
-        // callers clear or rewrite the row whatever happens here, so a parent
-        // that stays archived is a thread nothing here still calls settled,
-        // and it leaves the sidebar until bb unarchives it.
-        bb.log.warn(`unarchive failed for thread ${threadId}: ${String(error)}`);
-      }
-    }
-  };
-
-  /** Legacy plugin-settled rows only; active snoozes must not unarchive a thread. */
-  const archivedIdsFor = (threadId: string): string[] => {
-    const row = readOne(threadId);
-    if (row?.settledAt === null || row === undefined) return [];
-    const stored = row.archivedThreadIds;
-    return stored.length === 0 ? [threadId] : stored;
-  };
-
   /** One page is already generous; the loop is for the account that isn't. */
-  const ARCHIVED_PAGE_SIZE = 200;
-  const ARCHIVED_PAGE_LIMIT = 50;
-
-  const listArchivedThreads = async () => {
-    const collected = [];
-    for (let page = 0; page < ARCHIVED_PAGE_LIMIT; page++) {
-      const rows = await bb.sdk.threads.list({
-        archived: true,
-        limit: ARCHIVED_PAGE_SIZE,
-        offset: page * ARCHIVED_PAGE_SIZE,
-      });
-      collected.push(...rows);
-      if (rows.length < ARCHIVED_PAGE_SIZE) break;
-    }
-    return collected;
-  };
-
-  const listActiveThreads = async () => {
-    const collected = [];
-    for (let page = 0; page < ARCHIVED_PAGE_LIMIT; page++) {
-      const rows = await bb.sdk.threads.list({
-        archived: false,
-        limit: ARCHIVED_PAGE_SIZE,
-        offset: page * ARCHIVED_PAGE_SIZE,
-      });
-      collected.push(...rows);
-      if (rows.length < ARCHIVED_PAGE_SIZE) break;
-    }
-    return collected;
-  };
+  const THREAD_PAGE_SIZE = 200;
 
   const familyIds = (threadId: string) =>
     threadFamilyIds(
@@ -1151,10 +1078,10 @@ export default async function plugin(bb: BbPluginApi) {
           archived: false,
           includeHidden: true,
           parentThreadId,
-          limit: ARCHIVED_PAGE_SIZE,
+          limit: THREAD_PAGE_SIZE,
           offset,
         }),
-      ARCHIVED_PAGE_SIZE,
+      THREAD_PAGE_SIZE,
     );
 
   // Each write refreshes every window's lifecycle read. A caller that writes
@@ -1342,10 +1269,9 @@ export default async function plugin(bb: BbPluginApi) {
     return result;
   };
 
-  // Layout preferences, family folds among them, synced to every window over
-  // realtime. A fold written by any path, CLI included, refreshes fold reads.
-  const preferences = createPreferenceStore(bb, (key) => {
-    if (key === "expandedThreads") bb.rpc.experimental_invalidate([GTD_TAGS.collapsed]);
+  // Family folds kept in plugin KV; each write refreshes every window's fold read.
+  const expandedThreads = createExpandedThreadsStore(bb, () => {
+    bb.rpc.experimental_invalidate([GTD_TAGS.collapsed]);
   });
   // Each fold reads the stored list before it writes, so folds run one at a
   // time: two windows toggling different families must both land.
@@ -1357,191 +1283,242 @@ export default async function plugin(bb: BbPluginApi) {
   };
   const setExpanded = (threadId: string, expanded: boolean) =>
     serializeFolds(async () => {
-      const current = await preferences.read("expandedThreads");
+      const current = await expandedThreads.read();
       const next = current.filter((id) => id !== threadId);
       if (expanded) next.push(threadId);
       if (next.length !== current.length || current.some((id, index) => id !== next[index])) {
-        await preferences.write("expandedThreads", next, null);
+        await expandedThreads.write(next);
       }
       return next;
     });
 
-  bb.rpc.register(gtdSidebarRpcContract, {
-    listNamingThreads: threadNamer.listNamingThreads,
-    listMachineVisibility: async () => ({ hiddenMachineIds: await machineVisibility.read() }),
-    changeMachineVisibility: async (change) => {
-      const hiddenMachineIds = await machineVisibility.change(change);
-      bb.rpc.experimental_invalidate([GTD_TAGS.machines]);
-      return { hiddenMachineIds };
-    },
-    async listCollapsedThreads({ familyIds }) {
-      const expanded = new Set(await preferences.read("expandedThreads"));
-      return { threadIds: familyIds.filter((id) => !expanded.has(id)) };
-    },
-    async setThreadCollapsed({ threadId, collapsed }) {
-      return { expandedThreadIds: await setExpanded(threadId, !collapsed) };
-    },
-    async listEnvironmentBranches({ environmentIds }) {
-      if (!(await pluginSettings.get()).gitButlerBranches) return { environments: [] };
-      // Environments live on every machine, and the answer waits for the
-      // slowest. A disconnected machine is skipped, and a connected one that
-      // stalls is cut off just past the host's own 5 s limit on `but`.
-      const connected = new Set(
-        (await bb.sdk.hosts.list())
-          .filter((machine) => machine.status === "connected")
-          .map((machine) => machine.id),
+  // Threads shelved on Automation, kept in plugin KV like the folds and
+  // written one at a time for the same reason.
+  const automationThreads = createAutomationThreadsStore(bb, () => {
+    bb.rpc.experimental_invalidate([GTD_TAGS.automation]);
+  });
+  let automationWrites: Promise<unknown> = Promise.resolve();
+  const setAutomation = (threadId: string, automation: boolean) => {
+    const result = automationWrites.then(async () => {
+      const current = await automationThreads.read();
+      if (current.includes(threadId) === automation) return current;
+      return automationThreads.write(
+        automation ? [...current, threadId] : current.filter((id) => id !== threadId),
       );
-      const environments = await Promise.all(
-        [...new Set(environmentIds)].map(async (environmentId) => {
-          try {
-            const environment = await bb.sdk.environments.get({ environmentId });
-            // GitButler owns the primary checkout. Linked worktrees keep their
-            // real Git branch and must not inherit the primary workspace's
-            // virtual branches. `branchName` is not a guard here: bb records it
-            // when an environment is created, so it can predate GitButler.
-            if (!environment.isGitRepo || environment.isWorktree || environment.path === null) {
+    });
+    automationWrites = result.catch(() => {});
+    return result;
+  };
+
+  const shelveCommand = cliCommand({
+    summary: "Move a thread onto a shelf: automation, or default to return it.",
+    options: {
+      shelf: {
+        type: "string",
+        description:
+          "automation: the folded Automation shelf, for long-lived threads that work unattended; default: back to the shelf its activity picks (required).",
+      },
+    },
+    positionals: [
+      {
+        name: "threadId",
+        description: "Thread to move (thr_…); defaults to the thread this command runs from.",
+      },
+    ],
+    async run({ options: { shelf }, positionals }, context) {
+      const threadId = positionals.threadId ?? context.threadId;
+      if (threadId === undefined || !threadId.startsWith("thr_")) {
+        throw new PluginCliError("Pass a thread id (thr_…) or run this command from a thread.", {
+          code: "missing_thread",
+          exitCode: 2,
+        });
+      }
+      if (shelf !== "automation" && shelf !== "default") {
+        throw new PluginCliError("Pass --shelf automation or --shelf default.", {
+          code: "invalid_shelf",
+          exitCode: 2,
+          hint: "bb gtd-sidebar shelve <thread id> --shelf automation",
+        });
+      }
+      const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
+      if (thread === null) {
+        throw new PluginCliError(`No thread ${threadId}.`, { code: "unknown_thread" });
+      }
+      await setAutomation(threadId, shelf === "automation");
+      const where = shelf === "automation" ? "the Automation shelf" : "its default shelf";
+      return { exitCode: 0, stdout: `Moved "${thread.title ?? threadId}" to ${where}.\n` };
+    },
+  });
+
+  bb.rpc.register(
+    gtdSidebarRpcContract,
+    {
+      async listCollapsedThreads({ familyIds }) {
+        const expanded = new Set(await expandedThreads.read());
+        return { threadIds: familyIds.filter((id) => !expanded.has(id)) };
+      },
+      async setThreadCollapsed({ threadId, collapsed }) {
+        return { expandedThreadIds: await setExpanded(threadId, !collapsed) };
+      },
+      async listAutomationThreads() {
+        return { threadIds: await automationThreads.read() };
+      },
+      async listEnvironmentBranches({ environmentIds }) {
+        if (!(await pluginSettings.get()).gitButlerBranches) return { environments: [] };
+        // Environments live on every machine, and the answer waits for the
+        // slowest. A disconnected machine is skipped, and a connected one that
+        // stalls is cut off just past the host's own 5 s limit on `but`.
+        const connected = new Set(
+          (await bb.sdk.hosts.list())
+            .filter((machine) => machine.status === "connected")
+            .map((machine) => machine.id),
+        );
+        const environments = await Promise.all(
+          [...new Set(environmentIds)].map(async (environmentId) => {
+            try {
+              const environment = await bb.sdk.environments.get({ environmentId });
+              // GitButler owns the primary checkout. Linked worktrees keep their
+              // real Git branch and must not inherit the primary workspace's
+              // virtual branches. `branchName` is not a guard here: bb records it
+              // when an environment is created, so it can predate GitButler.
+              if (!environment.isGitRepo || environment.isWorktree || environment.path === null) {
+                return null;
+              }
+              if (!connected.has(environment.hostId)) return null;
+
+              const summary = await host.call(
+                "branchSummary",
+                { cwd: environment.path },
+                { hostId: environment.hostId, timeoutMs: BRANCH_SUMMARY_TIMEOUT_MS },
+              );
+              if (summary.label === null) return null;
+              return {
+                environmentId,
+                label: summary.label,
+                branchNames: summary.branchNames ?? [],
+              };
+            } catch {
+              // The card keeps bb's own branch label when the environment or its
+              // host is unavailable. A sidebar enhancement must not blank rows.
               return null;
             }
-            if (!connected.has(environment.hostId)) return null;
+          }),
+        );
+        return { environments: environments.filter((environment) => environment !== null) };
+      },
+      // A custom ACP provider already carries its own brand mark, so the sidebar
+      // reads it from the host rather than hard-coding a second glyph per agent.
+      async listProviders() {
+        const providers = await bb.sdk.providers.list();
+        return {
+          providers: providers.map(({ id, displayName, logoUrl }) => ({
+            id,
+            displayName,
+            logoUrl,
+          })),
+        };
+      },
+      async listLifecycle() {
+        return {
+          rows: readAll(),
+          backoff: readAllBackoff(),
+          weekdayOnlyProjectIds: readWeekdayOnlyProjectIds(),
+        };
+      },
+      async listThreadPullRequests({ threads }) {
+        if (resolvedGhPath === undefined) {
+          resolvedGhPath = await resolveGhPath(shutdown.signal);
+        }
+        const gh = resolvedGhPath === null ? null : createGhRunner(shutdown.signal, resolvedGhPath);
 
-            const summary = await host.call(
-              "branchSummary",
-              { cwd: environment.path },
-              { hostId: environment.hostId, timeoutMs: BRANCH_SUMMARY_TIMEOUT_MS },
-            );
-            if (summary.label === null) return null;
-            return {
-              environmentId,
-              label: summary.label,
-              branchNames: summary.branchNames ?? [],
-            };
-          } catch {
-            // The card keeps bb's own branch label when the environment or its
-            // host is unavailable. A sidebar enhancement must not blank rows.
-            return null;
-          }
-        }),
-      );
-      return { environments: environments.filter((environment) => environment !== null) };
-    },
-    // A custom ACP provider already carries its own brand mark, so the sidebar
-    // reads it from the host rather than hard-coding a second glyph per agent.
-    async listProviders() {
-      const providers = await bb.sdk.providers.list();
-      return {
-        providers: providers.map(({ id, displayName, logoUrl }) => ({
-          id,
-          displayName,
-          logoUrl,
-        })),
-      };
-    },
-    async listLifecycle() {
-      return {
-        rows: readAll(),
-        backoff: readAllBackoff(),
-        weekdayOnlyProjectIds: readWeekdayOnlyProjectIds(),
-      };
-    },
-    async listPinnedOrder() {
-      const active = await listActiveThreads();
-      return {
-        pins: active.flatMap((thread) =>
-          thread.pinnedAt === null ? [] : [{ threadId: thread.id, pinSortKey: thread.pinSortKey }],
-        ),
-      };
-    },
-    async listThreadPullRequests({ threads }) {
-      if (resolvedGhPath === undefined) {
-        resolvedGhPath = await resolveGhPath(shutdown.signal);
-      }
-      const gh = resolvedGhPath === null ? null : createGhRunner(shutdown.signal, resolvedGhPath);
+        await restBudgetLoaded;
+        const skipRest = isPaused(restBudget, Date.now());
 
-      await restBudgetLoaded;
-      const skipRest = isPaused(restBudget, Date.now());
+        let restRemaining: number | null = null;
+        // Asking for the budget is itself a request, and one we should not make
+        // while we are being told to slow down. Nor once per caller: every
+        // visible thread's reconcile used to open with its own probe, ~200 an
+        // hour, and the answer it wants moves by at most 5000 an hour.
+        if (gh !== null && !skipRest) {
+          restRemaining = await restRateLimit.get("core", async () => {
+            const limit = noteRestOutcome(await githubRestJson(gh, "rate_limit", 8_000));
+            return parseRestRateLimit(limit.raw)?.restRemaining ?? null;
+          });
+        }
 
-      let restRemaining: number | null = null;
-      // Asking for the budget is itself a request, and one we should not make
-      // while we are being told to slow down. Nor once per caller: every
-      // visible thread's reconcile used to open with its own probe, ~200 an
-      // hour, and the answer it wants moves by at most 5000 an hour.
-      if (gh !== null && !skipRest) {
-        restRemaining = await restRateLimit.get("core", async () => {
-          const limit = noteRestOutcome(await githubRestJson(gh, "rate_limit", 8_000));
-          return parseRestRateLimit(limit.raw)?.restRemaining ?? null;
-        });
-      }
-
-      const readPrCache = (environmentId: string): CachedPullRow | undefined => {
-        const row = db
-          .prepare(
-            `SELECT environment_id, owner, repo, number, title, url, state, attention, fetched_at
+        const readPrCache = (environmentId: string): CachedPullRow | undefined => {
+          const row = db
+            .prepare(
+              `SELECT environment_id, owner, repo, number, title, url, state, attention, fetched_at
                FROM thread_pr_index
               WHERE environment_id = ?`,
-          )
-          .get(environmentId) as
-          | {
-              environment_id: string;
-              owner: string | null;
-              repo: string | null;
-              number: number | null;
-              title: string | null;
-              url: string | null;
-              state: string | null;
-              attention: string | null;
-              fetched_at: number;
-            }
-          | undefined;
-        if (row === undefined) return undefined;
-        return {
-          environmentId: row.environment_id,
-          owner: row.owner,
-          repo: row.repo,
-          number: row.number,
-          title: row.title,
-          url: row.url,
-          state: row.state,
-          attention: row.attention,
-          fetchedAt: row.fetched_at,
+            )
+            .get(environmentId) as
+            | {
+                environment_id: string;
+                owner: string | null;
+                repo: string | null;
+                number: number | null;
+                title: string | null;
+                url: string | null;
+                state: string | null;
+                attention: string | null;
+                fetched_at: number;
+              }
+            | undefined;
+          if (row === undefined) return undefined;
+          return {
+            environmentId: row.environment_id,
+            owner: row.owner,
+            repo: row.repo,
+            number: row.number,
+            title: row.title,
+            url: row.url,
+            state: row.state,
+            attention: row.attention,
+            fetchedAt: row.fetched_at,
+          };
         };
-      };
 
-      const loadRepoPrOverlay = async (repo: { owner: string; repo: string }) => {
-        if (gh === null)
-          return { queuedNumbers: [] as number[], checkRollups: new Map<number, CheckRollup>() };
-        const key = `${repo.owner}/${repo.repo}`;
-        const query = mergeQueueQuery(repo.owner, repo.repo);
-        if (query === null) {
-          return { queuedNumbers: [] as number[], checkRollups: new Map<number, CheckRollup>() };
-        }
-        return repoPrOverlay.get(key, async () => {
-          const fetched = noteRestOutcome(await githubGraphql(gh, query));
-          if (fetched.aborted) {
+        const loadRepoPrOverlay = async (repo: { owner: string; repo: string }) => {
+          if (gh === null)
+            return { queuedNumbers: [] as number[], checkRollups: new Map<number, CheckRollup>() };
+          const key = `${repo.owner}/${repo.repo}`;
+          const query = mergeQueueQuery(repo.owner, repo.repo);
+          if (query === null) {
             return { queuedNumbers: [] as number[], checkRollups: new Map<number, CheckRollup>() };
           }
-          if (fetched.exitCode !== 0) {
-            throw new Error(
-              fetched.stderr.trim() || `gh graphql merge queue exited ${fetched.exitCode}`,
-            );
-          }
-          return {
-            queuedNumbers: parseMergeQueueNumbers(fetched.raw),
-            checkRollups: parseOpenPullCheckRollups(fetched.raw),
-          };
-        });
-      };
+          return repoPrOverlay.get(key, async () => {
+            const fetched = noteRestOutcome(await githubGraphql(gh, query));
+            if (fetched.aborted) {
+              return {
+                queuedNumbers: [] as number[],
+                checkRollups: new Map<number, CheckRollup>(),
+              };
+            }
+            if (fetched.exitCode !== 0) {
+              throw new Error(
+                fetched.stderr.trim() || `gh graphql merge queue exited ${fetched.exitCode}`,
+              );
+            }
+            return {
+              queuedNumbers: parseMergeQueueNumbers(fetched.raw),
+              checkRollups: parseOpenPullCheckRollups(fetched.raw),
+            };
+          });
+        };
 
-      const resolved = await resolveThreadPullRequests(threads, {
-        now: Date.now(),
-        restRemaining,
-        skipRest,
-        // Asked again before every remaining call, so the first refusal ends
-        // this tick instead of only the next one.
-        restPaused: () => isPaused(restBudget, Date.now()),
-        getCache: readPrCache,
-        putCache: (row) => {
-          db.prepare(
-            `INSERT INTO thread_pr_index
+        const resolved = await resolveThreadPullRequests(threads, {
+          now: Date.now(),
+          restRemaining,
+          skipRest,
+          // Asked again before every remaining call, so the first refusal ends
+          // this tick instead of only the next one.
+          restPaused: () => isPaused(restBudget, Date.now()),
+          getCache: readPrCache,
+          putCache: (row) => {
+            db.prepare(
+              `INSERT INTO thread_pr_index
                (environment_id, owner, repo, number, title, url, state, attention, fetched_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(environment_id) DO UPDATE SET
@@ -1553,318 +1530,232 @@ export default async function plugin(bb: BbPluginApi) {
                state = excluded.state,
                attention = excluded.attention,
                fetched_at = excluded.fetched_at`,
-          ).run(
-            row.environmentId,
-            row.owner,
-            row.repo,
-            row.number,
-            row.title,
-            row.url,
-            row.state,
-            row.attention,
-            row.fetchedAt,
-          );
-        },
-        getRepo: async (environmentId) => {
-          const environment = await bb.sdk.environments.get({ environmentId });
-          if (!environment.isGitRepo || environment.path === null) return null;
-          const context = await host.call(
-            "githubRepoContext",
-            { cwd: environment.path },
-            { hostId: environment.hostId },
-          );
-          if (context.owner === null || context.repo === null) return null;
-          return { owner: context.owner, repo: context.repo };
-        },
-        listOpenPulls: async (repo) => {
-          if (gh === null) return [];
-          const key = `${repo.owner}/${repo.repo}`;
-          const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/pulls?state=open&per_page=100`;
-          return repoOpenPulls.get(key, async () => {
-            const listed = noteRestOutcome(await githubRestJson(gh, path));
-            // A reload aborts every in-flight `gh`. That is not a failure and
-            // must not be reported as one: the tick is over, and the next one
-            // asks again from a clean cache.
-            if (listed.aborted) return [];
-            if (listed.exitCode !== 0) {
-              throw new Error(listed.stderr.trim() || `gh api ${path} exited ${listed.exitCode}`);
+            ).run(
+              row.environmentId,
+              row.owner,
+              row.repo,
+              row.number,
+              row.title,
+              row.url,
+              row.state,
+              row.attention,
+              row.fetchedAt,
+            );
+          },
+          getRepo: async (environmentId) => {
+            const environment = await bb.sdk.environments.get({ environmentId });
+            if (!environment.isGitRepo || environment.path === null) return null;
+            const context = await host.call(
+              "githubRepoContext",
+              { cwd: environment.path },
+              { hostId: environment.hostId },
+            );
+            if (context.owner === null || context.repo === null) return null;
+            return { owner: context.owner, repo: context.repo };
+          },
+          listOpenPulls: async (repo) => {
+            if (gh === null) return [];
+            const key = `${repo.owner}/${repo.repo}`;
+            const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/pulls?state=open&per_page=100`;
+            return repoOpenPulls.get(key, async () => {
+              const listed = noteRestOutcome(await githubRestJson(gh, path));
+              // A reload aborts every in-flight `gh`. That is not a failure and
+              // must not be reported as one: the tick is over, and the next one
+              // asks again from a clean cache.
+              if (listed.aborted) return [];
+              if (listed.exitCode !== 0) {
+                throw new Error(listed.stderr.trim() || `gh api ${path} exited ${listed.exitCode}`);
+              }
+              return parseRestPulls(listed.raw);
+            });
+          },
+          getPull: async (repo, number, known) => {
+            if (gh === null) return null;
+            const key = `${repo.owner}/${repo.repo}#${number}`;
+            const headSha = known?.headSha ?? "";
+            const knownRollup = known?.checkRollup ?? null;
+            const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/pulls/${number}`;
+            const load = async (withCombinedStatus: boolean): Promise<RestPull | null> => {
+              const listed = noteRestOutcome(await githubRestJson(gh, path));
+              if (listed.aborted) return null;
+              if (listed.exitCode !== 0) {
+                throw new Error(listed.stderr.trim() || `gh api ${path} exited ${listed.exitCode}`);
+              }
+              const parsed = parseRestPull(listed.raw);
+              if (parsed === null) return null;
+              return withCombinedStatus
+                ? attachCombinedStatus(gh, repo.owner, repo.repo, parsed)
+                : parsed;
+            };
+            // Two calls per thread became one, then one every twenty minutes.
+            //
+            // The head SHA names what the answer is about, so it is the key; the
+            // repo-level GraphQL overlay is already carrying this pull's check
+            // rollup, so `attachCombinedStatus` has nothing left to buy and the
+            // memo has nothing perishable to hold. Both halves have to be true:
+            // without a rollup in hand there is no fresh check state to pair a
+            // memo hit with, and without a SHA — a pull found only by number, in
+            // a repository this tick never listed — there is nothing to key on.
+            // Then sharing the in-flight call is all that is safe.
+            if (headSha.length > 0 && knownRollup !== null) {
+              const detail = await pullMergeStateBySha.get(`${key}@${headSha}`, () => load(false));
+              return detail === null ? null : { ...detail, checkRollup: knownRollup };
             }
-            return parseRestPulls(listed.raw);
-          });
-        },
-        getPull: async (repo, number, known) => {
-          if (gh === null) return null;
-          const key = `${repo.owner}/${repo.repo}#${number}`;
-          const headSha = known?.headSha ?? "";
-          const knownRollup = known?.checkRollup ?? null;
-          const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/pulls/${number}`;
-          const load = async (withCombinedStatus: boolean): Promise<RestPull | null> => {
-            const listed = noteRestOutcome(await githubRestJson(gh, path));
-            if (listed.aborted) return null;
-            if (listed.exitCode !== 0) {
-              throw new Error(listed.stderr.trim() || `gh api ${path} exited ${listed.exitCode}`);
-            }
-            const parsed = parseRestPull(listed.raw);
-            if (parsed === null) return null;
-            return withCombinedStatus
-              ? attachCombinedStatus(gh, repo.owner, repo.repo, parsed)
-              : parsed;
-          };
-          // Two calls per thread became one, then one every twenty minutes.
-          //
-          // The head SHA names what the answer is about, so it is the key; the
-          // repo-level GraphQL overlay is already carrying this pull's check
-          // rollup, so `attachCombinedStatus` has nothing left to buy and the
-          // memo has nothing perishable to hold. Both halves have to be true:
-          // without a rollup in hand there is no fresh check state to pair a
-          // memo hit with, and without a SHA — a pull found only by number, in
-          // a repository this tick never listed — there is nothing to key on.
-          // Then sharing the in-flight call is all that is safe.
-          if (headSha.length > 0 && knownRollup !== null) {
-            const detail = await pullMergeStateBySha.get(`${key}@${headSha}`, () => load(false));
-            return detail === null ? null : { ...detail, checkRollup: knownRollup };
+            return pullDetailInFlight.get(key, () => load(true));
+          },
+          listRecentClosedPulls: async (repo) => {
+            if (gh === null) return [];
+            const key = `${repo.owner}/${repo.repo}`;
+            const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/pulls?state=closed&sort=updated&direction=desc&per_page=100`;
+            return repoClosedPulls.get(key, async () => {
+              const listed = noteRestOutcome(await githubRestJson(gh, path));
+              if (listed.aborted) return [];
+              if (listed.exitCode !== 0) {
+                throw new Error(listed.stderr.trim() || `gh api ${path} exited ${listed.exitCode}`);
+              }
+              return parseRestPulls(listed.raw);
+            });
+          },
+          listMergeQueueNumbers: async (repo) => (await loadRepoPrOverlay(repo)).queuedNumbers,
+          listCheckRollups: async (repo) => (await loadRepoPrOverlay(repo)).checkRollups,
+          getLatestRelease: async (repo) => {
+            if (gh === null) return null;
+            const key = `${repo.owner}/${repo.repo}`;
+            const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/releases/latest`;
+            return latestReleaseCache.get(key, async () => {
+              const fetched = noteRestOutcome(await githubRestJson(gh, path));
+              // 404 is the ordinary answer for a repo that has never shipped a
+              // release, not a failure. Everything else is cached as "no release"
+              // too, so one bad response cannot make the whole tick retry it.
+              return fetched.exitCode === 0 ? parseLatestRelease(fetched.raw) : null;
+            });
+          },
+          log: bb.log,
+        });
+
+        ensureRepoHooks(listIndexedRepos());
+
+        return {
+          pullRequests: [...resolved.entries()].map(([threadId, pullRequest]) =>
+            Object.assign({ threadId }, pullRequest),
+          ),
+        };
+      },
+      snooze: ({ threadId, snoozedUntil, pullRequestUrl }) =>
+        serializeLifecycle(async () => {
+          const refusal = await snoozeRefusal(bb, threadId);
+          if (refusal !== null) {
+            // Nothing is written. The refresh drops the window's prediction.
+            bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+            return { ok: false, reason: refusal, rows: readAll() };
           }
-          return pullDetailInFlight.get(key, () => load(true));
-        },
-        listRecentClosedPulls: async (repo) => {
-          if (gh === null) return [];
-          const key = `${repo.owner}/${repo.repo}`;
-          const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/pulls?state=closed&sort=updated&direction=desc&per_page=100`;
-          return repoClosedPulls.get(key, async () => {
-            const listed = noteRestOutcome(await githubRestJson(gh, path));
-            if (listed.aborted) return [];
-            if (listed.exitCode !== 0) {
-              throw new Error(listed.stderr.trim() || `gh api ${path} exited ${listed.exitCode}`);
-            }
-            return parseRestPulls(listed.raw);
-          });
-        },
-        listMergeQueueNumbers: async (repo) => (await loadRepoPrOverlay(repo)).queuedNumbers,
-        listCheckRollups: async (repo) => (await loadRepoPrOverlay(repo)).checkRollups,
-        getLatestRelease: async (repo) => {
-          if (gh === null) return null;
-          const key = `${repo.owner}/${repo.repo}`;
-          const path = `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/releases/latest`;
-          return latestReleaseCache.get(key, async () => {
-            const fetched = noteRestOutcome(await githubRestJson(gh, path));
-            // 404 is the ordinary answer for a repo that has never shipped a
-            // release, not a failure. Everything else is cached as "no release"
-            // too, so one bad response cannot make the whole tick retry it.
-            return fetched.exitCode === 0 ? parseLatestRelease(fetched.raw) : null;
-          });
-        },
-        log: bb.log,
-      });
+          const now = Date.now();
+          const ids = await familyIds(threadId);
+          writeFamilySnooze(ids, snoozedUntil, now, { invalidate: true });
+          rememberPullRequestUrl(threadId, pullRequestUrl);
+          // Recorded, but it does not move the ladder. A preset is a wake time you
+          // chose deliberately, so it is evidence about this thread rather than
+          // evidence that the button's guess keeps missing.
+          for (const id of ids) {
+            recordSnoozeHistory({
+              threadId: id,
+              snoozedAt: now,
+              snoozedUntil,
+              ladderStep: -1,
+              kind: "preset",
+            });
+          }
+          return { ok: true, rows: readAll() };
+        }),
+      quickSnooze: ({ threadId, projectId, pullRequestUrl }) =>
+        serializeLifecycle(async () => {
+          const now = Date.now();
+          const refusal = await snoozeRefusal(bb, threadId);
+          if (refusal !== null) throw new Error(refusal);
+          const plan = await planAdaptiveSnooze(threadId, projectId, now);
 
-      ensureRepoHooks(listIndexedRepos());
-
-      return {
-        pullRequests: [...resolved.entries()].map(([threadId, pullRequest]) =>
-          Object.assign({ threadId }, pullRequest),
-        ),
-      };
-    },
-    /** Settled is a direct view of bb's archive for the last day. */
-    async listSettledThreads() {
-      const now = Date.now();
-      let archived;
-      try {
-        archived = await listArchivedThreads();
-      } catch (error) {
-        // The shelf keeps whatever the frontend already had rather than
-        // emptying itself over one failed read.
-        bb.log.warn(`listing archived threads failed: ${String(error)}`);
-        throw error;
-      }
-      return {
-        threads: archived
-          .filter(
-            (thread) => thread.archivedAt !== null && isWithinSettledWindow(thread.archivedAt, now),
-          )
-          .map((thread) => ({
-            id: thread.id,
-            // Non-null by the filter above.
-            settledAt: thread.archivedAt ?? 0,
-            projectId: thread.projectId,
-            title: thread.title,
-            titleFallback: thread.titleFallback,
-            parentThreadId: thread.parentThreadId,
-            sectionId: thread.sectionId,
-            originKind: thread.originKind,
-            originPluginId: thread.originPluginId,
-            providerId: thread.providerId,
-            status: thread.status,
-            hasPendingInteraction: thread.hasPendingInteraction,
-            isPinned: thread.pinnedAt !== null,
-            activity: {
-              workflows: thread.activity.activeWorkflowCount,
-              backgroundAgents: thread.activity.activeBackgroundAgentCount,
-              backgroundCommands: thread.activity.activeBackgroundCommandCount,
-              planMode: thread.activity.activePlanModeCount,
-            },
-            createdAt: thread.createdAt,
-            updatedAt: thread.updatedAt,
-            lastReadAt: thread.lastReadAt,
-            latestAttentionAt: thread.latestAttentionAt,
-          })),
-      };
-    },
-    async settle({ threadId }) {
-      // Settling clears any snooze: they are two answers to the same
-      // question, and holding both would make the shelf order ambiguous.
-      write({
-        threadId,
-        settledAt: Date.now(),
-        snoozedUntil: null,
-        snoozedAt: null,
-        archivedThreadIds: [],
-      });
-      // The row first, then the archive. A settled thread stays on screen
-      // only because its row says so, so archiving first would blink it out
-      // of the list until the row landed.
-      const archivedThreadIds = await archiveThread(threadId);
-      if (archivedThreadIds.length > 0) {
-        // Second write, second publish — and the publish is the point. bb has
-        // just evicted the thread from the host's sidebar view, so this is
-        // what tells the frontend to fetch it back from `listSettledThreads`.
-        // Re-read rather than re-derive: a user who restored the thread while
-        // the archive was in flight must not have their un-settle overwritten
-        // by the settle that started before it.
-        const row = readOne(threadId);
-        if (row !== undefined && row.settledAt !== null) {
-          write({ ...row, archivedThreadIds });
-        }
-      }
-      return { ok: true };
-    },
-    async unsettle({ threadId }) {
-      // The archive first, then the row — the mirror of settle, for the same
-      // reason: clearing the row while the thread is still archived would
-      // drop it out of the sidebar entirely.
-      await unarchiveThreads(archivedIdsFor(threadId));
-      clear(threadId);
-      return { ok: true };
-    },
-    snooze: ({ threadId, snoozedUntil, pullRequestUrl }) =>
-      serializeLifecycle(async () => {
-        const now = Date.now();
-        // Snoozing a settled thread takes the archive back first: a snoozed row
-        // is not on the settled shelf, so the thread has nowhere to be drawn
-        // until bb reports it again.
-        await unarchiveThreads(archivedIdsFor(threadId));
-        const ids = await familyIds(threadId);
-        writeFamilySnooze(ids, snoozedUntil, now, { invalidate: true });
-        rememberPullRequestUrl(threadId, pullRequestUrl);
-        // Recorded, but it does not move the ladder. A preset is a wake time you
-        // chose deliberately, so it is evidence about this thread rather than
-        // evidence that the button's guess keeps missing.
-        for (const id of ids) {
-          recordSnoozeHistory({
-            threadId: id,
-            snoozedAt: now,
-            snoozedUntil,
-            ladderStep: -1,
-            kind: "preset",
-          });
-        }
-        return { ok: true, rows: readAll() };
-      }),
-    quickSnooze: ({ threadId, projectId, pullRequestUrl }) =>
-      serializeLifecycle(async () => {
-        const now = Date.now();
-        const plan = await planAdaptiveSnooze(threadId, projectId, now);
-
-        await unarchiveThreads(archivedIdsFor(threadId));
-        const ids = await familyIds(threadId);
-        writeFamilySnooze(ids, plan.snoozedUntil, now, { invalidate: false });
-        rememberPullRequestUrl(threadId, pullRequestUrl);
-        for (const id of ids) {
-          writeBackoff(id, plan.step, now);
-          recordSnoozeHistory({
-            threadId: id,
-            snoozedAt: now,
+          const ids = await familyIds(threadId);
+          writeFamilySnooze(ids, plan.snoozedUntil, now, { invalidate: false });
+          rememberPullRequestUrl(threadId, pullRequestUrl);
+          for (const id of ids) {
+            writeBackoff(id, plan.step, now);
+            recordSnoozeHistory({
+              threadId: id,
+              snoozedAt: now,
+              snoozedUntil: plan.snoozedUntil,
+              ladderStep: plan.step,
+              kind: "quick",
+            });
+          }
+          bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+          bb.log.info(
+            `quick snooze ${threadId} step=${plan.step} days=${plan.ladderDays}` +
+              `${plan.shiftedOffWeekend ? " shifted-off-weekend" : ""}${plan.reset ? " reset" : ""}`,
+          );
+          return {
             snoozedUntil: plan.snoozedUntil,
             ladderStep: plan.step,
-            kind: "quick",
-          });
+            ladderDays: plan.ladderDays,
+            shiftedOffWeekend: plan.shiftedOffWeekend,
+            rows: readAll(),
+          };
+        }),
+      unsnooze: ({ threadId }) =>
+        serializeLifecycle(async () => {
+          clearFamilySnooze(await familyIds(threadId), { invalidate: true });
+          return { ok: true, rows: readAll() };
+        }),
+      async logPrDebug(payload) {
+        const env = payload.environmentId ?? "none";
+        if (payload.hasPullRequest) {
+          bb.log.info(
+            `pr-debug ${payload.threadId} env=${env} #${payload.number} state=${payload.state} attention=${payload.attention}`,
+          );
+        } else {
+          bb.log.info(
+            `pr-debug ${payload.threadId} env=${env} loading=${payload.isLoading} pullRequest=null`,
+          );
         }
-        bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
-        bb.log.info(
-          `quick snooze ${threadId} step=${plan.step} days=${plan.ladderDays}` +
-            `${plan.shiftedOffWeekend ? " shifted-off-weekend" : ""}${plan.reset ? " reset" : ""}`,
-        );
-        return {
-          snoozedUntil: plan.snoozedUntil,
-          ladderStep: plan.step,
-          ladderDays: plan.ladderDays,
-          shiftedOffWeekend: plan.shiftedOffWeekend,
-          rows: readAll(),
-        };
-      }),
-    unsnooze: ({ threadId }) =>
-      serializeLifecycle(async () => {
-        clearFamilySnooze(await familyIds(threadId), { invalidate: true });
-        return { ok: true, rows: readAll() };
-      }),
-    async logPrDebug(payload) {
-      const env = payload.environmentId ?? "none";
-      if (payload.hasPullRequest) {
-        bb.log.info(
-          `pr-debug ${payload.threadId} env=${env} #${payload.number} state=${payload.state} attention=${payload.attention}`,
-        );
-      } else {
-        bb.log.info(
-          `pr-debug ${payload.threadId} env=${env} loading=${payload.isLoading} pullRequest=null`,
-        );
-      }
-      return { ok: true };
-    },
-    async githubWebhookTunnelStatus() {
-      return tunnelStatus;
-    },
-    async openThreadBrowserTab({ tab, threadId }) {
-      const browserTab: InAppBrowserTab = { ...tab, kind: "browser" };
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const current = await bb.sdk.threads.tabs.get({ threadId });
-        const persistable = current.tabs.filter((candidate) => candidate.kind !== "side-chat");
-        const next = upsertBrowserTab(persistable, browserTab);
-        const opened = asPersistedBrowserTab(next.tab, browserTab);
-        const alreadyThere = persistable.some((candidate) => candidate.id === opened.id);
-        if (alreadyThere) {
-          return { tab: opened };
+        return { ok: true };
+      },
+      async githubWebhookTunnelStatus() {
+        return tunnelStatus;
+      },
+      async openThreadBrowserTab({ tab, threadId }) {
+        const browserTab: InAppBrowserTab = { ...tab, kind: "browser" };
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const current = await bb.sdk.threads.tabs.get({ threadId });
+          const persistable = current.tabs.filter((candidate) => candidate.kind !== "side-chat");
+          const next = upsertBrowserTab(persistable, browserTab);
+          const opened = asPersistedBrowserTab(next.tab, browserTab);
+          const alreadyThere = persistable.some((candidate) => candidate.id === opened.id);
+          if (alreadyThere) {
+            return { tab: opened };
+          }
+          try {
+            await bb.sdk.threads.tabs.update({
+              expectedRevision: current.revision,
+              tabs: next.tabs,
+              threadId,
+            });
+            return { tab: opened };
+          } catch (error) {
+            const status =
+              typeof error === "object" && error !== null && "status" in error
+                ? error.status
+                : null;
+            if (status !== 409 || attempt === 2) throw error;
+          }
         }
-        try {
-          await bb.sdk.threads.tabs.update({
-            expectedRevision: current.revision,
-            tabs: next.tabs,
-            threadId,
-          });
-          return { tab: opened };
-        } catch (error) {
-          const status =
-            typeof error === "object" && error !== null && "status" in error ? error.status : null;
-          if (status !== 409 || attempt === 2) throw error;
-        }
-      }
-      return { tab: browserTab };
+        return { tab: browserTab };
+      },
     },
-    async reorderProject({ projectId, previousProjectId, nextProjectId }) {
-      try {
-        const projects = await bb.sdk.projects.reorder({
-          projectId,
-          previousProjectId,
-          nextProjectId,
-        });
-        // The response is bb's canonical order even when the write resolves as
-        // unchanged (which emits no project-order-changed event). Returning it
-        // lets the sidebar settle its optimistic order on every success path.
-        return { ok: true as const, projectIds: projects.map((project) => project.id) };
-      } catch (error) {
-        bb.log.warn(`reorder project ${projectId} failed: ${String(error)}`);
-        return { ok: false as const };
-      }
+    {
+      experimental_discoverable: true,
+      experimental_description:
+        "Snooze and label threads for the GTD Sidebar, an action-oriented sidebar that groups threads by who can act next.",
     },
-  });
+  );
 
   // A deleted thread must not leave a row behind that would park a future
   // thread reusing the id, and stale rows accumulate otherwise.
@@ -1875,20 +1766,11 @@ export default async function plugin(bb: BbPluginApi) {
       () => undefined,
     );
     // An opened family whose parent is gone would otherwise stay listed.
-    if ((await preferences.read("expandedThreads")).includes(thread.id)) {
+    if ((await expandedThreads.read()).includes(thread.id)) {
       await setExpanded(thread.id, false);
     }
+    await setAutomation(thread.id, false);
   });
-
-  // Agents snooze their own thread. The tool is offered only while the
-  // setting is on; `configure` is synchronous, so the setting is mirrored.
-  let selfSnoozeEnabled = false;
-  void pluginSettings.get().then(
-    (values) => (selfSnoozeEnabled = values.agentSelfSnooze),
-    () => undefined,
-  );
-  pluginSettings.onChange((next) => (selfSnoozeEnabled = next.agentSelfSnooze));
-  const agentText = instructionFiles(import.meta.url);
 
   // The wakes owed to agents, in plugin storage so they survive a reload.
   // Updates run one at a time: a snooze and the wake sweep must not race.
@@ -1916,6 +1798,8 @@ export default async function plugin(bb: BbPluginApi) {
       return { ok: false, error: "Snoozing is turned off in GTD Sidebar's settings." };
     }
     const now = Date.now();
+    const refusal = await snoozeRefusal(bb, threadId);
+    if (refusal !== null) return { ok: false, error: refusal };
     const wake = selfSnoozeWake(input, now);
     if (wake.kind === "invalid") return { ok: false, error: wake.error };
     const plan =
@@ -1968,15 +1852,6 @@ export default async function plugin(bb: BbPluginApi) {
         : { content: [{ type: "text", text: result.error }], isError: true };
     },
   });
-  bb.agents.configure(() =>
-    selfSnoozeEnabled
-      ? {
-          tools: [SELF_SNOOZE_TOOL],
-          skills: [GTD_SKILL],
-          instructions: agentText.tool(SELF_SNOOZE_TOOL).instructions,
-        }
-      : { tools: [], skills: [GTD_SKILL] },
-  );
   bb.events.on("thread.idle", ({ thread }) => {
     const ids = pendingSelfSnoozes.get(thread.id);
     if (ids === undefined) return;
@@ -1991,20 +1866,6 @@ export default async function plugin(bb: BbPluginApi) {
     })();
     bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
   });
-
-  bb.rpc.register(preferencesRpcContract, {
-    async listPreferences() {
-      return { preferences: await preferences.readAll() };
-    },
-    async setPreference({ key, value, origin }) {
-      return { key, value: await preferences.write(key, value, origin ?? null) };
-    },
-    async resetPreference({ key }) {
-      return { key, value: await preferences.reset(key) };
-    },
-  });
-
-  subscribeToThreadNaming(bb, threadNamer);
 
   const readRateLimitHint = async (): Promise<{
     remaining: number | null;
@@ -2268,31 +2129,11 @@ export default async function plugin(bb: BbPluginApi) {
   bb.cli.register(
     defineCli({
       name: "gtd-sidebar",
-      summary: "Manage GTD Sidebar threads and layout preferences.",
+      summary: "Manage GTD Sidebar threads.",
       usageErrorExitCode: 2,
       commands: {
-        ...preferenceCliCommands(preferences),
-        rename: cliCommand({
-          summary: "Generate a new title for a thread.",
-          positionals: [
-            {
-              name: "threadId",
-              description: "Thread to rename; defaults to the thread this command runs from.",
-            },
-          ],
-          async run({ positionals }, context) {
-            const threadId = positionals.threadId ?? context.threadId;
-            if (threadId === undefined) {
-              throw new PluginCliError("Pass a thread id or run this command from a thread.", {
-                code: "missing_thread",
-                exitCode: 2,
-              });
-            }
-            const result = await threadNamer.nameThread(threadId, { kind: "forced" });
-            if (!result.ok) throw new PluginCliError(result.error, { code: "rename_failed" });
-            return { exitCode: 0, stdout: `${result.title}\n` };
-          },
-        }),
+        rename: renameCommand,
+        shelve: shelveCommand,
         snooze: cliCommand({
           summary:
             "Snooze a thread, by default the one this runs from, while it waits on something outside it.",
@@ -2345,4 +2186,19 @@ export default async function plugin(bb: BbPluginApi) {
       },
     }),
   );
+}
+
+/**
+ * Why `threadId` may not be snoozed, or null when it may. A thread that stays
+ * open (lib/long-lived) is refused, and so is one whose origin can't be read:
+ * the check fails closed. The app never offers either snooze; this refuses
+ * one from the CLI or an older window too. Only the root is checked, since a
+ * Captain is never nested under another thread.
+ */
+async function snoozeRefusal(bb: BbPluginApi, threadId: string): Promise<string | null> {
+  try {
+    return stayOpenReason(await bb.sdk.threads.get({ threadId }));
+  } catch {
+    return "Couldn’t check whether this thread stays open, so it wasn’t snoozed";
+  }
 }

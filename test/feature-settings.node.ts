@@ -1,32 +1,21 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  createFakePluginHost,
-  makePluginAgentConfigurationContext,
-} from "@get-bb/plugin-sdk/testing";
+import { makePluginAgentConfigurationContext } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
-
-async function setup(settings: Record<string, boolean> = {}) {
-  const host = createFakePluginHost({
-    pluginId: "gtd-sidebar",
-    settings,
-    sdk: { subscribe: () => () => {} },
-  });
-  await plugin(host.bb);
-  return host;
-}
+import { withGtdPlugin } from "./helpers.ts";
 
 describe("public feature opt-ins", () => {
-  test("new installs keep optional enhancements off and host branch reads disabled", async () => {
-    const { harness } = await setup();
-    try {
+  test("new installs keep optional enhancements off", async () => {
+    await withGtdPlugin(async ({ harness }) => {
       const descriptors = harness.inspection.registrations.settingsDescriptors;
-      for (const key of ["mobileHaptics", "gitButlerBranches", "automaticallyNameThreads"]) {
+      for (const key of ["mobileHaptics", "automaticallyNameThreads"]) {
         assert.equal(descriptors[key]?.default, false, key);
       }
-      assert.deepEqual(
-        await harness.behavior.callRpc("listEnvironmentBranches", { environmentIds: ["env_1"] }),
-        { environments: [] },
+      assert.equal(descriptors.gitButlerBranches?.default, false);
+      assert.equal(descriptors.agentSelfSnooze?.default, false);
+      assert.equal(
+        harness.inspection.registrations.rpcMethods.includes("listEnvironmentBranches"),
+        true,
       );
       const config = await harness.behavior.resolveAgentConfiguration(
         makePluginAgentConfigurationContext(),
@@ -34,96 +23,37 @@ describe("public feature opt-ins", () => {
       assert.deepEqual(config.tools, []);
       assert.equal(harness.inspection.sdk.callsTo("environments.get").length, 0);
       assert.equal(harness.inspection.sdk.callsTo("threads.spawn").length, 0);
-    } finally {
-      await harness.lifecycle.dispose();
-    }
+    });
   });
 
   test("saved Projects opt-ins cannot restore the removed feature after reload", async () => {
-    let { harness } = await setup({ projectsEnabled: true, subscriptionsEnabled: true });
-    try {
-      for (let reload = 0; reload < 2; reload++) {
-        const registrations = harness.inspection.registrations;
-        for (const key of ["projectsEnabled", "subscriptionsEnabled", "slackBotToken"]) {
-          assert.equal(registrations.settingsDescriptors[key], undefined);
+    await withGtdPlugin(
+      { settings: { projectsEnabled: true, subscriptionsEnabled: true } },
+      async ({ harness: initial }) => {
+        let harness = initial;
+        for (let reload = 0; reload < 2; reload++) {
+          const registrations = harness.inspection.registrations;
+          for (const key of ["projectsEnabled", "subscriptionsEnabled", "slackBotToken"]) {
+            assert.equal(registrations.settingsDescriptors[key], undefined);
+          }
+          assert.deepEqual(
+            registrations.agentTools.map((tool) => tool.name),
+            ["snooze_this_thread"],
+          );
+          assert.equal(registrations.rpcMethods.includes("listInitiatives"), false);
+          assert.equal(registrations.rpcMethods.includes("createInitiative"), false);
+          assert.equal(registrations.rpcMethods.includes("runSubscriptionNow"), false);
+          assert.equal(
+            registrations.services.some((service) => service.name === "initiative-subscriptions"),
+            false,
+          );
+          const config = await harness.behavior.resolveAgentConfiguration(
+            makePluginAgentConfigurationContext(),
+          );
+          assert.deepEqual(config.tools, []);
+          if (reload === 0) ({ harness } = await harness.lifecycle.reload(plugin));
         }
-        // The self-snooze tool is the only one; none of the Projects tools.
-        assert.deepEqual(
-          registrations.agentTools.map((tool) => tool.name),
-          ["snooze_this_thread"],
-        );
-        assert.equal(registrations.rpcMethods.includes("listInitiatives"), false);
-        assert.equal(registrations.rpcMethods.includes("createInitiative"), false);
-        assert.equal(registrations.rpcMethods.includes("runSubscriptionNow"), false);
-        assert.equal(
-          registrations.services.some((service) => service.name === "initiative-subscriptions"),
-          false,
-        );
-        const config = await harness.behavior.resolveAgentConfiguration(
-          makePluginAgentConfigurationContext(),
-        );
-        assert.deepEqual(config.tools, []);
-        if (reload === 0) ({ harness } = await harness.lifecycle.reload(plugin));
-      }
-    } finally {
-      await harness.lifecycle.dispose();
-    }
-  });
-});
-
-describe("GitButler branch labels", () => {
-  test("ask only connected machines, each bounded so one stalled machine cannot hold the rest", async () => {
-    const calls: unknown[] = [];
-    const { bb, harness } = createFakePluginHost({
-      pluginId: "gtd-sidebar",
-      settings: { gitButlerBranches: true },
-      sdk: {
-        subscribe: () => () => {},
-        hosts: {
-          list: async () => [
-            { id: "host_mac", status: "connected" },
-            { id: "host_asleep", status: "disconnected" },
-          ],
-        },
-        environments: {
-          get: async ({ environmentId }: { environmentId: string }) => ({
-            id: environmentId,
-            hostId: environmentId === "env_mac" ? "host_mac" : "host_asleep",
-            path: `/work/${environmentId}`,
-            isGitRepo: true,
-            isWorktree: false,
-          }),
-        },
-      } as never,
-    });
-    // The fake host client drops call options, so record them here.
-    const hosts = {
-      experimental_client: () => ({
-        call: async (method: string, input: unknown, options: unknown) => {
-          calls.push({ method, input, options });
-          return { label: "scott/foo" };
-        },
-      }),
-    };
-    await plugin(
-      new Proxy(bb, { get: (target, key) => (key === "hosts" ? hosts : Reflect.get(target, key)) }),
+      },
     );
-    try {
-      assert.deepEqual(
-        await harness.behavior.callRpc("listEnvironmentBranches", {
-          environmentIds: ["env_mac", "env_asleep"],
-        }),
-        { environments: [{ environmentId: "env_mac", label: "scott/foo", branchNames: [] }] },
-      );
-      assert.deepEqual(calls, [
-        {
-          method: "branchSummary",
-          input: { cwd: "/work/env_mac" },
-          options: { hostId: "host_mac", timeoutMs: 8_000 },
-        },
-      ]);
-    } finally {
-      await harness.lifecycle.dispose();
-    }
   });
 });

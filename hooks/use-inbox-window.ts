@@ -1,8 +1,14 @@
-import { useEffect, useMemo, useState, type RefObject } from "react";
-import { DISCLOSURE_START_EVENT, DISCLOSURE_TIMING } from "../lib/disclosure-motion";
+import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from "react";
+import {
+  DISCLOSURE_START_EVENT,
+  disclosureTiming,
+  type DisclosureTiming,
+} from "../lib/disclosure-motion";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
+  estimateInboxItemSize,
   pinnedRowIndexes,
+  type InboxItemSizeContext,
   type InboxWindowItem,
   type InboxWindowLayout,
 } from "../lib/inbox-window";
@@ -41,22 +47,38 @@ export interface InboxWindow {
 export function useInboxWindow({
   layout,
   scrollRef,
-  estimateSize,
-  pinnedThreadIds,
-}: {
+  isCompactViewport,
+  isCoarsePointer,
+  activeThreadId,
+  focusedThreadId,
+  draggedThreadId,
+}: InboxItemSizeContext & {
   layout: InboxWindowLayout;
   scrollRef: RefObject<HTMLElement | null>;
-  estimateSize: (item: InboxWindowItem) => number;
   /** Threads whose rows stay mounted wherever the list scrolls. */
-  pinnedThreadIds: readonly (string | null | undefined)[];
+  activeThreadId: string | null;
+  focusedThreadId: string | null;
+  draggedThreadId: string | null;
 }): InboxWindow {
   const { items } = layout;
-  const pinned = pinnedRowIndexes(items, pinnedThreadIds);
+  const pinned = useMemo(
+    () => pinnedRowIndexes(items, [activeThreadId, focusedThreadId, draggedThreadId]),
+    [items, activeThreadId, focusedThreadId, draggedThreadId],
+  );
+  // TanStack Virtual invalidates measurements on getItemKey identity, but
+  // not estimateSize. Keep the pair stable until layout or sizing changes.
+  const sizing = useMemo(() => {
+    const context = { isCompactViewport, isCoarsePointer };
+    return {
+      getItemKey: (index: number) => items[index]!.key,
+      estimateSize: (index: number) => estimateInboxItemSize(items[index]!, context),
+    };
+  }, [items, isCompactViewport, isCoarsePointer]);
+  // oxlint-disable-next-line react/incompatible-library -- plugin bundles get no React Compiler; the virtualizer re-renders by itself
   const virtualizer = useVirtualizer<HTMLElement, Element>({
     count: items.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => estimateSize(items[index]!),
-    getItemKey: (index) => items[index]!.key,
+    ...sizing,
     overscan: OVERSCAN,
     rangeExtractor: (range) =>
       [...new Set([...defaultRangeExtractor(range), ...pinned])].sort((a, b) => a - b),
@@ -98,6 +120,18 @@ function measureWithMargins(element: Element): number {
   );
 }
 
+// Scroll and focus changes only need to record the viewport for a future
+// disclosure. Like useStableThreads, publish only committed renders.
+function createViewportHistory() {
+  let keys: readonly string[] = [];
+  return {
+    commit(next: readonly string[]) {
+      keys = next;
+    },
+    retain: (retained: ReadonlySet<string>) => new Set([...retained, ...keys]),
+  };
+}
+
 /** Keep the preceding viewport visible while an opening panel catches up with
  * its final virtual height. Keys missing from the new layout (closed rows) never
  * remain mounted. Only actual animation starts renew the deadline, including rapid reversals;
@@ -109,29 +143,37 @@ function useDisclosureViewport(
   scrollRef: RefObject<HTMLElement | null>,
 ) {
   const viewportKeys = [...mounted].map((index) => items[index]!.key);
+  const [viewport] = useState(createViewportHistory);
+  useLayoutEffect(() => viewport.commit(viewportKeys), [viewport, viewportKeys]);
   const [previous, setPrevious] = useState(() => ({
-    items,
-    viewportKeys,
+    order: items.map((item) => item.key),
     retainedKeys: new Set<string>(),
     epoch: 0,
+    // How long to hold the old viewport: the last fold's timing.
+    duration: disclosureTiming(null).duration,
   }));
-  if (previous.items !== items) {
+  // Title and activity updates rebuild the items too. Only a change in
+  // header or row order can displace the viewport during a disclosure.
+  const orderChanged = useMemo(
+    () =>
+      items.length !== previous.order.length ||
+      items.some((item, index) => item.key !== previous.order[index]),
+    [items, previous.order],
+  );
+  if (orderChanged) {
     setPrevious({
-      items,
-      viewportKeys,
-      retainedKeys: new Set([...previous.retainedKeys, ...previous.viewportKeys]),
+      order: items.map((item) => item.key),
+      retainedKeys: viewport.retain(previous.retainedKeys),
       epoch: previous.retainedKeys.size === 0 ? previous.epoch + 1 : previous.epoch,
+      duration: previous.duration,
     });
-  } else if (
-    viewportKeys.length !== previous.viewportKeys.length ||
-    viewportKeys.some((key, index) => key !== previous.viewportKeys[index])
-  ) {
-    setPrevious({ ...previous, viewportKeys });
   }
   useEffect(() => {
     const onStart = (event: Event) => {
       if (event.target instanceof Node && scrollRef.current?.contains(event.target)) {
-        setPrevious((current) => ({ ...current, epoch: current.epoch + 1 }));
+        // The panel's own timing, which the theme may set.
+        const { duration } = (event as CustomEvent<DisclosureTiming>).detail;
+        setPrevious((current) => ({ ...current, epoch: current.epoch + 1, duration }));
       }
     };
     document.addEventListener(DISCLOSURE_START_EVENT, onStart);
@@ -146,11 +188,12 @@ function useDisclosureViewport(
           ? current
           : { ...current, retainedKeys: new Set() },
       );
-    }, DISCLOSURE_TIMING.duration);
+    }, previous.duration);
     return () => clearTimeout(timer);
-  }, [previous.epoch]);
+  }, [previous.epoch, previous.duration]);
   return useMemo(() => {
     const indexes = new Set<number>();
+    if (previous.retainedKeys.size === 0) return indexes;
     items.forEach((item, index) => {
       if (item.kind === "row" && previous.retainedKeys.has(item.key)) indexes.add(index);
     });

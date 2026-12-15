@@ -1,6 +1,8 @@
-/* Keyframe animations for the sheet and dimming overlay. */
+/* The touch menu (thread-action-menu.tsx): a scrim, then a full-screen flex
+   column holding the lifted row and its sheet of actions. */
 @keyframes gtd-sheet-in {
   from {
+    opacity: 0;
     transform: scale(0.82);
   }
 }
@@ -11,8 +13,7 @@
   }
 }
 
-/* Reduce Motion: the sheet fades instead of zooming. The names and durations
-   stay, so Radix Presence still unmounts it when the exit ends. */
+/* Reduce Motion: the sheet fades instead of zooming. */
 @media (prefers-reduced-motion: reduce) {
   @keyframes gtd-sheet-in {
     from {
@@ -26,74 +27,240 @@
   }
 }
 
-@keyframes gtd-sheet-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes gtd-sheet-fade-out {
-  to {
-    opacity: 0;
-  }
-}
-
 @keyframes gtd-dim-in {
   from {
     opacity: 0;
   }
-  to {
-    opacity: 1;
-  }
 }
 
+/* The exit's name and duration matter: Radix keeps the layer, and the scrim
+   inside it, mounted until the layer's own exit animation ends. */
 @keyframes gtd-dim-out {
   to {
     opacity: 0;
   }
 }
 
-@keyframes gtd-highlight-in {
-  from {
-    opacity: 0.8;
-  }
-  to {
-    opacity: 1;
-  }
+/* Dims the list behind the menu. No backdrop blur: the sheet above is
+   opaque, so the list stays sharp around it. */
+.gtd-sheet-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgb(0 0 0 / 0.3);
+  animation: gtd-dim-in 200ms ease-out both;
 }
-
-@keyframes gtd-highlight-out {
-  to {
-    opacity: 0;
-  }
+.gtd-sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  /* Clear of the status bar, notch and home indicator as well as the screen
+     edge, so a Dynamic Island cannot cover the first items. */
+  padding-block: calc(12px + env(safe-area-inset-top, 0px))
+    calc(12px + env(safe-area-inset-bottom, 0px));
+  outline: none;
+}
+.gtd-sheet-layer[data-state="closed"] {
+  animation: gtd-dim-out 150ms ease-in both;
+}
+/* The row's distance from the layer's padded edge. It alone shrinks, so the
+   row moves toward the middle only as far as the sheet needs. */
+.gtd-sheet-spacer {
+  flex: 0 1 calc(var(--gtd-lift-top) - 12px - env(safe-area-inset-top, 0px));
+  min-height: 0;
+}
+.gtd-sheet-group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  max-height: 100%;
+}
+/* A row in the lower half hangs its sheet above it: the same column, read
+   from the bottom edge. */
+.gtd-sheet-layer[data-side="above"],
+.gtd-sheet-layer[data-side="above"] > .gtd-sheet-group {
+  flex-direction: column-reverse;
+}
+.gtd-sheet-layer[data-side="above"] > .gtd-sheet-spacer {
+  flex-basis: calc(var(--gtd-lift-bottom) - 12px - env(safe-area-inset-bottom, 0px));
+}
+/* The pressed row's own DOM, on the opaque sidebar ground so the scrim
+   cannot shade the row's translucent fill. The ring sits outside the box,
+   so nothing inside shifts as the row lifts. */
+.gtd-sheet-lift {
+  /* The touch sheet portals outside the list. Match its compact gutter. */
+  --gtd-icon-center: 20px;
+  flex: none;
+  width: var(--gtd-lift-width);
+  height: var(--gtd-lift-height);
+  margin-left: var(--gtd-lift-left);
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--sidebar);
+  box-shadow:
+    0 0 0 1px var(--border),
+    var(--shadow-xl);
+}
+/* The sheet's line: a spacer as wide as the row's offset, then the sheet,
+   so the sheet starts under the row's leading edge wherever the sidebar sits.
+   As with the spacer above, only it shrinks: a sheet wider than the room
+   beside the row slides back only as far as it must to stay on screen. */
+.gtd-sheet-row {
+  --gtd-sheet-inset-start: calc(12px + env(safe-area-inset-left, 0px));
+  --gtd-sheet-inset-end: calc(12px + env(safe-area-inset-right, 0px));
+  display: flex;
+  flex: 0 1 auto;
+  min-height: 0;
+  /* A row nearer the edge than the inset is already on screen; follow it. */
+  padding-inline: min(var(--gtd-sheet-inset-start), var(--gtd-lift-left)) var(--gtd-sheet-inset-end);
+}
+.gtd-sheet-row::before {
+  content: "";
+  flex: 0 1 max(0px, var(--gtd-lift-left) - var(--gtd-sheet-inset-start));
+}
+/* As wide as the row or as its longest label, and never off screen. */
+.gtd-sheet {
+  flex: none;
+  box-sizing: border-box;
+  min-width: min(var(--gtd-lift-width), 100%);
+  max-width: 100%;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border-radius: 12px;
+  box-shadow: var(--shadow-xl);
+  transform-origin: top left;
+  will-change: transform;
+}
+.gtd-sheet-layer[data-side="above"] .gtd-sheet {
+  transform-origin: bottom left;
+}
+/* UIKit's context-menu spring: a fast rise with a small overshoot. */
+.gtd-sheet-layer[data-state="open"] .gtd-sheet {
+  animation: gtd-sheet-in 280ms cubic-bezier(0.32, 1.25, 0.4, 1) both;
+}
+.gtd-sheet-layer[data-state="closed"] .gtd-sheet {
+  animation: gtd-sheet-out 150ms ease-in both;
+}
+/* A held row shows no link callout or text selection. A row being renamed
+   drops the class, or the editor's input would inherit it.
+   The hold opens the sheet, or a project header's drawer, at 200 ms under a
+   finger that is still down. iOS's own selection hold lands about 300 ms
+   later on whatever is under the finger then, and on a selectable scrim it
+   selects the whole page. Neither holds text to select. */
+.gtd-touch-row,
+.gtd-project-group-header-touch,
+.gtd-sheet-layer {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 [data-gtd-sidebar-thread-list] {
   background: var(--sidebar);
+  --gtd-label-inset: calc(var(--gtd-icon-center) - 8px);
+  --gtd-icon-center: calc(var(--gtd-shelf-inset) / 2);
+  --gtd-row-padding: calc(2 * var(--gtd-row-gap));
+}
+/* The desktop list scrolls with no native bar, so a classic scrollbar takes
+   no width from the rows; overlay-scrollbar.tsx draws a thin themed thumb
+   over the edge instead, while the list scrolls or the pointer is over it. */
+[data-gtd-thread-scroll="desktop"] {
+  scrollbar-width: none;
+}
+[data-gtd-thread-scroll="desktop"]::-webkit-scrollbar {
+  display: none;
+}
+.gtd-scrollbar {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  bottom: 0;
+  z-index: 4;
+  width: 6px;
+  pointer-events: none;
+}
+.gtd-scrollbar-thumb {
+  width: 100%;
+  border-radius: 9999px;
+  background: var(--state-active);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.gtd-scrollbar[data-overflow="true"][data-scrolling="true"] > .gtd-scrollbar-thumb {
+  opacity: 1;
+}
+@media (hover: hover) {
+  [data-gtd-sidebar-thread-list]:hover
+    > .gtd-scrollbar[data-overflow="true"]
+    > .gtd-scrollbar-thumb {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gtd-scrollbar-thumb {
+    transition: none;
+  }
+}
+[data-gtd-thread-scroll="compact"] {
+  --gtd-thread-bottom-inset: var(--sidebar-list-bottom-inset, 0px);
+  /* Leave room to scroll the last row above the floating New pill. */
+  --gtd-thread-end-padding: calc(5rem + var(--gtd-thread-bottom-inset));
+  --gtd-thread-fade-length: 1.5rem;
+  container-type: size;
+  overflow-y: auto;
 }
 
-.gtd-thread-row {
-  min-height: 32px;
-  /* Content starts 28px in: 10px past the disclosure's 12px chevron glyph,
-     which sits centred in its 24px hit area. Each nesting level steps in by
-     --gtd-depth-step; thread-card.tsx mirrors the value for the tree guides. */
-  --gtd-depth-step: 16px;
-  padding: 0 10px 0
-    calc(28px + var(--gtd-group-indent, 0px) + var(--gtd-depth, 0) * var(--gtd-depth-step, 16px));
+[data-gtd-thread-scroll-clearance] {
+  position: relative;
+  height: var(--gtd-thread-end-padding);
+  overflow-anchor: none;
+  pointer-events: none;
 }
-/* Other plugins' row badges on a card's title line, after the title; a row
-   with no badges takes no space. */
+
+/* Measure the clipped part of a strip ending at the last row plus the
+   footer inset. Cap the fade depth at the scrollport height. */
+[data-gtd-thread-scroll-end] {
+  position: absolute;
+  bottom: calc(100% - var(--gtd-thread-bottom-inset));
+  width: 1px;
+  height: min(var(--gtd-thread-fade-length), 100cqh);
+}
+
+[data-gtd-thread-more-below] {
+  mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - var(--gtd-thread-bottom-inset) - var(--gtd-thread-fade-depth)),
+    transparent calc(100% - var(--gtd-thread-bottom-inset))
+  );
+}
+
+/* Keep the 36px desktop pitch, including placeholders and the portalled
+   drag ghost. estimateInboxItemSize mirrors the row and gap. */
+.gtd-thread-row,
+.gtd-placeholder-row,
+.gtd-nest-ghost {
+  --gtd-thread-row-height: 32px;
+}
+.gtd-thread-row {
+  min-height: var(--gtd-thread-row-height);
+  padding: 0 var(--gtd-row-padding) 0
+    calc(var(--gtd-shelf-inset) + var(--gtd-depth, 0) * var(--gtd-depth-step));
+}
 .gtd-row-metadata {
   font-size: 11px;
 }
 /* After a badge, the status slot shrinks to its glyph, which keeps its right
    edge; its 28px box would otherwise leave ~14px of air left of a 14px glyph.
-   The badge then pulls 1px into the line's 6px gap, so it sits 5px from the
-   glyph. */
-.gtd-row-metadata:has([data-has-items]) {
-  margin-right: -1px;
-}
-.gtd-row-metadata:has([data-has-items]) + .gtd-rest-signals > :last-child {
+   The badge then sits the line's 4px gap from the glyph. The selector ends in
+   the slot's class rather than :last-child, which would be tested against
+   every element on each style recalc. */
+.gtd-row-metadata:has([data-has-items]) + .gtd-rest-signals > .gtd-status-slot {
   width: auto;
 }
 /* bb marks its metadata line with data-has-items once an item shows. */
@@ -103,14 +270,19 @@
 /* Each badge reads as the chip the card draws for its own pull request
    (PullRequestNumber in thread-card.tsx). bb wraps every plugin's badge in a
    display: contents mount, so the badge root is the line's grandchild. The
-   badge keeps its own text color, which carries the pull request's state. */
-.gtd-row-metadata [data-thread-row-metadata] > * > * {
+   badge keeps its own text color, which carries the pull request's state.
+   Each arm ends in the badge root's tag, not `*`, so the rule stays out of
+   the universal bucket that is tested against every element. */
+.gtd-row-metadata [data-thread-row-metadata] > * > span,
+.gtd-row-metadata [data-thread-row-metadata] > * > a,
+.gtd-row-metadata [data-thread-row-metadata] > * > button,
+.gtd-row-metadata [data-thread-row-metadata] > * > div {
   display: inline-flex;
   height: 16px;
   align-items: center;
   border: 0.5px solid var(--border);
   border-radius: 9999px;
-  padding: 0 6px;
+  padding: 0 4px;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   line-height: 1;
@@ -118,7 +290,8 @@
 }
 .gtd-thread-title {
   display: flex;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 20px;
 }
 /* The compact viewport keeps the desktop line but at touch size. */
 .gtd-thread-title.gtd-mobile-title {
@@ -134,53 +307,177 @@
 .gtd-fading-text[data-overflowing="true"] {
   mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
 }
-/* The row's leading globe, drawn only on remote threads; local titles start
-   straight after the disclosure column. The title follows 4px later, not the
-   row's 6px flex gap: a 12px glyph reads detached at 6px. */
+/* Reserve the same title column with or without a machine. The 16px
+   mark and 4px flex gap take no space beyond the row's existing inset. */
 .gtd-host-lead {
   display: inline-flex;
-  flex: 0 0 12px;
-  width: 12px;
-  height: 12px;
-  margin-right: -2px;
+  flex: none;
+  width: 16px;
+  height: 16px;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
+  margin-left: calc(-4px - var(--gtd-icon-center));
+  margin-right: calc(var(--gtd-icon-center) - 16px);
 }
 .gtd-host-lead svg {
   width: 12px;
   height: 12px;
 }
+/* Shift the family together, including disclosure targets and tree lines.
+   The trailing edge stays pinned to the same column. */
+.gtd-project-group-rows {
+  padding-left: var(--gtd-depth-step);
+}
+[data-gtd-shelved-group] .gtd-project-group-toggle {
+  padding-left: var(--gtd-label-inset);
+}
 /* The shelf header pins to the top of the list while its rows scroll, and
    paints the sidebar ground so they slide under it. */
 .gtd-shelf-header {
-  padding-left: 8px;
+  padding-left: var(--gtd-label-inset);
   position: sticky;
   top: 0;
   z-index: 3;
   background: var(--sidebar);
 }
+/* A shelf header the next shelf pushes out fades its label before the
+   list's top edge cuts a glyph, rather than leaving half a word under bb's
+   nav (BBP-328). Linear fades whatever reaches its sidebar's top edge; here
+   a pinned header is that edge, so only the header leaving it fades. The
+   shelf's view timeline ends when its bottom edge reaches the list's top:
+   the push starts one header height before that, and the label goes over
+   the next 14px, about where a 40px header's text begins. A faded toggle
+   stops taking pointer hits but stays in the tab order; keyboard focus
+   scrolls its header back into view (ShelfHeader's onFocus). Desktop only:
+   the compact drawer keeps its plain sticky push. The shelf clips its own
+   block overflow, so the veil below never lengthens the list past its last
+   shelf. */
+[data-gtd-thread-scroll="desktop"] .gtd-shelf {
+  overflow-y: clip;
+  view-timeline: --gtd-shelf block;
+}
+[data-gtd-thread-scroll="desktop"] .gtd-shelf-header {
+  --gtd-shelf-header-height: 40px;
+}
+@media (pointer: coarse) {
+  [data-gtd-thread-scroll="desktop"] .gtd-shelf-toggle {
+    --gtd-shelf-header-height: 52px;
+  }
+}
+@supports (animation-timeline: view()) {
+  [data-gtd-thread-scroll="desktop"] .gtd-shelf-header > .gtd-shelf-label,
+  [data-gtd-thread-scroll="desktop"] .gtd-shelf-header > .gtd-shelf-toggle {
+    animation: gtd-shelf-leave linear both;
+    animation-timeline: --gtd-shelf;
+    animation-range: cover calc(100% - var(--gtd-shelf-header-height)) cover
+      calc(100% - var(--gtd-shelf-header-height) + 14px);
+  }
+}
+@keyframes gtd-shelf-leave {
+  99% {
+    pointer-events: auto;
+  }
+  to {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+/* While a header is pinned, rows coming out from under it dissolve over a
+   24px veil in the sidebar's ground, like Linear's band at its sidebar's
+   top edge, instead of leaving a cut sliver of icon or text. The veil grows
+   in over the first 24px the shelf scrolls under the header and is absent
+   while the header sits in the flow, so the row below it keeps its fill. */
+[data-gtd-thread-scroll="desktop"] .gtd-shelf-header::after {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 24px;
+  content: "";
+  /* A solid fill under an alpha mask: over bare ground it lands within one
+     8-bit level of the ground, where a color gradient landed two darker. */
+  background: var(--sidebar);
+  mask-image: linear-gradient(to bottom, black, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+@supports (animation-timeline: view()) {
+  [data-gtd-thread-scroll="desktop"] .gtd-shelf-header::after {
+    animation: gtd-shelf-veil linear both;
+    animation-timeline: --gtd-shelf;
+    animation-range: exit-crossing 0% exit-crossing 24px;
+  }
+}
+@keyframes gtd-shelf-veil {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 /* A folding shelf's toggle fills its heading and reaches back over the
    inset, so the whole header takes the click and the focus ring while the
-   title keeps its 8px. */
+   title stays on the icon column. */
 .gtd-shelf-header > button {
   flex: 1;
-  margin-left: -8px;
-  padding-left: 8px;
+  margin-left: calc(-1 * var(--gtd-label-inset));
+  padding-left: var(--gtd-label-inset);
+}
+.gtd-shelf-toggle {
+  position: relative;
+  border-radius: var(--radius-lg);
+}
+[data-gtd-thread-scroll="compact"] .gtd-shelf-toggle {
+  border-radius: 12px;
+}
+.gtd-shelf-chevron {
+  color: var(--subtle-foreground, var(--muted-foreground));
+}
+.gtd-shelf-toggle:focus {
+  outline: none;
+}
+.gtd-shelf-toggle:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+@media (hover: hover) {
+  .gtd-shelf-toggle:hover {
+    background: var(--monokai-sidebar-row-hover, var(--sidebar-accent));
+  }
+  .gtd-shelf-toggle:hover .gtd-shelf-label,
+  .gtd-shelf-toggle:hover .gtd-shelf-chevron {
+    color: var(--sidebar-accent-foreground);
+  }
 }
 .gtd-project-group-header {
   /* Positioned so the absolute new-thread button anchors to it. Match the
-     2px gap between thread rows. */
+     4px gap between thread rows. */
   position: relative;
   display: flex;
   align-items: center;
-  margin-top: 2px;
-  border-radius: 6px;
+  margin-top: var(--gtd-row-gap, 4px);
+  border-radius: var(--radius-lg);
+}
+/* Linear lifts a hovered row's text to full strength: a read or child title
+   steps up from its resting tone (BBP-310). Parked rows do the same in
+   slim-row.tsx. Gated like every hover, so a tap leaves no lifted row. */
+@media (hover: hover) {
+  .gtd-thread-row:hover .gtd-thread-title {
+    color: var(--sidebar-accent-foreground);
+  }
 }
 /* Gated, because a touch screen keeps :hover on the last tapped header and
-   leaves it tinted like a selection. Touch gets :active instead, below. */
+   leaves it tinted like a selection. A press paints nothing. */
 @media (hover: hover) {
   .gtd-project-group-header:hover {
-    background: var(--sidebar-accent);
+    background: var(--monokai-sidebar-row-hover, var(--sidebar-accent));
+  }
+  /* Like a nav row, the hovered header's name and chevron lift to the strong tone. */
+  .gtd-project-group-header:hover .gtd-project-group-name,
+  .gtd-project-group-header:hover .gtd-project-group-fold {
+    color: var(--sidebar-accent-foreground);
   }
 }
 .gtd-project-group-toggle {
@@ -189,20 +486,20 @@
   flex: 1;
   min-width: 0;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   height: 32px;
-  padding: 0 8px 0 28px;
+  padding: 0 var(--gtd-row-padding) 0 var(--gtd-shelf-inset);
   border: 0;
   background: transparent;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
 }
 .gtd-project-group-header-touch .gtd-project-group-toggle {
   height: 40px;
-  padding-left: 40px;
+
   font-size: 13px;
 }
 /* Touch rows use rounded-xl (12px); the header must match or the hover fill
@@ -217,26 +514,37 @@
 .gtd-project-group-toggle:focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: -1px;
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
 }
-.gtd-disclosure.gtd-project-group-chevron {
-  /* The folder sits in the same 24px glyph column as thread disclosures, and
-     the name starts at the thread title's 28px. */
-  left: 0;
-  width: 24px;
+.gtd-disclosure.gtd-project-group-icon {
   height: 32px;
 }
-/* Touch: a 16px glyph in a 24px column, so the folder reads as a target. */
-.gtd-project-group-header-touch .gtd-disclosure.gtd-project-group-chevron {
-  /* 8px in from the desktop column's 0: the 16px folder sits 12px from the
-     row edge and 12px from the name, on the thread chevron's column. */
-  left: 8px;
-  width: 24px;
+.gtd-project-group-header-touch .gtd-disclosure.gtd-project-group-icon {
   height: 40px;
 }
+/* The project name steps back to the rows' tone so the titles it holds, not
+   the folder, carry the list; weight alone marks it as a header. */
 .gtd-project-group-name {
-  flex: 1;
-  color: var(--sidebar-accent-foreground);
+  line-height: 20px;
+  /* Sized to the name, so the fold chevron sits right after it (Linear's
+     team row); a long name shrinks and fades before the chevron. */
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--sidebar-foreground);
+}
+.gtd-project-group-fold {
+  flex: none;
+  color: var(--subtle-foreground, var(--muted-foreground));
+}
+/* Where the new-thread button floats over the header's right end (a hover
+   pointer, desktop layout), the name and chevron end before it: 24px of
+   button plus the 4px inset, less the toggle's own 8px padding, plus a 4px gap.
+   A folded count still sits under the button, trading places with it on hover. */
+@media (hover: hover) {
+  .gtd-project-group-header[data-has-new]:not(.gtd-project-group-header-touch)
+    .gtd-project-group-fold {
+    margin-right: 24px;
+  }
 }
 .gtd-project-group-count {
   flex: 0 0 auto;
@@ -252,13 +560,13 @@
 .gtd-project-group-new {
   position: absolute;
   top: 50%;
-  right: 2px;
+  right: 4px;
   transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -268,14 +576,18 @@
 }
 /* The count and the new-thread button share the header's right edge. Hover
    (or reaching the button by keyboard) trades one for the other; a click on
-   the toggle keeps the count, so a fold shows its footprint straight away. */
+   the toggle keeps the count, so a fold shows its footprint straight away.
+   A header with no button (Snoozed, Settled, Shelved) keeps its count. */
 .gtd-project-group-header:hover .gtd-project-group-new,
 .gtd-project-group-new:focus-visible {
   opacity: 1;
 }
 @media (hover: hover) {
-  .gtd-project-group-header:not(.gtd-project-group-header-touch):hover .gtd-project-group-count,
-  .gtd-project-group-header:not(.gtd-project-group-header-touch)[data-new-focus-visible="true"]
+  .gtd-project-group-header[data-has-new]:not(.gtd-project-group-header-touch):hover
+    .gtd-project-group-count,
+  .gtd-project-group-header[data-has-new]:not(
+      .gtd-project-group-header-touch
+    )[data-new-focus-visible="true"]
     .gtd-project-group-count {
     opacity: 0;
   }
@@ -284,7 +596,7 @@
   }
 }
 .gtd-project-group-new:focus-visible {
-  outline: 1px solid var(--ring);
+  outline: 2px solid var(--ring);
 }
 /* Wider touch screens keep the desktop header height but need the action
    visible without hover, including when the project is folded. */
@@ -295,19 +607,12 @@
     flex: 0 0 auto;
     width: 32px;
     height: 32px;
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     opacity: 1;
   }
   .gtd-project-group-new svg {
     width: 16px;
     height: 16px;
-  }
-  /* A press fills the toggle or the + while the finger is down, as rows do,
-     in the header's corner radius: 6px, or 12px on a compact viewport. */
-  .gtd-project-group-toggle:active,
-  .gtd-project-group-new:active {
-    background: var(--sidebar-accent);
-    border-radius: inherit;
   }
 }
 /* Touch has no hover reveal. Keep the action beside the toggle so the
@@ -321,74 +626,138 @@
   border-radius: 12px;
   opacity: 1;
 }
+/* A finger gets the 44px target; a narrow mouse window keeps the 40px header
+   its 40px rows match. */
+@media (pointer: coarse) {
+  .gtd-project-group-header-touch .gtd-project-group-new {
+    width: 44px;
+    height: 44px;
+  }
+  .gtd-project-group-header-touch .gtd-project-group-toggle,
+  .gtd-project-group-header-touch .gtd-disclosure.gtd-project-group-icon {
+    height: 44px;
+  }
+}
 .gtd-project-group-header-touch .gtd-project-group-new svg {
   width: 16px;
   height: 16px;
 }
-/* Move thread content, disclosures, and tree guides together inside groups.
-   The 2px under the header is the first row's own top margin. */
-.gtd-project-group-rows {
-  /* Root threads share the header's glyph and name columns, so a group adds
-     no indent. Touch leaf rows have no disclosure slot: the extra 18px moves
-     their titles from 22px to the header name's 40px. */
-  --gtd-group-indent: 0px;
-  --gtd-leaf-group-indent: 18px;
-}
 .gtd-disclosure {
   position: absolute;
   z-index: 2;
-  left: calc(var(--gtd-group-indent, 0px) + var(--gtd-depth, 0) * var(--gtd-depth-step, 16px));
+  left: calc(
+    var(--gtd-icon-center, 20px) - 12px + var(--gtd-depth, 0) * var(--gtd-depth-step, 16px)
+  );
   top: 50%;
   transform: translateY(-50%);
   display: flex;
   align-items: center;
   justify-content: center;
   width: 24px;
-  height: 28px;
+  height: var(--gtd-thread-row-height);
   padding: 0;
   background: transparent;
   border: 0;
   color: var(--muted-foreground);
   cursor: pointer;
 }
-/* Touch: the full 40px row height and a 32px column, a finger-sized target.
-   thread-card.tsx mirrors the width when it pads the row's content. */
+/* Reserve both slots for an entire family. A lift already starts at the
+   measured row edge, so only apply this margin inside the list. */
+[data-gtd-row] [data-gtd-columns="flat"],
+[data-gtd-row] [data-gtd-columns="shared"] {
+  margin-left: var(--gtd-column-shift);
+}
+/* Shared families still follow the grouped disclosure and guide columns. */
+[data-gtd-columns="shared"] {
+  --gtd-guide-offset: calc(-1 * var(--gtd-column-shift));
+}
+button.gtd-disclosure {
+  left: calc(var(--gtd-guide-offset, 0px) + var(--gtd-depth, 0) * var(--gtd-depth-step, 16px));
+  justify-content: flex-start;
+}
 .gtd-disclosure.gtd-disclosure-touch {
-  /* 4px in, so the 16px glyph sits 12px from the row edge and 12px from the title. */
-  left: calc(
-    var(--gtd-group-indent, 0px) + var(--gtd-depth, 0) * var(--gtd-depth-step, 16px) + 4px
-  );
-  width: 32px;
-  height: 40px;
+  width: 44px;
+  padding-left: 2px;
+  height: 100%;
+}
+/* The folder center is 10px beyond the two-slot chevron center at both
+   densities. Move only the glyph, keeping the full target inside the row. */
+[data-gtd-sidebar-thread-list],
+.gtd-sheet-lift {
+  --gtd-column-shift: 10px;
+}
+button.gtd-root-disclosure svg {
+  margin-left: var(--gtd-column-shift);
+}
+/* Keep the full touch target inside the row. */
+button.gtd-nested-disclosure svg {
+  pointer-events: none;
+  position: relative;
+  left: -6px;
+}
+/* With a mouse, move the button with the glyph so both strokes toggle. */
+@media not (pointer: coarse) {
+  .gtd-thread-row .gtd-nested-disclosure {
+    margin-left: -6px;
+  }
+  .gtd-thread-row .gtd-nested-disclosure svg {
+    left: 0;
+  }
+}
+/* A coarse pointer keeps 44px targets at every width (BBP-310), so a wide
+   touch screen in the desktop layout grows its rows, project headers and
+   their controls from 32px. inbox-window.ts mirrors the heights. */
+@media (pointer: coarse) {
+  .gtd-thread-row,
+  .gtd-placeholder-row,
+  .gtd-nest-ghost {
+    --gtd-thread-row-height: 44px;
+  }
+  .gtd-disclosure,
+  .gtd-project-group-toggle,
+  .gtd-disclosure.gtd-project-group-icon {
+    height: 44px;
+  }
+  /* The scrollport leaves 8px before L1. Extend the other 12px to the right. */
+  .gtd-disclosure:not(.gtd-project-group-icon, .gtd-disclosure-touch)::before {
+    content: "";
+    position: absolute;
+    inset: 0 -12px 0 -8px;
+  }
+  .gtd-project-group-new {
+    width: 44px;
+    height: 44px;
+  }
 }
 .gtd-disclosure:focus {
   outline: none;
 }
-.gtd-disclosure:focus-visible {
+.gtd-disclosure:focus-visible,
+.gtd-thread-row > a[data-sidebar-thread-id]:focus-visible,
+.gtd-parked-row > a[data-sidebar-thread-id]:focus-visible {
+  /* Linear's focus mark: one thin ring inside the row's edge. */
   outline: 1px solid var(--ring);
-  outline-offset: -2px;
+  outline-offset: -1px;
+}
+.gtd-thread-row[data-hover-actions="1"] {
+  --gtd-hover-actions-width: 24px;
+}
+.gtd-thread-row[data-hover-actions="3"] {
+  --gtd-hover-actions-width: 80px;
 }
 .gtd-trailing-actions {
   position: absolute;
   z-index: 2;
-  right: -5px;
+  right: -4px;
   top: 50%;
   transform: translateY(-50%);
   display: flex;
-  gap: 2px;
+  gap: 4px;
   opacity: 0;
   pointer-events: none;
 }
-/* Room the hover actions take: 24px per button, 2px between, 1px spare. */
-.gtd-thread-row[data-hover-actions="1"] {
-  --gtd-hover-actions-width: 25px;
-}
-.gtd-thread-row[data-hover-actions="3"] {
-  --gtd-hover-actions-width: 77px;
-}
 /* Hover, or keyboard focus on the row's link or its park buttons, trades the
-   title line's status for Pin, and for Snooze and Settle where a row
-   offers them. A click leaves the link focused
+   title line's status for Pin and available snooze and settle actions. A click leaves the link focused
    without :focus-visible, so the status comes back once the pointer leaves.
    Touch has no hover, and a tap's sticky :hover would hide the status, so a
    tablet reaches Snooze and Settle through the context menu instead.
@@ -427,13 +796,14 @@
 }
 .gtd-tree-guides {
   position: absolute;
-  inset: 0;
-  left: var(--gtd-group-indent, 0px);
+  inset: 0 0 0 var(--gtd-guide-offset, 0px);
+
   pointer-events: none;
 }
 .gtd-tree-line {
   position: absolute;
-  top: -2px;
+  /* Reach up through the gap above the row to the row before it. */
+  top: calc(-1 * var(--gtd-row-gap, 4px));
   bottom: 0;
   width: 1px;
   background: color-mix(in srgb, var(--sidebar-foreground) 9%, transparent);
@@ -443,9 +813,6 @@
 }
 .gtd-thread-row:is(:hover, :focus-within, [data-sidebar-thread-active="true"]) .gtd-disclosure {
   color: var(--sidebar-accent-foreground);
-}
-.gtd-thread-tooltip {
-  overflow-wrap: anywhere;
 }
 /* Drag-to-nest (use-nest-drag): the dragged row fades in place while its
    ghost rides the pointer, and the row or project header that may take the
@@ -472,18 +839,17 @@
 }
 /* The open row keeps its stronger selection fill under a drag. The ring alone
    marks it as the target. */
-.gtd-thread-row.bg-state-active[data-drop-target="true"] {
-  background: var(--state-active);
+.gtd-thread-row[data-sidebar-thread-active="true"][data-drop-target="true"] {
+  background: var(--surface-selected);
 }
 .gtd-nest-ghost {
   display: flex;
   align-items: center;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
+  height: var(--gtd-thread-row-height);
+  padding: 0 8px;
+  border-radius: var(--radius-lg);
+  /* The spec's minimum drag restyle: no ring and no shadow on the ghost. */
   background: var(--sidebar-accent);
-  outline: 1px solid var(--ring);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
   cursor: grabbing;
 }
 /* A parked row's restore button shares the status cell. Keyboard focus on the
@@ -503,13 +869,230 @@
   opacity: 0;
 }
 
-/* Animate UI transition.disclosure: retarget folds without delaying navigation.
-   Only the glyph turns: row heights and dnd-kit transforms remain authoritative. */
+/* Linear's disclosure turn: 150ms ease, starting with the fold. Only the glyph
+   turns: row heights and dnd-kit transforms remain authoritative. */
 .gtd-chevron-motion {
-  transition: rotate 350ms cubic-bezier(0.215, 0.61, 0.355, 1);
+  transition: rotate 150ms ease;
 }
 @media (prefers-reduced-motion: reduce) {
   .gtd-chevron-motion {
     transition: none;
   }
+}
+
+/* Compact navigation for touch devices. */
+[data-gtd-phone-nav] {
+  --gtd-nav-row-height: 44px;
+  padding: 0 8px 4px;
+  color: var(--foreground);
+}
+
+[data-gtd-phone-nav] [data-gtd-nav-scroll] {
+  /* Use up to 42% of the viewport, minus the More row and 4px bottom padding.
+     Round down so the region ends between rows. */
+  max-height: max(
+    var(--gtd-nav-row-height),
+    round(down, calc(42dvh - 4px - var(--gtd-nav-row-height)), var(--gtd-nav-row-height))
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  scroll-snap-type: y mandatory;
+}
+
+[data-gtd-phone-nav] [data-gtd-nav-scroll][data-gtd-nav-scrolled],
+[data-gtd-phone-nav] [data-gtd-nav-scroll][data-gtd-nav-more-below] {
+  /* Soften clipped rows at either edge of the scroller. */
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--gtd-nav-fade-top, 0px),
+    black calc(100% - var(--gtd-nav-fade-bottom, 0px)),
+    transparent
+  );
+}
+
+[data-gtd-phone-nav] [data-gtd-nav-scrolled] {
+  --gtd-nav-fade-top: 10px;
+}
+
+[data-gtd-phone-nav] [data-gtd-nav-more-below] {
+  --gtd-nav-fade-bottom: 10px;
+}
+
+[data-gtd-phone-nav] [data-sidebar-navigation-item] {
+  scroll-snap-align: start;
+}
+
+[data-gtd-phone-nav] [data-sidebar-navigation-item],
+[data-gtd-phone-nav] [data-sidebar-navigation-more] {
+  height: var(--gtd-nav-row-height);
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+[data-gtd-phone-nav] [data-sidebar-navigation-item][aria-current="page"] {
+  background: transparent;
+  font-weight: 650;
+}
+
+[data-gtd-phone-nav] [data-sidebar-navigation-more] {
+  color: var(--muted-foreground);
+}
+
+/* A 16px icon centred 20px into the row, then the title at 40px. */
+[data-gtd-compact-nav] [data-sidebar-navigation-item],
+[data-gtd-compact-nav] [data-sidebar-navigation-more] {
+  padding-left: 12px;
+  gap: 12px;
+}
+
+[data-gtd-phone-nav] .gtd-nav-badge {
+  display: inline-block;
+  border-radius: 9999px;
+  min-width: 0;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  background: var(--info, var(--ring));
+  font-size: 0;
+}
+
+/* Touch swipe actions on compact thread rows (swipe-row.tsx).
+   Tile fills bind theme roles directly instead of `.bg-primary` so Monokai's
+   `.dark button.bg-primary` control override never washes out action tiles. */
+.gtd-swipe-content-active {
+  background: var(--sidebar);
+}
+
+.gtd-swipe-content[data-gtd-swipe-animating="true"],
+.gtd-swipe-tray[data-gtd-swipe-animating="true"],
+.gtd-swipe-backdrop[data-gtd-swipe-animating="true"] {
+  transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.gtd-swipe-tray {
+  transition: opacity 140ms ease-out;
+}
+
+/* A label the settle slide uncovers fades in (SWIPE_LABEL_FADE_MS). */
+.gtd-swipe-tray [data-gtd-swipe-label-fade] {
+  transition: opacity 100ms ease-out;
+}
+
+.gtd-swipe-tile-destructive {
+  background-color: var(--destructive);
+  color: var(--destructive-foreground);
+}
+
+.gtd-swipe-tile-primary {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.gtd-swipe-tile-info {
+  background-color: var(--info, var(--primary));
+  color: var(--primary-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gtd-swipe-content[data-gtd-swipe-animating="true"],
+  .gtd-swipe-tray[data-gtd-swipe-animating="true"],
+  .gtd-swipe-backdrop[data-gtd-swipe-animating="true"],
+  .gtd-swipe-tray,
+  .gtd-swipe-tray [data-gtd-swipe-label-fade] {
+    transition: none;
+  }
+}
+
+/* Only the header follows the host control size. Rail tiles track inbox rows. */
+.gtd-rail-scroll {
+  --gtd-tile-size: 32px;
+}
+.gtd-tile {
+  display: flex;
+  flex: none;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  width: var(--gtd-tile-size, var(--bb-sidebar-control-size));
+  height: var(--gtd-tile-size, var(--bb-sidebar-control-size));
+  border-radius: var(--radius-lg);
+  color: var(--sidebar-foreground);
+  cursor: pointer;
+  transition: color 150ms;
+  -webkit-tap-highlight-color: transparent;
+}
+.gtd-tile[aria-current="page"] {
+  background: var(--surface-selected);
+  color: var(--sidebar-accent-foreground);
+}
+@media (hover: hover) {
+  .gtd-tile:hover {
+    background: var(--state-hover);
+    color: var(--sidebar-accent-foreground);
+  }
+}
+.gtd-round {
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--sidebar-border);
+}
+.gtd-rail-scroll {
+  height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.gtd-rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+.gtd-rail-scroll:hover + .gtd-scrollbar[data-overflow="true"] > .gtd-scrollbar-thumb {
+  opacity: 1;
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .gtd-tile {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.gtd-rail-menu {
+  scrollbar-width: none;
+}
+.gtd-rail-menu::-webkit-scrollbar {
+  display: none;
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .gtd-rail-menu button,
+  .gtd-rail-menu [role="menuitem"] {
+    min-height: 44px;
+  }
+}
+/* Subtract the menu surface's p-1 on each side. */
+.gtd-menu-scroll {
+  max-height: calc(var(--radix-dropdown-menu-content-available-height, 100dvh) - 0.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.gtd-menu-scroll::-webkit-scrollbar {
+  display: none;
+}
+.gtd-menu-scroll:hover + .gtd-scrollbar[data-overflow="true"] > .gtd-scrollbar-thumb {
+  opacity: 1;
+}
+.gtd-tile:focus-visible {
+  outline: 2px solid var(--sidebar-ring);
+  outline-offset: -2px;
+}
+.gtd-tile[aria-busy="true"],
+.gtd-tile:disabled {
+  opacity: 0.6;
+}
+.gtd-menu-dot[data-tone="warning"] {
+  background: var(--attention);
+}
+.gtd-menu-dot[data-tone="critical"] {
+  background: var(--destructive);
 }

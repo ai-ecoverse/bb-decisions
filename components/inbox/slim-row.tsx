@@ -1,48 +1,32 @@
+import { memo, type PointerEvent, type ReactNode } from "react";
+import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
+import { Icon } from "../hugeicon";
+import { usePointerCoarse } from "@bb-plugins/ui/hooks/use-pointer-coarse";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@bb-plugins/ui/tooltip";
+import { cn } from "@bb-plugins/ui/utils";
 import {
-  memo,
-  useEffect,
-  useRef,
-  useId,
-  useState,
-  type CSSProperties,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
-import {
-  experimental_useSidebarThreadSplit as useSidebarThreadSplit,
-  useSidebarThreadShortcut,
-  type PluginSidebarThread,
-} from "@get-bb/plugin-sdk/app";
-import { Icon } from "../ui/icon";
-import { cn } from "../../lib/utils";
-import { RowContextMenu } from "./row-context-menu";
-import { openMenuFromKeyboard } from "./menu-surface";
-import { useThreadRename } from "./inline-rename";
-import { LIST_HOVER_TRANSITION } from "./row-motion";
-import { CompactThreadActionMenu } from "./thread-action-menu";
-import {
-  buildThreadActionPlan,
   findThreadAction,
+  rowActionPlan,
   type DispatchRowCommand,
   type ThreadAction,
 } from "./thread-actions";
-import { STATUS_SLOT_CLASS, ShortcutPill, StatusOrTime, useRowDescribedBy } from "./status-slot";
-import { FadingText, HostLead, ThreadDetails } from "./thread-details";
-import type { ProviderGlyphInfo } from "./provider-glyph";
+import { STATUS_SLOT_CLASS, ShortcutPill, StatusOrTime } from "./status-slot";
+import { FadingText, HostLead } from "./thread-details";
 import { snoozeWakeLabel } from "../../lib/lifecycle";
-import { useIosLongPress } from "../../hooks/use-ios-long-press";
-import { useCommittedEvent } from "../../hooks/use-committed-event";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
-import { ThreadHierarchy, TouchDisclosureGlyph, compactRowPaddingLeft } from "./thread-card";
+import {
+  ThreadRowFrame,
+  threadRowBaseClass,
+  useThreadRowState,
+  useThreadSplit,
+} from "./thread-row-frame";
+import { useSettleWait } from "./pending-archives";
 
 interface SlimRowProps {
+  isCaptain: boolean;
   thread: PluginSidebarThread;
   isUnread: boolean;
   isActive: boolean;
-  isNaming?: boolean;
-  projectName: string | null;
-  branchName: string | null;
-  provider?: ProviderGlyphInfo;
   shelf: "snoozed" | "settled";
   wakeAt: number | null;
   isCompactViewport: boolean;
@@ -56,16 +40,8 @@ interface SlimRowProps {
 }
 
 export const SlimRow = memo(function SlimRow(props: SlimRowProps) {
-  const { splitProps } = useSidebarThreadSplit(props.thread.id);
-  const onSplitPointerDown = useCommittedEvent((event: PointerEvent<HTMLElement>) => {
-    splitProps.onPointerDown?.(event);
-  });
-  return (
-    <SlimRowBody
-      {...props}
-      onSplitPointerDown={splitProps.onPointerDown ? onSplitPointerDown : undefined}
-    />
-  );
+  const { onSplitPointerDown } = useThreadSplit(props.thread.id);
+  return <SlimRowBody {...props} onSplitPointerDown={onSplitPointerDown} />;
 });
 
 /**
@@ -75,13 +51,10 @@ export const SlimRow = memo(function SlimRow(props: SlimRowProps) {
  * because a `<button>` inside an `<a>` is invalid interactive nesting.
  */
 const SlimRowBody = memo(function SlimRowBody({
+  isCaptain,
   thread,
   isUnread,
-  projectName,
-  branchName,
-  provider,
   isActive,
-  isNaming = false,
   shelf,
   wakeAt,
   isCompactViewport,
@@ -96,39 +69,38 @@ const SlimRowBody = memo(function SlimRowBody({
 }: SlimRowProps & {
   onSplitPointerDown?: (event: PointerEvent<HTMLElement>) => void;
 }) {
-  const title = thread.displayTitle;
-  const unreadId = useId();
-  // A snoozed row's slot holds its wake time, so that is what it is heard with.
-  const statusId = useId();
-  const rename = useThreadRename(thread.id, title);
-  const onRestore = () => command({ kind: "restore", threadId: thread.id, shelf });
-  const plan = buildThreadActionPlan(
-    shelf === "snoozed"
-      ? { kind: "snoozed", wakeNow: onRestore }
-      : { kind: "settled", unsettle: onRestore },
+  const baseRowState = useThreadRowState(thread, thread, isUnread);
+  const settleWait = useSettleWait(thread.id);
+  const { title, rename, menuState, shortcut, statusId, unreadId } = baseRowState;
+  // A snoozed row keeps its wake time in the slot even while unread, so the
+  // title carries the unread signal and the link names both.
+  const showsWake = shelf === "snoozed" && wakeAt !== null && shortcut === null;
+  const rowState =
+    showsWake && isUnread
+      ? { ...baseRowState, describedBy: `${statusId} ${unreadId}` }
+      : baseRowState;
+  const restoreAction = findThreadAction(
+    rowActionPlan(shelf, thread.id, false, command, null, settleWait),
+    shelf === "snoozed" ? "wake-now" : "unsettle",
   );
-  const restoreAction = findThreadAction(plan, shelf === "snoozed" ? "wake-now" : "unsettle");
-  const [isMenuOpen, setMenuOpen] = useState(false);
-  const rowRef = useRef<HTMLDivElement>(null);
-  const { isPressing, handlers } = useIosLongPress(() => setMenuOpen(true), {
-    enabled: isCompactViewport && !rename.isEditing,
-  });
-  // The sheet only renders on a compact viewport. Leaving it with the sheet
-  // open must not strand the row hidden under a sheet that is gone.
-  useEffect(() => {
-    if (!isCompactViewport) setMenuOpen(false);
-  }, [isCompactViewport]);
-
-  const shortcut = useSidebarThreadShortcut(thread.id);
-  const describedBy = useRowDescribedBy(statusId, unreadId, { thread, isUnread, shortcut });
-  const { rowClassName, rowStyle, titleClassName } = slimRowPresentation({
-    isCompactViewport,
-    isActive,
-    isPressing,
-    isMenuOpen,
-    depth,
-    childCount,
-  });
+  const rowClassName = cn(
+    // Parked titles match the active shelves' 13px on desktop.
+    "group/slim flex items-center gap-1",
+    isCompactViewport ? "text-xs" : "text-[13px]",
+    threadRowBaseClass({
+      isCompactViewport,
+      isActive,
+      menuState,
+      isEditing: rename.isEditing,
+    }),
+    !isCompactViewport && "gtd-parked-row",
+    isCompactViewport ? "h-11" : "h-(--gtd-thread-row-height) rounded-lg",
+  );
+  const titleClassName = cn(
+    "text-muted-foreground",
+    isUnread && "font-medium text-sidebar-foreground",
+    isActive && "text-foreground",
+  );
   const status = shortcut ? (
     <ShortcutPill shortcut={shortcut} />
   ) : (
@@ -140,177 +112,59 @@ const SlimRowBody = memo(function SlimRowBody({
       isCompactViewport={isCompactViewport}
     />
   );
-  // The row's own line, padded by the menu the way the row is padded, so the
-  // chevron, title, status and restore glyph hold their places as it lifts.
-  const highlightContent = (
-    <>
-      <TouchDisclosureGlyph depth={depth} childCount={childCount} expanded={expanded} />
-      <div className="flex h-full items-center gap-1.5 text-xs">
-        <HostLead host={thread.host} />
-        <span
-          data-gtd-naming={isNaming || undefined}
-          className={cn("gtd-naming-text min-w-0 flex-1 truncate", titleClassName)}
-        >
-          {title}
-        </span>
-        <span className={cn(STATUS_SLOT_CLASS, "tabular-nums text-2xs", "text-muted-foreground")}>
-          {status}
-        </span>
-        <RestoreGlyph action={restoreAction} />
-      </div>
-    </>
-  );
 
   return (
-    <RowContextMenu thread={thread} plan={plan} rename={rename} disabled={isCompactViewport}>
-      <div>
-        <div
-          ref={rowRef}
-          data-sidebar-rename-row=""
-          {...handlers}
-          data-action-count={isCompactViewport ? 0 : 1}
-          className={rowClassName}
-          // Merged: the hold's style mutes iOS's link callout and selection.
-          style={{ ...handlers.style, ...rowStyle }}
-        >
-          <ThreadHierarchy
-            threadId={thread.id}
-            title={title}
-            depth={depth}
-            childCount={childCount}
-            expanded={expanded}
-            guides={guides}
-            lastChild={lastChild}
-            mobile={isCompactViewport}
-            toggleThread={toggleThread}
-          />
-          <ThreadDetails
-            thread={thread}
-            projectName={projectName}
-            branchName={branchName}
-            provider={provider}
-            enabled={!isCompactViewport}
-          >
-            {/* oxlint-disable-next-line jsx-a11y/anchor-is-valid -- must stay an
-             anchor: the shortcut-target contract and modifier-click
-             split-open both depend on it. A button breaks each. */}
-            <a
-              onPointerDown={onSplitPointerDown}
-              data-sidebar-thread-shortcut-target=""
-              data-sidebar-thread-id={thread.id}
-              data-sidebar-rename-anchor=""
-              href="#"
-              aria-label={title}
-              aria-describedby={describedBy}
-              aria-keyshortcuts={shortcut?.ariaKeyshortcuts}
-              aria-current={isActive ? "page" : undefined}
-              onKeyDown={(event) => {
-                // Shift+F10 or the Menu key, as on a card.
-                if (!isCompactViewport) openMenuFromKeyboard(event);
-              }}
-              onDoubleClick={rename.onDoubleClick}
-              onClick={(event) => {
-                if (event.button !== 0) return;
-                event.preventDefault();
-                if (rename.isEditing) return;
-                command({
-                  kind: "open",
-                  threadId: thread.id,
-                  split: event.metaKey || event.ctrlKey,
-                });
-              }}
-              className="absolute inset-0 cursor-pointer rounded-xl"
-            />
-          </ThreadDetails>
-          {isUnread ? (
-            <span id={unreadId} className="sr-only">
-              {thread.isUnread ? "Unread response" : "Unread response in subthreads"}
-            </span>
-          ) : null}
-          <HostLead host={thread.host} />
-          {rename.isEditing ? (
-            // The title's classes minus the click-through and the clip, which
-            // would hide the editor's error below the row.
-            <span
-              className={cn(
-                "relative z-10 min-w-0 flex-1",
-                titleClassName,
-                "group-hover/slim:text-foreground",
-              )}
-            >
-              {rename.editor}
-            </span>
-          ) : (
-            <span
-              data-gtd-naming={isNaming || undefined}
-              aria-busy={isNaming || undefined}
-              className={cn(
-                "pointer-events-none relative min-w-0 flex-1 truncate",
-                // The compact viewport paints the title here, not in a FadingText.
-                isCompactViewport && "gtd-naming-text",
-                titleClassName,
-                "group-hover/slim:text-foreground",
-              )}
-            >
-              {isCompactViewport ? title : <FadingText text={title} />}
-            </span>
+    <ThreadRowFrame
+      thread={thread}
+      rowState={rowState}
+      isUnread={isUnread}
+      isActive={isActive}
+      isCompactViewport={isCompactViewport}
+      depth={depth}
+      childCount={childCount}
+      expanded={expanded}
+      guides={guides}
+      lastChild={lastChild}
+      toggleThread={toggleThread}
+      command={command}
+      actionCount={isCompactViewport ? 0 : 1}
+      className={rowClassName}
+      anchorClassName={isCompactViewport ? undefined : "rounded-lg"}
+      onSplitPointerDown={onSplitPointerDown}
+    >
+      <HostLead host={thread.host} isCaptain={isCaptain} />
+      {rename.isEditing ? (
+        // The title's classes minus the click-through and the clip, which
+        // would hide the editor's error below the row.
+        <span
+          className={cn(
+            "relative z-10 min-w-0 flex-1",
+            titleClassName,
+            "group-hover/slim:text-foreground",
           )}
-          <SlimRowStatus
-            statusId={statusId}
-            status={status}
-            restoreAction={restoreAction}
-            isCompactViewport={isCompactViewport}
-          />
-          {isCompactViewport ? (
-            <CompactThreadActionMenu
-              thread={thread}
-              rename={rename}
-              plan={plan}
-              open={isMenuOpen}
-              onOpenChange={setMenuOpen}
-              anchorRef={rowRef}
-              isActive={isActive}
-              highlightContent={highlightContent}
-            />
-          ) : null}
-        </div>
-      </div>
-    </RowContextMenu>
+        >
+          {rename.editor}
+        </span>
+      ) : (
+        <span
+          className={cn(
+            "pointer-events-none relative min-w-0 flex-1 truncate",
+            titleClassName,
+            "group-hover/slim:text-foreground",
+          )}
+        >
+          <FadingText text={title} />
+        </span>
+      )}
+      <SlimRowStatus
+        statusId={statusId}
+        status={status}
+        restoreAction={restoreAction}
+        isCompactViewport={isCompactViewport}
+      />
+    </ThreadRowFrame>
   );
 });
-
-function slimRowPresentation({
-  isCompactViewport,
-  isActive,
-  isPressing,
-  isMenuOpen,
-  depth,
-  childCount,
-}: Pick<SlimRowProps, "isCompactViewport" | "isActive" | "depth" | "childCount"> & {
-  isPressing: boolean;
-  isMenuOpen: boolean;
-}) {
-  return {
-    rowStyle: {
-      "--gtd-depth": depth,
-      // A card's columns, so a family keeps them when it moves shelves.
-      ...(isCompactViewport ? { paddingLeft: compactRowPaddingLeft(depth, childCount) } : {}),
-    } as CSSProperties,
-    rowClassName: cn(
-      "group/slim relative flex items-center gap-1.5 rounded-xl px-2.5 text-xs",
-      !isCompactViewport && "gtd-thread-row gtd-parked-row",
-      LIST_HOVER_TRANSITION,
-      isCompactViewport ? "h-11" : "h-8 rounded-md",
-      isActive ? "bg-state-active" : "hover:bg-sidebar-accent",
-      isPressing && !isActive && "bg-sidebar-accent",
-      isMenuOpen && "bg-sidebar-accent opacity-0",
-    ),
-    titleClassName: cn(
-      isCompactViewport ? "text-muted-foreground" : "text-muted-foreground/70",
-      isActive && "text-foreground",
-    ),
-  };
-}
 
 function SlimRowStatusLabel({
   thread,
@@ -326,13 +180,10 @@ function SlimRowStatusLabel({
   isCompactViewport: boolean;
 }) {
   const now = useMinuteClock();
-  if (isUnread)
-    return <StatusOrTime thread={thread} isUnread isCompactViewport={isCompactViewport} />;
-  return shelf === "snoozed" && wakeAt !== null ? (
-    snoozeWakeLabel(wakeAt, now)
-  ) : (
-    <StatusOrTime thread={thread} isCompactViewport={isCompactViewport} />
-  );
+  // When the thread comes back outranks the unread dot: the bolder title
+  // already says it is unread.
+  if (shelf === "snoozed" && wakeAt !== null) return snoozeWakeLabel(wakeAt, now);
+  return <StatusOrTime thread={thread} isUnread={isUnread} isCompactViewport={isCompactViewport} />;
 }
 
 function SlimRowStatus({
@@ -349,21 +200,11 @@ function SlimRowStatus({
 }) {
   return (
     <>
-      {/* The same slot as a card, so a shelf keeps the card's column. A
-         snoozed row spends it on the wake time: when the thread comes
-         BACK is that shelf's whole question, and it outranks an age the
-         user has already decided to ignore.
-
-         The restore button shares this one cell instead of following it.
-         A button of its own would sit between the age and the row's edge
-         and push the whole column off the card's, which is the one thing
-         the fixed slot exists to prevent. */}
       <span
         className={cn(
           "gtd-slim-status-slot",
           STATUS_SLOT_CLASS,
-          "pointer-events-none relative tabular-nums text-2xs",
-          isCompactViewport ? "text-muted-foreground" : "text-muted-foreground/60",
+          "pointer-events-none relative tabular-nums text-2xs text-muted-foreground",
         )}
       >
         <span
@@ -386,19 +227,6 @@ function SlimRowStatus({
   );
 }
 
-/** The touch restore button as a picture, for the lifted copy of the row. */
-function RestoreGlyph({ action }: { action: ThreadAction | undefined }) {
-  if (action === undefined) return null;
-  return (
-    <span
-      aria-hidden
-      className="flex size-10 shrink-0 items-center justify-center text-muted-foreground"
-    >
-      <Icon name={action.icon} className="size-4" />
-    </span>
-  );
-}
-
 function RestoreButton({
   action,
   isCompactViewport,
@@ -406,25 +234,39 @@ function RestoreButton({
   action: ThreadAction;
   isCompactViewport: boolean;
 }) {
-  return (
+  const isCoarsePointer = usePointerCoarse();
+  const waiting = action.disabledReason !== undefined;
+  // aria-disabled, not `disabled`: the button keeps its focus and tooltip,
+  // which says why it waits.
+  const button = (
     <button
       type="button"
       aria-label={action.label}
-      title={action.label}
+      aria-disabled={waiting || undefined}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        action.execute();
+        if (!waiting) action.execute();
       }}
       className={cn(
-        "pointer-events-auto rounded text-muted-foreground hover:text-foreground",
+        "pointer-events-auto rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:hover:text-muted-foreground",
+        // A waiting button dims where it shows: always on a phone, on hover
+        // or focus on a desktop row, where it otherwise stays hidden.
         isCompactViewport
-          ? "relative z-[1] flex size-10 shrink-0 items-center justify-center hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          : "gtd-restore-button absolute -right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center opacity-0 focus-visible:opacity-100 group-hover/slim:opacity-100",
+          ? "relative z-[1] flex size-11 shrink-0 items-center justify-center hover:bg-sidebar-accent aria-disabled:opacity-35"
+          : "gtd-restore-button absolute -right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center opacity-0 focus-visible:opacity-100 group-hover/slim:opacity-100 focus-visible:aria-disabled:opacity-35 group-hover/slim:aria-disabled:opacity-35",
       )}
     >
       <Icon name={action.icon} className={isCompactViewport ? "size-4" : "size-3.5"} />
     </button>
+  );
+  // On coarse touch screens, omit the hover-only tooltip; fine pointers keep it.
+  if (isCompactViewport && isCoarsePointer) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent>{action.disabledReason ?? action.label}</TooltipContent>
+    </Tooltip>
   );
 }

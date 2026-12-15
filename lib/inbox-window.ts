@@ -1,5 +1,10 @@
 import type { InboxShelf, VisibleInboxRow } from "./inbox-tree.ts";
 import { groupCollapseKey, type ProjectGroup } from "./project-groups.ts";
+// Shared by the independently mounted navigation header and thread list.
+export const grid = 4;
+export const shelfInset = 8 * grid;
+export const compactShelfInset = 10 * grid;
+export const depthStep = 4 * grid;
 
 /**
  * The list as the window sees it: every shelf header, project header and row
@@ -8,7 +13,7 @@ import { groupCollapseKey, type ProjectGroup } from "./project-groups.ts";
  * the render must walk the same shelves, groups and rows in the same order.
  */
 export type InboxWindowItem =
-  | { kind: "shelf"; key: string }
+  | { kind: "shelf"; key: string; shelf: InboxShelf }
   | { kind: "group"; key: string }
   | { kind: "row"; key: string; row: VisibleInboxRow; shelf: InboxShelf };
 
@@ -18,10 +23,6 @@ export interface InboxShelfLayout {
   /** False folds the shelf to its header. */
   expanded: boolean;
   groups: readonly ProjectGroup[];
-  /** Overrides the list's grouping for this shelf; Bots always groups by bot. */
-  grouped?: boolean;
-  /** Keep the header while the shelf is empty, for its own create action. */
-  showEmpty?: boolean;
 }
 
 export interface InboxWindowLayout {
@@ -41,6 +42,25 @@ export function rowsKey(shelf: InboxShelf, projectId: string | null): string {
   return projectId === null ? shelfKey(shelf) : groupCollapseKey(shelf, projectId);
 }
 
+/**
+ * How a shelf's groups draw: flat, every group but Shelved folds into the
+ * shelf's own row list, ahead of Shelved, which keeps its header either way.
+ */
+function drawnGroups(groups: readonly ProjectGroup[], grouped: boolean): readonly ProjectGroup[] {
+  if (grouped) return groups;
+  const flat = groups.filter((group) => group.shelved !== true);
+  return [
+    {
+      projectId: "",
+      rows: flat.flatMap((group) => group.rows),
+      families: 0,
+      attention: 0,
+      ungrouped: true,
+    },
+    ...groups.filter((group) => group.shelved === true),
+  ];
+}
+
 export function buildInboxWindow(
   shelves: readonly InboxShelfLayout[],
   grouped: boolean,
@@ -55,57 +75,94 @@ export function buildInboxWindow(
       items.push({ kind: "row", key: `row:${row.node.thread.id}`, row, shelf });
     }
   };
-  for (const { shelf, expanded, groups, showEmpty = false, ...layout } of shelves) {
-    if (groups.length === 0 && !showEmpty) continue;
+  const pushGroup = (shelf: InboxShelf, group: ProjectGroup) => {
+    if (group.ungrouped) {
+      pushRows(shelf, shelfKey(shelf), group.rows);
+      return;
+    }
+    const key = groupCollapseKey(shelf, group.projectId);
+    headerIndex.set(key, items.length);
+    items.push({ kind: "group", key });
+    if (groupExpanded(key)) pushRows(shelf, key, group.rows);
+  };
+  for (const { shelf, expanded, groups } of shelves) {
+    if (groups.length === 0) continue;
     headerIndex.set(shelfKey(shelf), items.length);
-    items.push({ kind: "shelf", key: shelfKey(shelf) });
+    items.push({ kind: "shelf", key: shelfKey(shelf), shelf });
     if (!expanded) continue;
-    if (!(layout.grouped ?? grouped)) {
-      pushRows(
-        shelf,
-        shelfKey(shelf),
-        groups.flatMap((group) => group.rows),
-      );
-      continue;
-    }
-    for (const group of groups) {
-      const key = groupCollapseKey(shelf, group.projectId);
-      headerIndex.set(key, items.length);
-      items.push({ kind: "group", key });
-      if (groupExpanded(key)) pushRows(shelf, key, group.rows);
-    }
+    for (const group of drawnGroups(groups, grouped)) pushGroup(shelf, group);
   }
   return { items, headerIndex, rowsStart };
 }
 
-/** A run of a container's rows: mounted one by one, or folded into one placeholder. */
+/**
+ * A container's rows as they draw: each row mounted or standing in a
+ * one-row placeholder, and each run of rows with nothing mounted folded into
+ * one placeholder. `from` and `to` are offsets into the container, `to`
+ * exclusive.
+ */
 export type InboxWindowSegment =
-  | { kind: "row"; offset: number }
+  | {
+      kind: "row";
+      offset: number;
+      /** False draws a one-row placeholder: only rows in its family mount. */
+      mounted: boolean;
+      /**
+       * The row's children, which draw in their own sliding panel so a
+       * family folds the way a group does. Null for a row without children;
+       * empty while the family is folded.
+       */
+      family: InboxWindowSegment[] | null;
+    }
   | { kind: "placeholder"; from: number; to: number };
 
 /**
- * Splits a container's rows, `count` of them from flat index `start`, into
- * the rows that mount and the runs between them that a placeholder stands in
- * for. `from` and `to` are offsets into the container, `to` exclusive.
+ * Splits a container's rows, flat from index `start` in tree order, into the
+ * nested segments they draw as. `depths` holds each row's depth; a row's
+ * family is the rows after it that sit deeper. A placeholder never reaches
+ * into a family with a mounted row, so DOM order stays the flat order bb's
+ * next/previous-thread keys walk.
  */
 export function windowSegments(
   start: number,
-  count: number,
+  depths: readonly number[],
+  hasFamily: (offset: number) => boolean,
   mounted: ReadonlySet<number>,
 ): InboxWindowSegment[] {
-  const segments: InboxWindowSegment[] = [];
-  let runFrom: number | null = null;
+  const count = depths.length;
+  // ends[i]: the offset just past row i's family.
+  const ends = Array.from({ length: count }, () => count);
+  const open: number[] = [];
   for (let offset = 0; offset < count; offset += 1) {
-    if (mounted.has(start + offset)) {
-      if (runFrom !== null) segments.push({ kind: "placeholder", from: runFrom, to: offset });
-      runFrom = null;
-      segments.push({ kind: "row", offset });
-    } else {
-      runFrom ??= offset;
-    }
+    while (open.length && depths[open.at(-1)!]! >= depths[offset]!) ends[open.pop()!] = offset;
+    open.push(offset);
   }
-  if (runFrom !== null) segments.push({ kind: "placeholder", from: runFrom, to: count });
-  return segments;
+  // mountedBefore[i]: mounted rows among the first i.
+  const mountedBefore = [0];
+  for (let offset = 0; offset < count; offset += 1) {
+    mountedBefore.push(mountedBefore[offset]! + (mounted.has(start + offset) ? 1 : 0));
+  }
+  const level = (from: number, to: number): InboxWindowSegment[] => {
+    const segments: InboxWindowSegment[] = [];
+    let run: { kind: "placeholder"; from: number; to: number } | null = null;
+    for (let offset = from; offset < to; offset = ends[offset]!) {
+      const end = ends[offset]!;
+      if (mountedBefore[end] === mountedBefore[offset]) {
+        if (run) run.to = end;
+        else segments.push((run = { kind: "placeholder", from: offset, to: end }));
+        continue;
+      }
+      run = null;
+      segments.push({
+        kind: "row",
+        offset,
+        mounted: mounted.has(start + offset),
+        family: hasFamily(offset) ? level(offset + 1, end) : null,
+      });
+    }
+    return segments;
+  };
+  return level(0, count);
 }
 
 /**
@@ -144,23 +201,51 @@ export function pinnedRowIndexes(
   return pinned;
 }
 
+/** The viewport facts an item's height depends on. */
+/**
+ * Whether a shelf's header folds it. Pinned and Next Action always show
+ * (thread-inbox.tsx useShelfWindow); every other shelf folds.
+ */
+export function shelfFolds(shelf: InboxShelf): boolean {
+  return shelf !== "pinned" && shelf !== "nextAction";
+}
+
+export interface InboxItemSizeContext {
+  /** bb's compact (phone-width) sidebar layout. */
+  isCompactViewport: boolean;
+  /** `(pointer: coarse)`: rows, project headers and folding shelf toggles grow to 44px, at every width. */
+  isCoarsePointer: boolean;
+}
+
 /**
  * A first guess at an item's height, margin included, for rows that have not
  * mounted yet. The numbers mirror the stylesheet (app.css, the row
  * components); a mounted item is measured and its real height replaces this.
  */
-export function estimateInboxItemSize(item: InboxWindowItem, isCompactViewport: boolean): number {
-  // Rows and project headers sit 2px below whatever precedes them.
-  const gap = 2;
+export function estimateInboxItemSize(
+  item: InboxWindowItem,
+  { isCompactViewport, isCoarsePointer }: InboxItemSizeContext,
+): number {
+  const gap = grid;
+  // Compact cards are h-10, h-11 on a coarse pointer; the group header's
+  // new-thread button matches that height. In the desktop layout a fine
+  // pointer gets 32px thread rows (app.css --gtd-thread-row-height) under
+  // 32px headers; a coarse one grows both to 44px.
+  const compactTarget = isCoarsePointer ? 44 : 40;
+  const desktopTarget = isCoarsePointer ? 44 : 32;
+
   switch (item.kind) {
     case "shelf":
-      return isCompactViewport ? 40 : 24;
+      if (isCompactViewport) return 44 + gap;
+      // 8px above the section row: a folding shelf's toggle is a target, a
+      // plain label stays 32px.
+      return 8 + (shelfFolds(item.shelf) ? desktopTarget : 32);
     case "group":
-      return (isCompactViewport ? 40 : 32) + gap;
+      return (isCompactViewport ? compactTarget : desktopTarget) + gap;
     case "row": {
       const slim = item.shelf === "snoozed" || item.shelf === "settled";
-      if (isCompactViewport) return (slim ? 44 : 40) + gap;
-      return 32 + gap;
+      if (isCompactViewport) return (slim ? 44 : compactTarget) + gap;
+      return desktopTarget + gap;
     }
   }
 }

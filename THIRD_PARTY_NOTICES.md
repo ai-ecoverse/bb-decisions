@@ -12,38 +12,14 @@ applies to each copyright notice listed here.
 
 MIT License, Copyright (c) 2026 Michael Yong.
 
-| What                                                                                                                         | Where it ships                                  |
-| ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| The whole plugin, forked from `examples/plugins/t3sidebar` at commit `f13c2d35f96540012b305f3b555839b30e1b6163` (2026-08-07) | `dist/app.js`, `dist/server.js`, `dist/app.css` |
-| Codex inference transport, `plugins/provider-codex/src/ai` at `desktop-v0.44.0` (`0baa605b32a0`), unmodified                 | `dist/host.js`                                  |
-| Inline thread rename from `plugins/thread-list/app/rows/SidebarInlineRename.tsx` at `desktop-v0.44.0` (`0baa605b32a0`)       | `dist/app.js`                                   |
-| `use-compact-viewport` and `use-media-query` from bb's plugin component registry at `desktop-v0.44.0`                        | `dist/app.js`                                   |
-| shadcn/ui-derived components, vendored through bb's plugin component registry                                                | `dist/app.js`                                   |
+| What                                                                                                                                                                                                                                                  | Where it ships                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| The whole plugin, forked from `examples/plugins/t3sidebar` at commit `f13c2d35f96540012b305f3b555839b30e1b6163` (2026-08-07)                                                                                                                          | `dist/app.js`, `dist/server.js`, `dist/app.css` |
+| Inline thread rename from `plugins/thread-list/app/rows/SidebarInlineRename.tsx` at `desktop-v0.44.0` (`0baa605b32a0`), synced to `desktop-v0.51.0` (`2f766f523f44`, 2026-12-02); skipped changes are listed in [README → Credits](README.md#credits) | `dist/app.js`                                   |
+| `use-compact-viewport` and `use-media-query` from bb's plugin component registry at `desktop-v0.44.0`                                                                                                                                                 | `dist/app.js`                                   |
+| shadcn/ui-derived components, vendored through bb's plugin component registry                                                                                                                                                                         | `dist/app.js`                                   |
 
 Source: <https://github.com/get-bb/bb>
-
----
-
-## Bots Sidebar — `tobi/bb-bots-sidebar`
-
-Forked at `v1.1.0` (`ff5853061ea1cffda1992b85dd4dc6631a1f085a`) in the Bots
-plugin (`plugins/bots`), whose shelf client, editor, and avatar components GTD
-Sidebar bundles for its Bots shelf. The repository publishes no license; this
-fork is kept for personal use until it does. It ships in `dist/app.js`.
-
-Source: <https://github.com/tobi/bb-bots-sidebar>
-
----
-
-## bloub — `jeremy-prt/bloub`
-
-MIT License, Copyright (c) 2026 Jérémy Perret.
-
-Bot avatar shapes, chromatic colors, and rest-expression concepts are compact 2D
-SVG adaptations of bloub, carried over with Bots Sidebar. The particle engine is
-not included. It ships in `dist/app.js`.
-
-Source: <https://github.com/jeremy-prt/bloub>
 
 ---
 
@@ -90,29 +66,6 @@ Source: <https://github.com/colinhacks/zod>
 
 ---
 
-## ios-haptics — `tijnjh/ios-haptics`
-
-MIT License, Copyright (c) 2025 tijn.
-
-`hapticTrigger` and `isIos` from v3.1.1 are copied verbatim into
-`lib/ios-haptics.ts` and compiled into `dist/app.js`. Vendored rather than
-depended on so the switch overlay can be reasoned about next to the menu it
-serves.
-
-Source: <https://github.com/tijnjh/ios-haptics>
-
----
-
-## @uidotdev/usehooks
-
-MIT License, Copyright (c) 2023 ui.dev.
-
-`useLongPress` times the compact row's long press. Compiled into `dist/app.js`.
-
-Source: <https://github.com/uidotdev/usehooks>
-
----
-
 ## TanStack Virtual — `@tanstack/react-virtual`, `@tanstack/virtual-core`
 
 MIT License, Copyright (c) 2021-present Tanner Linsley.
@@ -130,18 +83,6 @@ React, `clsx`, `tailwind-merge`, `@radix-ui/react-select`,
 `@radix-ui/react-context-menu`, `@radix-ui/react-dropdown-menu` and `@get-bb/plugin-sdk`
 are **not** bundled in this package. The bb app provides them at run time, so their
 licences travel with bb, not with this plugin.
-
----
-
-## Trademarks and brand marks
-
-The provider icons depict third-party brands. bb draws them through
-`experimental_ProviderIcon`; this package ships none of their artwork. Each mark
-belongs to its owner.
-
-**No licence above grants trademark rights**, and none is claimed here. The marks
-identify the agent a user has chosen to run, which is nominative use. They are drawn
-in one muted tint rather than in brand color.
 
 ---
 

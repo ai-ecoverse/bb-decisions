@@ -1,18 +1,25 @@
 /**
- * bb 0.44 rebuilds every sidebar thread object whenever any thread's title
- * changes, because its cache is keyed on the shared title-mention resources.
- * Reusing the previous object for each thread whose data did not change lets
- * the memoized rows skip, so a rename re-renders one row instead of the list.
+ * bb 0.50 caches sidebar thread objects per entry. useHiddenWorkerActivity
+ * still creates a new object for each thread with a running hidden worker
+ * whenever the sidebar list changes. Reusing the previous object when its
+ * data is equal lets memoized rows skip renders for unrelated renames.
  * Returns `previous` itself when nothing changed.
  */
 export function retainUnchangedThreads<T extends { id: string }>(
   previous: readonly T[],
   next: readonly T[],
 ): readonly T[] {
-  const priorById = new Map(previous.map((thread) => [thread.id, thread]));
+  if (previous === next) return previous;
+  // A title or activity update usually leaves the order intact. Only index
+  // the previous roster when a thread could have moved.
+  let priorById: Map<string, T> | undefined;
   let changed = previous.length !== next.length;
   const retained = next.map((thread, index) => {
-    const prior = priorById.get(thread.id);
+    let prior = previous[index];
+    if (prior?.id !== thread.id) {
+      priorById ??= new Map(previous.map((entry) => [entry.id, entry]));
+      prior = priorById.get(thread.id);
+    }
     const kept = prior !== undefined && sameData(prior, thread) ? prior : thread;
     if (kept !== previous[index]) changed = true;
     return kept;

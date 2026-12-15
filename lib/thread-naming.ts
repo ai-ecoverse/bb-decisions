@@ -1,91 +1,16 @@
 import { instructionFiles } from "@bb-plugins/instructions";
 
-export type NamingIntent = { kind: "automatic" } | { kind: "forced" };
-
-export type ThreadNamingSkipReason =
-  | "automatic-naming-disabled"
-  | "archived-thread"
-  | "child-thread"
-  | "deleted-thread"
-  | "hidden-thread"
-  | "latest-turn-not-user"
-  | "missing-user-prompt";
-
-export type ThreadNamingWriteGuard =
-  | { kind: "initial-title"; expectedRequestSeq: number }
-  | { kind: "title-unchanged"; expectedTitle: string | null; expectedRequestSeq: number }
-  | { kind: "replace-title" };
-
-export type ThreadNamingPlan =
-  | { kind: "skip"; reason: ThreadNamingSkipReason }
-  | {
-      kind: "run";
-      prompt: string;
-      allowKeep: boolean;
-      writeGuard: ThreadNamingWriteGuard;
-    };
-
-export interface NamingThreadFacts {
-  archivedAt: number | null;
-  deletedAt: number | null;
-  parentThreadId: string | null;
-  title: string | null;
-  visibility: "hidden" | "visible";
-}
-
-interface NamingPromptInput {
-  type: string;
-  text?: string;
-  visibility?: "agent-only";
-  mentions?: readonly { resource: { kind: string; label: string } }[];
-}
-
-export type ThreadNamingEvent =
-  | { seq: number; type: "turn/completed" }
-  | {
-      seq: number;
-      type: "client/turn/requested";
-      data: {
-        initiator: "agent" | "system" | "user";
-        input: readonly NamingPromptInput[];
-        retryOfRequestId?: string;
-        target: { kind: string };
-      };
-    };
-
-export interface PlanThreadNamingInput {
-  automaticallyNameThreads: boolean;
-  events: readonly ThreadNamingEvent[];
-  intent: NamingIntent;
-  projectInstructions?: string;
-  thread: NamingThreadFacts;
-}
-
 const MAX_PROJECT_INSTRUCTIONS_LENGTH = 8_000;
 const MAX_GENERATED_TITLE_LENGTH = 96;
-const MAX_REQUEST_CONTEXT_LENGTH = 1_500;
 const titleSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-// Naming prompts, editable in Agent Instructions → Plugin prompts. Read per call so an
-// edit applies to the next title without a reload.
+// Rename prompts, editable in Agent Instructions → Plugin prompts. Read per call so an
+// edit applies to the next thread without a reload.
 const files = instructionFiles(import.meta.url);
 
-export interface ThreadNamingPromptContext {
-  initialUserPrompt?: string;
-  recentUserPrompts?: readonly string[];
-  currentRequestContext?: string;
-  initialRequestContext?: string;
-  recentRequestContexts?: readonly string[];
-  currentTitle?: string | null;
-  allowKeep?: boolean;
-}
-
-export function renderThreadNamingPrompt(
-  userPrompt: string,
-  projectInstructions = "",
-  context: ThreadNamingPromptContext = {},
-): string {
-  const projectRules = normalizeProjectTitleInstructions(projectInstructions)
+/** Whole lines of the project's rules, up to 500 characters: what a title prompt carries. */
+export function selectProjectTitleRules(projectInstructions: string): string {
+  return normalizeProjectTitleInstructions(projectInstructions)
     .split("\n")
     .reduce(
       (selected, line) =>
@@ -93,176 +18,27 @@ export function renderThreadNamingPrompt(
       "",
     )
     .trim();
-  const sections: readonly [string, string, number][] = [
-    ["Current title", context.allowKeep ? (context.currentTitle ?? "") : "", 96],
-    ["Current request", userPrompt, 1_000],
-    ["Current request context", context.currentRequestContext ?? "", MAX_REQUEST_CONTEXT_LENGTH],
-    ["Project title rules", projectRules, 500],
-    [
-      "Original request",
-      context.initialUserPrompt === userPrompt ? "" : (context.initialUserPrompt ?? ""),
-      300,
-    ],
-    [
-      "Original request context",
-      context.initialUserPrompt === userPrompt &&
-      context.initialRequestContext === context.currentRequestContext
-        ? ""
-        : (context.initialRequestContext ?? ""),
-      300,
-    ],
-    [
-      "Recent requests (oldest first)",
-      (context.recentUserPrompts ?? [])
-        .slice(-3)
-        .map((text) => text.slice(0, 160))
-        .join("\n"),
-      500,
-    ],
-    [
-      "Recent request context (oldest first)",
-      (context.recentRequestContexts ?? [])
-        .slice(-3)
-        .map((text) => text.slice(0, 160))
-        .join("\n"),
-      500,
-    ],
-  ];
-  let prompt = `${files.read(context.allowKeep ? "review-title" : "generate-title")}\n${files.read("thread-title-format")}`;
-  for (const [label, value, limit] of sections) {
-    const selected = value.trim().slice(0, limit);
-    if (selected === "") continue;
-    prompt += `\n\n${label}:\n${selected}`;
-  }
-  return prompt;
+}
+
+/**
+ * The thread instructions that let an agent rename its own thread in one call.
+ * `projectRules` is `undefined` when they were not loaded in time.
+ */
+export function renderAgentRenameInstructions(projectRules: string | undefined): string {
+  const selected = projectRules === undefined ? undefined : selectProjectTitleRules(projectRules);
+  return files.read("agent-rename", {
+    titleRules: files.read("thread-title-format"),
+    projectRules:
+      selected === undefined
+        ? files.read("agent-rename-rules-unloaded")
+        : selected === ""
+          ? "This project has no extra title rules."
+          : `Project title rules, from .agents/GTD_NAMING.md:\n${selected}`,
+  });
 }
 
 export function normalizeProjectTitleInstructions(value: string): string {
   return value.replace(/\r\n?/gu, "\n").trim().slice(0, MAX_PROJECT_INSTRUCTIONS_LENGTH);
-}
-
-function normalizeUserPrompt(
-  request: Extract<ThreadNamingEvent, { type: "client/turn/requested" }>,
-): string {
-  return request.data.input
-    .filter(
-      (input): input is NamingPromptInput & { type: "text"; text: string } =>
-        input.type === "text" &&
-        typeof input.text === "string" &&
-        input.visibility !== "agent-only",
-    )
-    .map((input) => input.text.trim())
-    .join(" ")
-    .replace(/\s+/gu, " ")
-    .trim();
-}
-
-function normalizeRequestContext(
-  request: Extract<ThreadNamingEvent, { type: "client/turn/requested" }>,
-): string {
-  const labels = request.data.input.flatMap((input) =>
-    input.type === "text" && input.visibility !== "agent-only"
-      ? (input.mentions ?? []).map(({ resource }) => `@${resource.label} (${resource.kind})`)
-      : [],
-  );
-  const mentionLabels = [...new Set(labels)].join("\n").slice(0, 500);
-  // BB persists resolved composer chips as agent-only text on the same request.
-  const resolved = request.data.input
-    .filter((input) => input.type === "text" && input.visibility === "agent-only")
-    .map((input) => (input.text ?? "").trim())
-    .filter(Boolean);
-  // Share the available budget so one large chip cannot crowd out every other chip.
-  const blockLimit = Math.max(
-    0,
-    Math.floor(
-      (MAX_REQUEST_CONTEXT_LENGTH - mentionLabels.length - resolved.length) /
-        Math.max(1, resolved.length),
-    ),
-  );
-  return [mentionLabels, ...resolved.map((text) => text.slice(0, blockLimit))]
-    .filter(Boolean)
-    .join("\n");
-}
-
-function turnRequests(
-  events: readonly ThreadNamingEvent[],
-): Extract<ThreadNamingEvent, { type: "client/turn/requested" }>[] {
-  return events
-    .filter(
-      (event): event is Extract<ThreadNamingEvent, { type: "client/turn/requested" }> =>
-        event.type === "client/turn/requested",
-    )
-    .sort((left, right) => left.seq - right.seq);
-}
-
-function userRequests(
-  events: readonly ThreadNamingEvent[],
-): Extract<ThreadNamingEvent, { type: "client/turn/requested" }>[] {
-  return turnRequests(events).filter(
-    (event) => event.data.initiator === "user" && event.data.retryOfRequestId === undefined,
-  );
-}
-
-export function planThreadNaming({
-  automaticallyNameThreads,
-  events,
-  intent,
-  projectInstructions = "",
-  thread,
-}: PlanThreadNamingInput): ThreadNamingPlan {
-  if (intent.kind === "automatic" && !automaticallyNameThreads) {
-    return { kind: "skip", reason: "automatic-naming-disabled" };
-  }
-  if (thread.deletedAt !== null) return { kind: "skip", reason: "deleted-thread" };
-  if (thread.visibility === "hidden") return { kind: "skip", reason: "hidden-thread" };
-  if (thread.parentThreadId !== null) return { kind: "skip", reason: "child-thread" };
-  if (intent.kind === "automatic" && thread.archivedAt !== null) {
-    return { kind: "skip", reason: "archived-thread" };
-  }
-
-  const latestRequest =
-    intent.kind === "automatic" ? turnRequests(events).at(-1) : userRequests(events).at(-1);
-  if (latestRequest === undefined) return { kind: "skip", reason: "missing-user-prompt" };
-  if (intent.kind === "automatic") {
-    if (
-      latestRequest.data.initiator !== "user" ||
-      latestRequest.data.retryOfRequestId !== undefined
-    ) {
-      return { kind: "skip", reason: "latest-turn-not-user" };
-    }
-  }
-
-  const userPrompt = normalizeUserPrompt(latestRequest);
-  if (userPrompt === "") return { kind: "skip", reason: "missing-user-prompt" };
-  const requests = userRequests(events).filter((event) => event.seq <= latestRequest.seq);
-  const userPrompts = requests.map(normalizeUserPrompt);
-  const requestContexts = requests.map(normalizeRequestContext);
-  const allowKeep =
-    intent.kind === "automatic" && userPrompts.length > 1 && Boolean(thread.title?.trim());
-
-  return {
-    kind: "run",
-    allowKeep,
-    prompt: renderThreadNamingPrompt(userPrompt, projectInstructions, {
-      initialUserPrompt: userPrompts[0],
-      recentUserPrompts: userPrompts.slice(1, -1),
-      currentRequestContext: requestContexts.at(-1),
-      initialRequestContext: requestContexts[0],
-      recentRequestContexts: requestContexts.slice(1, -1),
-      currentTitle: thread.title,
-      allowKeep,
-    }),
-    writeGuard:
-      intent.kind === "automatic"
-        ? userPrompts.length === 1
-          ? { kind: "initial-title", expectedRequestSeq: latestRequest.seq }
-          : {
-              kind: "title-unchanged",
-              expectedTitle: thread.title,
-              expectedRequestSeq: latestRequest.seq,
-            }
-        : { kind: "replace-title" },
-  };
 }
 
 function normalizeGeneratedTitle(value: string): string {
@@ -270,20 +46,6 @@ function normalizeGeneratedTitle(value: string): string {
     .replace(/^(?:\s*(?:📝|🛠️?|🐛|🧪|📦|⚙️?|♻️?|🔎|🚀|☑️?))+/u, "")
     .trim()
     .replace(/\s+/gu, " ");
-}
-
-// A separator can introduce commentary; another task word cannot.
-const KEEP_TITLE_REPLY =
-  /^keep( (?:the )?(?:(?:current|existing) )?(?:thread )?title)?(?=[.!]?$|[.!:;,]?\s+[(—–-]|[.!:;]\s)/iu;
-
-export function isKeepTitleReply(value: string, allowProse = true): boolean {
-  const normalized = normalizeGeneratedTitle(value);
-  const candidates = [normalized, normalized.replace(/^[^:]+:\s*/u, "")];
-  return candidates.some((candidate) => {
-    const match = KEEP_TITLE_REPLY.exec(candidate.replace(/^(?:\[[^\]]*\]\s*)+/u, ""));
-    // In generation mode, prose can be a literal task name. Bare KEEP is reserved.
-    return match !== null && (allowProse || match[1] === undefined);
-  });
 }
 
 export function sanitizeGeneratedTitle(value: string): string | null {

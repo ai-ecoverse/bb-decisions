@@ -64,7 +64,7 @@ export function useBackgroundCommandAges(
       try {
         const { activeBackgroundCommands } = await sdk.threads.timeline({
           threadId,
-          summaryOnly: "true",
+          deferContent: true,
           segmentLimit: "1",
           signal: controller.signal,
         });

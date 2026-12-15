@@ -9,7 +9,7 @@
 
 **A thread list organized by who can act next.**
 
-![bb 0.47+](https://img.shields.io/badge/bb-0.47%2B-88C0D0?style=flat-square)
+![bb 0.51+](https://img.shields.io/badge/bb-0.51%2B-88C0D0?style=flat-square)
 ![any platform](https://img.shields.io/badge/platform-any-3FA266?style=flat-square)
 ![experimental slot](https://img.shields.io/badge/uses-experimental%20SDK%20slot-F1B467?style=flat-square)
 
@@ -26,7 +26,7 @@ the agent works. Every section shows the most recently updated thread first.
 
 You clear the list with two email verbs: **snooze** a thread until a wake time, or
 **settle** it when you are done. Settle archives the thread in bb, and bb's Undo toast
-brings it back. The Snoozed and Settled shelves collapse to one counted header each.
+brings it back. The Snoozed and Settled shelves collapse to one header each, named without a count.
 
 ## Install
 
@@ -59,30 +59,28 @@ reinstall.
 
 ## Requirements
 
-- bb 0.47.0+
+- bb 0.51.0+
 - Sidebar organization needs nothing else.
-- Thread naming needs an existing Codex login on bb's primary host.
 
 ## Usage
 
 Installing makes GTD Sidebar your sidebar. bb's **Automatic** choice picks an
 installed thread list over its own. If you pinned a list under **Settings →
-Appearance → Sidebar**, choose **GTD Sidebar (inbox)** there.
+Appearance → Sidebar thread list**, choose **GTD Sidebar (Inbox)** there.
 
-<picture><img src="docs/media/enable.png" alt="bb's Appearance settings with GTD Sidebar (inbox) chosen for Sidebar" width="100%" /></picture>
+<picture><img src="docs/media/enable.png" alt="bb's Appearance settings with GTD Sidebar (Inbox) chosen for Sidebar thread list" width="100%" /></picture>
 
 bb's own Thread list comes back the moment you pick it there or disable the
 plugin.
 
 ### Active and parked sections
 
-- **Pinned** — the user's explicit priority, kept in its own shelf above active work. A thread that asks you something, such as an Ask User Question card or an approval, also sits at the top of Pinned for as long as it asks, and goes back to its usual shelf once you answer. Hover any active row, a working one included, and click its pin, or use **Pin** in its menu. With the [Thread limit](../thread-limit/README.md) plugin installed, a pinned thread's turns are never held by the concurrency limit, though they still count toward it.
-- **Bots** — shown while the [Bots plugin](../bots) is enabled: each bot is a group of its conversations, which sit here instead of Next Action or Waiting. See [Bots](#bots).
-- **Next Action** — the agent turn is done, an interaction needs input, or the thread is otherwise quiet.
-- **Waiting** — foreground or background agent work is live, in the thread, any of its subthreads, or the hidden Review and Arena workers it launched. A family moves back to Next Action only when one of its threads asks you something. Background commands count for 30 minutes: once every command a quiet thread is running started longer ago than that, such as a dev server or a watcher, the thread moves to Next Action and can be snoozed, while its row still shows the command running.
+- **Pinned** — threads you pin and questions awaiting your input. Questions and approvals appear first until you answer. Hover any active row to pin or unpin it, even while the agent works.
+- **Next Action** — the agent turn is done or the thread is otherwise quiet.
+- **Waiting** — foreground or background agent work is live, in the thread, any of its subthreads, or the hidden Review and Arena workers it launched. A question in a subthread brings its family to Pinned. Background commands count for 30 minutes: once every command a quiet thread is running started longer ago than that, such as a dev server or a watcher, the thread moves to Next Action and can be snoozed, while its row still shows the command running.
 - **Snoozed** — hidden until the wake time you chose. A snoozed thread comes back early if it starts working or asks you something.
 
-Pinned follows bb's own pinned order — the same order the built-in sidebar
+Below questions, Pinned follows bb's own pinned order — the same order the built-in sidebar
 drags by — so a pin moved there lands in the same place here. Every other
 section orders threads by when they arrived on it, newest first, and a
 thread keeps its spot while it stays put: a turn starting, a read, a rename, or
@@ -93,45 +91,11 @@ moment it settled; expand Snoozed to see that order.
 An empty section disappears. A pending interaction stays in **Next Action** even if
 background work is also live, because the user can act now.
 
-### Bots
-
-Bots come from the separate [Bots plugin](../bots), which owns the bots, their
-private state, CLI (`bb bots`), agent tools, and the thread Info rows. While it
-is enabled, GTD Sidebar draws its bots on the Bots shelf; disable it and the
-shelf disappears, and its conversations return to their usual shelves.
-
-Hover the shelf header for **+** to create a bot. On a bot's header, **+** starts
-a conversation in the project it owns, or a projectless one; right-click it to
-start one in a project or a fresh worktree, edit the bot, manage its projects,
-hide it until its next activity, or move it up and down. Completed conversations
-fold behind the header's **Show N completed**; live workflow runs show as rows
-under the conversation that started them. A pinned, snoozed, or settled bot
-conversation stays on that shelf.
-
-GTD Sidebar stored bots itself before the split. It keeps those tables and hands
-them once to the Bots plugin through `retired_bots_export`, which refuses any
-other caller.
-
-### Visible machines
-
-The globe menu chooses which machines appear in the thread list. Check several
-machines without closing the menu, use **Only** to see one, or **All machines**
-to reset. The last visible machine stays checked. Choices persist across reloads
-and update other open windows and devices connected to the same bb.
-New machines appear by default; threads without a known machine stay visible.
-The menu lists only persistent machines bb still knows; deleted machines and
-disposable sandboxes stay out, and their threads remain visible.
-When the filter leaves exactly one machine visible, new threads opened from a
-project header preselect that machine.
-
 ### Project groups
 
 Once threads from two or more projects are in view, every shelf splits into
-project groups: a header naming the project, then that project's threads. A
-machine filter keeps these headers visible even when the visible machines have threads
-in only one project, so the repository context is not lost. Use **Settings → Plugins → GTD Sidebar → Group threads by project**
-to hide or restore project groups. The choice persists across reloads. The project selector stays available with
-repository grouping on or off, and toggling groups preserves the selected project. The
+project groups: a header naming the project, then that project's threads. Use **Settings → Plugins → GTD Sidebar → Group threads by project**
+to hide or restore project groups. The choice persists across reloads. The
 header folds the group; a folded header shows `needs-you / total` while
 something inside asks for you, and the total alone otherwise. The header's
 **+** opens the project's new-thread screen. It appears on hover or keyboard
@@ -157,8 +121,7 @@ lead with a globe in their machine's colour instead.
 
 One line: the title in bold when unread, activity counts, and a status slot. The status slot shows what the thread needs — failed, waiting on you,
 working, or finished while you were away — and its age (`now`, `7m`, `3d`) when it
-needs nothing. Hovering swaps that slot for the park buttons. Resting on a row
-shows its project, branch, machine, and agent.
+needs nothing. Hovering swaps that slot for the park buttons.
 
 Other plugins' row badges, such as GitHub PR Status's pull request number, sit
 under the title as chips. They show while bb's Thread row metadata experiment is
@@ -172,7 +135,10 @@ never hidden.
 
 ### Snoozing
 
-The hover button snoozes until **09:00 tomorrow**. Snoozing a parent also
+The hover button starts at **09:00 tomorrow**. Repeated snoozes without new activity
+extend the wait up to 30 days. For projects active only on weekdays, a weekend wake
+moves to Monday. The menu’s **Snooze until tomorrow** always uses tomorrow at 09:00.
+Snoozing a parent also
 snoozes its children and deeper descendants until the same time. They stay
 nested under the parent on the Snoozed shelf. Waking the parent wakes the
 family together. A family with live work or a pending interaction cannot be
@@ -208,8 +174,7 @@ stays in bb's archive.
 A child sits under its parent with a disclosure chevron. Families start collapsed,
 including existing families the first time this default is applied;
 expanding or collapsing one saves that choice across reloads. The opened families
-live in this plugin's `expandedThreads` preference (`bb gtd-sidebar prefs get
-expandedThreads`), so a fold survives a reload and shows in every open window at
+live in this plugin's `expandedThreads` store, so a fold survives a reload and shows in every open window at
 once. Folds no longer follow bb's built-in Thread list. Folded project groups stay
 session state.
 
@@ -226,30 +191,24 @@ Desktop only.
 
 ### Thread names
 
-With **Automatically name threads** enabled, a root thread gets a GTD-generated name on its first user prompt, replacing any
-initial title supplied by BB. First-request inference can only generate a new
-title, never keep BB's title. Later prompts keep the existing title unless you clearly start completely different work. Follow-ups,
-corrections, tests, debugging, screenshots, commits, and shipping for the same
-task keep its title. When the task change is uncertain, the title stays unchanged.
-Queued prompts are checked when dispatched. New threads wait for their workspace
-to be ready so the first title includes project naming rules. Agent replies and turn completion do
-not trigger naming. New titles are plain text with no activity emoji. Prefixes
-and other project formatting come only from your naming rules. Existing titles
-are preserved exactly when the decision is to keep them.
-
-The plugin sends a tool-free prompt to GPT-6-Luna with reasoning disabled and
-reads a plain-text reply: the complete title, or `KEEP`. The first request, an
-untitled thread, and explicit regeneration use a generation prompt that can only
-rename. Later requests use a review prompt that sees the current title and may
-keep it, and a keep decision does not write to the thread. Both prompts carry the
-latest request, the original request, up to three recent requests, and your
-project naming rules. A timeout, rate limit, outage, or unreadable reply retries once with
-GPT-5.6-Luna, the same models and order as bb's built-in Codex AI service. Each
-attempt has a five-second deadline. Logs record timing, never the prompt.
+With **Let agents name threads** enabled, each root thread's agent names the
+thread itself. Its instructions tell it to run
+`bb gtd-sidebar rename --title "<title>"` once it understands the first request,
+and again only when the work clearly changes direction, never for follow-ups,
+fixes, tests, or shipping on the same task. The instructions carry the title
+rules and your project naming rules, so a rename is one command with no lookups.
+The command prints the old and new titles. A session that started before the
+project rules loaded gets them in the command's output and follows them in its
+next rename. A thread renaming itself with no turn
+running, or a second time for one request, keeps its title: the command exits
+0 with a short note, so a background agent in the same provider process, such
+as Codex memory consolidation, cannot retitle it. Sessions already
+running pick up the instructions when bb next starts them. GTD makes no model
+call of its own to name a thread.
 
 bb also titles a new thread through **Settings → AI services → Thread titles**,
-and that title names a new worktree's branch. GTD naming then replaces the
-thread's title with one that follows your project rules. Setting bb's thread
+and that title names a new worktree's branch. The thread's agent then replaces
+it with one that follows your project rules. Setting bb's thread
 titles to Off saves that first request, but new branches are then named after
 the start of the prompt.
 
@@ -268,24 +227,40 @@ The plugin reads the file from the active workspace on every naming request and
 injects up to 500 characters of whole lines. The setup skill keeps the entire file
 within that budget. An empty or non-UTF-8 file uses default instructions.
 
-To replace a title by hand, run `bb gtd-sidebar rename [<threadId>]`. The command
-uses the current thread when you omit the id. Explicit regeneration can replace a title even when
-the task has not changed.
+To set a title by hand, run `bb gtd-sidebar rename <threadId> --title "<title>"`
+from a terminal, or rename the row in the sidebar. Run from inside a thread, the
+command defaults to that thread and follows the same once-per-request rule as the
+agent's renames.
 
 ### The rest
 
-- A project scope picker — the one control the plugin adds.
 - Right-click a row for Settle and Snooze first, followed by every action in bb's own
   thread menu: split, copy link, pin, read/unread, section moves, rename, delete, and
   the actions other plugins add, such as per-thread notifications. Settle replaces
   Archive. Settling a thread with subthreads waits for bb's confirmation before moving on.
-- Rename a thread in place: choose Rename, or double-click its title. Enter saves,
+- Rename a thread in place: choose Rename from its right-click menu (or Shift+F10).
+  Clicking a row, even twice, only opens it. Enter saves,
   Escape cancels, and a failed save keeps your text for another try.
   Moving to a section also unpins the thread, as in bb's normal sidebar.
-- On a phone, hold a row for half a second (iOS's own long-press timing) for the same
-  menu, drawn as an iOS-style frosted sheet. A choice list, such as notification
-  levels, opens in place with Back. Menu taps can play a haptic on iOS when enabled
-  in settings.
+- On a phone, swipe a thread row **rightward** to reveal **Archive**, **Pin / Unpin**, and
+  **Read / Unread** (full rightward swipe runs the primary action: Archive, or Pin / Unpin on
+  long-lived Captains). Leftward swipes on closed rows are never claimed so bb's sidebar drawer
+  can be swiped closed from any row.
+- Returning bb's mobile app to the foreground refreshes GTD Sidebar's own queries
+  (snooze/lifecycle state, thread folds, Captain roster/attention counts, and hidden worker
+  activity). bb's `experimental_useSidebarThreads` hook exposes no client refetch API, so bb's
+  core thread roster syncs over bb's own realtime connection. The list has no pull-to-refresh:
+  a downward drag at its top only overscrolls.
+- On a phone, hold a row for a moment (iOS's Fast Haptic Touch timing) for the full action
+  menu, drawn as an iOS-style frosted sheet beside the lifted row: below a row in the
+  top half of the screen, above one in the bottom half. Hold a project group header on a coarse
+  touch screen for its bottom sheet (**New thread**, **Move up**, **Move down**); right-click
+  and `Shift+F10` keep the desktop context menu on fine pointers, including narrow desktop
+  windows. A choice list, such as notification levels, opens in place with Back. In bb's mobile
+  app (iOS and Android), long-pressing a row plays a light impact haptic, and swipe threshold
+  crossings and menu-item taps play a selection haptic when enabled in
+  settings. Haptics run only inside bb's mobile app (no iOS Safari switch overlay or Android
+  browser `navigator.vibrate` fallback). On a tablet the same hold opens the desktop menu.
 - Drag a card to a split pane, or Cmd/Ctrl-click to open one.
 - Drag a card onto another to nest it, or onto a project header to un-nest it.
 - Drag a project group header onto another group to reorder the project in bb.
@@ -301,26 +276,25 @@ these preferences on the server and updates open clients when they change.
 
 Core means available while GTD Sidebar is your sidebar. Core actions run
 only when you use them, apart from reads and clocks needed to keep the inbox
-accurate. Normal inbox behavior does not invoke an AI model or poll external
-services. The explicit naming command below is a separate user-requested inference.
+accurate. GTD Sidebar never invokes an AI model or polls external services.
 
-| Core sidebar feature    | What it does                                                                                                                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Action shelves          | Pinned, Next Action, Waiting, Snoozed, and the last 24 hours of Settled. Running work and pending interactions stay visible.                                                               |
-| Repository groups       | Group shelves by BB repository, keep repository context under machine filters, toggle groups from plugin settings, fold groups, create a thread from a group, and reorder groups.          |
-| Thread families         | Fold using BB's shared preference. Desktop drag or keyboard drag nests/un-nests threads using BB's parent relation.                                                                        |
-| Thread actions          | Pin, snooze until tomorrow at 09:00, settle/archive with native Undo, restore, delete, and insert a thread reference into the composer.                                                    |
-| Navigation              | Row click, search, repository scope and persistent machine visibility pickers, Cmd/Ctrl-click split-open, and drag-to-split. Preserve BB/Vimium thread shortcut anchors.                   |
-| Status and details      | Unread titles, activity indicators/counts, time, native branch and PR information, provider tooltips, machine globe/color and host identity. These make thread state and location visible. |
-| Row layout              | Every thread takes one line; project, branch and agent show in its hover details. On mobile, long-press opens the action sheet without requiring haptics.                                  |
-| Explicit naming command | `bb gtd-sidebar rename [<threadId>]` is an explicit request for Codex title inference even with automatic naming off.                                                                      |
+| Core sidebar feature | What it does                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Action shelves       | Pinned, Next Action, Waiting, Snoozed, and the last 24 hours of Settled. Running work and pending interactions stay visible.                     |
+| Repository groups    | Group shelves by BB repository, toggle groups from plugin settings, fold groups, create a thread from a group, and reorder groups.               |
+| Thread families      | Fold using BB's shared preference. Desktop drag or keyboard drag nests/un-nests threads using BB's parent relation.                              |
+| Thread actions       | Pin, adaptive snooze, settle/archive with native Undo, restore, delete, and insert a thread reference into the composer.                         |
+| Navigation           | Row click, search, Cmd/Ctrl-click split-open, and drag-to-split. Preserve BB/Vimium thread shortcut anchors.                                     |
+| Status and details   | Unread titles, activity indicators/counts, time, PR badges, machine globe/color and host identity. These make thread state and location visible. |
+| Row layout           | Every thread takes one line. On mobile, long-press opens the action sheet without requiring haptics.                                             |
+| Rename command       | `bb gtd-sidebar rename [<threadId>] --title "<title>"` sets the title you pass, with automatic naming on or off.                                 |
 
-| Optional setting (key)                                  | Default | Effect when enabled                                                                                                                                                                                            |
-| ------------------------------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Group threads by project (`groupThreadsByProject`)      | On      | Organize each shelf into project groups. Turning it off keeps project and machine filters available.                                                                                                           |
-| Enable mobile haptics (`mobileHaptics`)                 | Off     | Attach iOS tactile menu-tap switches. Turning off removes those switches, including from an open menu.                                                                                                         |
-| Show GitButler branches (`gitButlerBranches`)           | Off     | Periodically read GitButler branches on primary checkouts through the host CLI. Off stops refreshes and server host reads, restoring BB's native labels.                                                       |
-| Automatically name threads (`automaticallyNameThreads`) | Off     | Infer titles on user requests through the existing Codex login. Sends request context and naming rules. Off skips automatic context reads/inference and prevents an in-flight result from renaming the thread. |
+| Optional setting (key)                               | Default | Effect when enabled                                                                                                                                                                         |
+| ---------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Group threads by project (`groupThreadsByProject`)   | On      | Organize each shelf into project groups.                                                                                                                                                    |
+| Let threads snooze themselves (`agentSelfSnooze`)    | Off     | Allow an agent to resume when its timer expires or a watched pull request changes.                                                                                                          |
+| Enable mobile haptics (`mobileHaptics`)              | Off     | Play a native selection haptic on long-press sheet item taps in bb's mobile app (iOS and Android).                                                                                          |
+| Let agents name threads (`automaticallyNameThreads`) | Off     | Give each root thread's agent instructions to title it on the first request and rename it when the work changes direction, with your project naming rules inlined. Off leaves titles to bb. |
 
 | Supporting preference            | Default           | Purpose                                                                                                   |
 | -------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------- |
@@ -332,10 +306,11 @@ services. The explicit naming command below is a separate user-requested inferen
   for automatic naming. We retain the original keys and use SDK effective
   values. We do not infer consent from a token or existing data.
 - Previously implicit defaults for automatic naming become **off**.
-  GitButler branch lookups and haptics now require an explicit opt-in.
+  Mobile haptics also require an explicit opt-in.
   No migration writes `true` on an existing or new installation.
-- Thread rows are always one line. The former `compactThreads` and
-  `showProviderIcon` settings are gone, and saved values for them are ignored.
+- Thread rows are always one line with no hover tooltip card. The former
+  `compactThreads` and `showProviderIcon` settings are
+  gone, and saved values for them are ignored.
 - Cursor Projects coordination has been removed. Existing native threads appear
   in the ordinary inbox. Legacy project data is retained but unused, and project
   subscription polling and delivery no longer run.
@@ -345,7 +320,7 @@ services. The explicit naming command below is a separate user-requested inferen
 ## Troubleshooting
 
 **My sidebar looks the same after installing.** An earlier choice in Settings →
-Appearance → Sidebar outranks Automatic. Choose GTD Sidebar (inbox) or Automatic
+Appearance → Sidebar thread list outranks Automatic. Choose GTD Sidebar (Inbox) or Automatic
 there. Another installed thread list can also win Automatic; pick one explicitly.
 
 **A snoozed thread came back early.** That is the design: a snoozed thread wakes when
@@ -363,15 +338,16 @@ plugin by its id, so the renamed plugin installs as a separate one: install
 `gtd-sidebar`, then uninstall `t3sidebar`. Snoozes do not carry over — they live in
 the old plugin's database and go with it.
 
-|          |                                                                                                                                                                                |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Upstream | [`get-bb/bb` → `examples/plugins/t3sidebar`](https://github.com/get-bb/bb/tree/f13c2d35f96540012b305f3b555839b30e1b6163/examples/plugins/t3sidebar)                            |
-| Commit   | `f13c2d35f96540012b305f3b555839b30e1b6163` (2026-08-07)                                                                                                                        |
-| Status   | Upstream removed the example in `9d0b8a9d5` (2026-08-20, #2143). Its last four commits only renamed the SDK package and raised the engines floor, both already reflected here. |
+|          |                                                                                                                                                                                                                                                                                                                                |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Upstream | [`get-bb/bb` → `examples/plugins/t3sidebar`](https://github.com/get-bb/bb/tree/f13c2d35f96540012b305f3b555839b30e1b6163/examples/plugins/t3sidebar)                                                                                                                                                                            |
+| Commit   | `f13c2d35f96540012b305f3b555839b30e1b6163` (2026-08-07)                                                                                                                                                                                                                                                                        |
+| Status   | Upstream removed the example in `9d0b8a9d5` (2026-08-20, #2143). Its last four commits are already reflected here: `96ffc38a7`, `5db62c817` and `4e07269cc` raised the engines floor and renamed the SDK package; `564090dfb` (#1708) added `experimental_Original` to the list props, which this plugin's test fixtures pass. |
 
 Thread naming adapts the lifecycle design from
 [`suiramdev/bb-plugin-thread-namer`](https://github.com/suiramdev/bb-plugin-thread-namer)
-at commit `023d1229db020330a940e4bff060e23bd4b278d8`.
+at commit `023d1229db020330a940e4bff060e23bd4b278d8`, still its latest commit on
+2026-12-06.
 
 The in-place rename editor, and the compact-viewport hooks it reads, are ported
 from bb's forkable built-in Thread list (`plugins/thread-list`) and its component
@@ -379,13 +355,19 @@ registry at `desktop-v0.44.0` (`0baa605b32a00619c1d7e3f32be6553ebcf8244a`). GTD
 Sidebar is not a fork of that plugin: its t3sidebar lineage has no upstream to merge
 from, so features are ported one at a time.
 
-The Bots shelf bundles the Bots plugin's client, forked from Tobi Lütke's
-[`tobi/bb-bots-sidebar`](https://github.com/tobi/bb-bots-sidebar) at `v1.1.0`.
-That repository publishes no license, so the fork is for personal use until it
-has one; see the Bots plugin's notices.
+Rename sync, each upstream change from `desktop-v0.44.0` to `main`:
 
-Provider icons are bb's own artwork, drawn through `experimental_ProviderIcon`
-in one muted tint rather than in brand color — by design.
+- **Synced to** `desktop-v0.51.0` (`2f766f523f448b2e2167a5cf8370448e1ab93406`, 2026-12-02). `main` at `400594e4b85e` (2026-12-06) changes only an upstream test after it (`b007ffd18`).
+- **Ported:** `b91c67ff5` (#7793), the IME guard on Enter and Escape.
+- **Already had:**
+  - `1fbc83a2b` (#6546): the rename session is an external store, so typing redraws only the editor.
+  - `b02281f0f` (#5042) and `b6743a36b` (#6364): no double-click rename on touch. GTD has no double-click rename at all.
+- **Skipped:**
+  - `b02281f0f` (#5042), `c7a10f237` (#6119) and `6794581f6` (#6763): rename in a dialog on a compact viewport or coarse pointer. GTD has no rename dialog. On a phone, the long-press sheet has no Rename. On a wide touch screen, the long-press opens the desktop menu, and its Rename focuses the inline editor only after the menu closes, so iOS may not raise the keyboard. That gap is open.
+  - `2f004d573` (#5275): the move into `packages/shared-ui` (`inline-rename`, `inline-rename-editor`), structure only.
+  - The editor's `fitContent` option (the thread header's), the pending-save shimmer (GTD dims the input), and the section, machine, clear and length-limit paths (GTD renames threads only).
+  - `b007ffd18` (#8910): deletes upstream rename tests, with no source change.
+- **Not shipped any more:** the Codex transport, removed from this plugin in `449a43891`. Its nine upstream commits since `desktop-v0.44.0` are skipped for that reason: `3f28c07f2`, `f59402885`, `3ffe70dbc`, `f526a8b9b`, `dbb247c60`, `0113f78e9`, `ac2829b9a`, `343b5e832`, `d9bcc98ca`.
 
 ## Develop from source
 

@@ -3,7 +3,6 @@
 // lives apart from the backend's handlers and storage.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import type { MachineVisibilityChange } from "./machine-visibility.ts";
 
 /**
  * Tags on the backend's cached reads. A write invalidates its tag in every
@@ -13,21 +12,9 @@ import type { MachineVisibilityChange } from "./machine-visibility.ts";
 export const GTD_TAGS = {
   lifecycle: "lifecycle",
   collapsed: "collapsed",
-  machines: "machines",
-  naming: "naming",
+  automation: "automation",
 } as const;
 
-const machineId = z.string().min(1);
-export const machineVisibilityChangeSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("all") }),
-  z.object({
-    kind: z.literal("set"),
-    machineId,
-    visible: z.boolean(),
-    machineIds: z.array(machineId).min(1),
-  }),
-  z.object({ kind: z.literal("only"), machineId, machineIds: z.array(machineId).min(1) }),
-]) satisfies z.ZodType<MachineVisibilityChange>;
 const threadIdSchema = z.object({ threadId: z.string().trim().min(1) });
 const lifecycleRowsSchema = z.array(
   z.object({
@@ -36,29 +23,14 @@ const lifecycleRowsSchema = z.array(
     snoozedAt: z.number(),
   }),
 );
-const lifecycleWriteSchema = z.object({ ok: z.boolean(), rows: lifecycleRowsSchema });
+const lifecycleWriteSchema = z.object({
+  ok: z.boolean(),
+  /** Why a write was refused; set only with `ok: false`. */
+  reason: z.string().optional(),
+  rows: lifecycleRowsSchema,
+});
 
 export const gtdSidebarRpcContract = defineRpcContract({
-  // Saving the hidden machines rather than the shown ones lets a machine bb
-  // adds later show.
-  listMachineVisibility: {
-    experimental_description: "Machines hidden from the thread list, as host IDs.",
-    input: z.object({}),
-    output: z.object({ hiddenMachineIds: z.array(z.string()) }),
-    tags: () => [GTD_TAGS.machines],
-  },
-  changeMachineVisibility: {
-    experimental_description:
-      "Show or hide one machine's threads, show only one machine, or show every machine.",
-    input: machineVisibilityChangeSchema,
-    output: z.object({ hiddenMachineIds: z.array(z.string()) }),
-  },
-  listNamingThreads: {
-    experimental_description: "Threads whose title the plugin is currently generating.",
-    input: z.object({}),
-    output: z.array(z.string()),
-    tags: () => [GTD_TAGS.naming],
-  },
   listEnvironmentBranches: {
     experimental_description:
       "GitButler branch labels for plain (non-worktree) checkouts, when the setting is on.",
@@ -107,64 +79,6 @@ export const gtdSidebarRpcContract = defineRpcContract({
     }),
     tags: () => [GTD_TAGS.lifecycle],
   },
-  // The settled shelf's own rows. bb's sidebar view is built from queries
-  // pinned to `archived: false`, so a settled — and therefore archived —
-  // thread never reaches the frontend through the host. It comes through here
-  // instead, and only for the last day: see `SETTLED_WINDOW_MS`. Fields are
-  // deliberately loose (`status`, `originKind` as plain strings) so a new bb
-  // value degrades in the mapper rather than failing output validation and
-  // blanking the shelf.
-  listSettledThreads: {
-    input: z.object({}),
-    output: z.object({
-      threads: z.array(
-        z.object({
-          id: z.string(),
-          settledAt: z.number(),
-          projectId: z.string(),
-          title: z.string().nullable(),
-          titleFallback: z.string().nullable(),
-          parentThreadId: z.string().nullable(),
-          sectionId: z.string().nullable(),
-          originKind: z.string().nullable(),
-          originPluginId: z.string().nullable(),
-          providerId: z.string(),
-          status: z.string(),
-          hasPendingInteraction: z.boolean(),
-          isPinned: z.boolean(),
-          activity: z.object({
-            workflows: z.number(),
-            backgroundAgents: z.number(),
-            backgroundCommands: z.number(),
-            planMode: z.number(),
-          }),
-          createdAt: z.number(),
-          updatedAt: z.number(),
-          lastReadAt: z.number().nullable(),
-          latestAttentionAt: z.number(),
-        }),
-      ),
-    }),
-  },
-  listPinnedOrder: {
-    input: z.object({}),
-    output: z.object({
-      pins: z.array(
-        z.object({
-          threadId: z.string(),
-          pinSortKey: z.string().nullable(),
-        }),
-      ),
-    }),
-  },
-  settle: {
-    input: threadIdSchema,
-    output: z.object({ ok: z.boolean() }),
-  },
-  unsettle: {
-    input: threadIdSchema,
-    output: z.object({ ok: z.boolean() }),
-  },
   /** Family folds, kept in the `expandedThreads` preference: families start folded. */
   listCollapsedThreads: {
     experimental_description: "List which of the given thread families are folded.",
@@ -176,6 +90,13 @@ export const gtdSidebarRpcContract = defineRpcContract({
     experimental_description: "Fold or unfold one thread family.",
     input: z.object({ threadId: z.string().trim().min(1), collapsed: z.boolean() }),
     output: z.object({ expandedThreadIds: z.array(z.string()) }),
+  },
+  /** Threads the user shelved on Automation, kept in plugin KV. */
+  listAutomationThreads: {
+    experimental_description: "List the threads shelved on Automation.",
+    input: z.object({}),
+    output: z.object({ threadIds: z.array(z.string()) }),
+    tags: () => [GTD_TAGS.automation],
   },
   snooze: {
     experimental_description: "Park a thread and its family until an absolute wake time.",
@@ -300,16 +221,5 @@ export const gtdSidebarRpcContract = defineRpcContract({
         error: z.string().nullable(),
       })
       .strict(),
-  },
-  reorderProject: {
-    input: z.object({
-      projectId: z.string().trim().min(1),
-      previousProjectId: z.string().nullable(),
-      nextProjectId: z.string().nullable(),
-    }),
-    output: z.discriminatedUnion("ok", [
-      z.object({ ok: z.literal(true), projectIds: z.array(z.string()) }),
-      z.object({ ok: z.literal(false) }),
-    ]),
   },
 });

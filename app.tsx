@@ -1,18 +1,23 @@
 // @smsunarto/bb-plugin-gtd-sidebar — an action-oriented replacement for bb's
 // sidebar thread list, and a reference for `app.slots.experimental_threadList`.
-// While the Bots plugin is enabled, its bots get a shelf above Next Action.
 //
 // Active threads are grouped by who acts next. Every section orders by when
 // each thread arrived on it, most recent first.
 import { definePluginApp } from "@get-bb/plugin-sdk/app";
 import "./app.css";
-import "./naming.css";
-import "./bot-shelf.css";
-import "@smsunarto/bb-plugin-bots/bots.css";
-import { registerBotShelfActions } from "@smsunarto/bb-plugin-bots/shelf";
 import { ThreadInbox } from "./components/inbox/thread-inbox";
 import { GithubWebhookSettings } from "./components/github-webhook-settings";
-import { archiveThread, hasSidebarActions } from "./lib/sidebar-actions-bridge";
+
+import { mountNewThreadFabStyle } from "./components/inbox/new-thread-fab-style";
+import { LinearRail } from "./components/nav/linear-rail";
+import { RailHeader } from "./components/nav/rail-header";
+import { CapyNavigation } from "./components/nav/capy-navigation";
+import { archiveThread, canSettleThread } from "./lib/sidebar-actions-bridge";
+import { newThreadHeaderAction, settleHeaderAction } from "./lib/header-actions";
+import { disposeCaptainAvailability } from "./hooks/use-captain";
+import { cancelComposeKeyboardHandoff } from "./lib/compose-keyboard";
+import { mountPhoneDrawer } from "./lib/phone-drawer";
+import { mountPhoneDrawerStyle } from "./lib/phone-drawer-style";
 
 export default definePluginApp((app) => {
   // Versions up to 0.4.x cached the shelves and provider marks in web storage,
@@ -27,17 +32,44 @@ export default definePluginApp((app) => {
 
   app.slots.experimental_threadList({
     id: "inbox",
-    title: "GTD Sidebar (inbox)",
-    description: "Next Action and Waiting, with the newest arrivals first, and Bots when enabled.",
+    title: "GTD Sidebar (Inbox)",
+    description: "Next Action and Waiting, with the newest arrivals first.",
     component: ThreadInbox,
   });
 
-  registerBotShelfActions(app);
+  // Automatic chooses the first third-party provider. Keep explicit Capy picks intact.
+  app.slots.experimental_sidebarNavigation({
+    id: "linear-rail",
+    title: "GTD Sidebar (Linear Rail)",
+    placement: "rail",
+    component: LinearRail,
+    headerComponent: RailHeader,
+  });
 
-  app.slots.commandPaletteAction({
+  app.slots.experimental_sidebarNavigation({
+    id: "capy-list",
+    title: "GTD Sidebar (Capy List)",
+    description: "Capy-style rows above the thread list, Search included.",
+    placement: "list",
+    component: CapyNavigation,
+  });
+
+  // On a phone, New thread and Settle are rows of the open thread's "…" menu.
+  app.slots.experimental_threadAction(newThreadHeaderAction);
+  app.slots.experimental_threadAction(settleHeaderAction);
+
+  // On a phone the thread list floats a New thread pill in place of bb's
+  // New thread navigation row.
+  app.contentScripts.register({
+    id: "new-thread-fab-style",
+    mount: ({ signal }) => mountNewThreadFabStyle(document, signal),
+  });
+
+  app.commands.register({
     id: "settle-thread",
     title: "GTD Sidebar: settle thread",
-    isAvailable: ({ threadId }) => threadId !== null && hasSidebarActions(),
+    // Hidden on a thread that stays open, such as a Captain (lib/long-lived).
+    isAvailable: ({ threadId }) => threadId !== null && canSettleThread(threadId),
     run: ({ threadId }) => {
       if (threadId !== null) archiveThread(threadId);
     },
@@ -48,5 +80,26 @@ export default definePluginApp((app) => {
     title: "GitHub webhooks",
     description: "Realtime PR badges through a webhook-only Cloudflare tunnel.",
     component: GithubWebhookSettings,
+  });
+
+  // The phone drawer dismisses the keyboard as it opens and plays a light
+  // haptic once fully open.
+  app.contentScripts.register({
+    id: "phone-drawer",
+    mount: ({ signal }) => {
+      const disposeEffects = mountPhoneDrawer(document, signal);
+      const disposeStyle = mountPhoneDrawerStyle(document, signal);
+      return () => {
+        cancelComposeKeyboardHandoff(document);
+        disposeEffects();
+        disposeStyle();
+      };
+    },
+  });
+
+  // Unsubscribe Captain availability listeners when this bundle swaps or disables.
+  app.contentScripts.register({
+    id: "captain-availability",
+    mount: () => disposeCaptainAvailability,
   });
 });

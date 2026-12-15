@@ -1,18 +1,22 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk";
 import { activeSectionFor, effectiveParentThreadId } from "./inbox.ts";
+import { isLongLivedThread } from "./long-lived.ts";
 
 export type InboxLifecycle = "active" | "snoozed" | "settled";
 export type InboxShelf =
   | "pinned"
-  | "bots"
+  | "captains"
   | "nextAction"
   | "waiting"
   | "slopcop"
+  | "automation"
   | "snoozed"
   | "settled";
 
 /** The plugin id bb stamps on threads SlopCop dispatches for its GitHub rules. */
 const SLOPCOP_PLUGIN_ID = "slopcop";
+const NO_CAPTAINS: ReadonlySet<string> = new Set();
+const NO_AUTOMATIONS: ReadonlySet<string> = new Set();
 
 export interface InboxThreadNode {
   thread: PluginSidebarThread;
@@ -29,8 +33,6 @@ export interface InboxThreadNode {
   pinOrderKey: string | null;
   statusThread: PluginSidebarThread;
   hasUnread: boolean;
-  matchesSearch: boolean;
-  matchesTitle: boolean;
 }
 
 export interface VisibleInboxRow {
@@ -38,7 +40,6 @@ export interface VisibleInboxRow {
   depth: number;
   parentId: string | null;
   parentProjectId: string | null;
-  parentTitle: string | null;
   expanded: boolean;
   guides: string;
   lastChild: boolean;
@@ -47,7 +48,7 @@ export interface VisibleInboxRow {
 }
 
 function statusPriority(thread: PluginSidebarThread): number {
-  if (thread.hasPendingInteraction || thread.indicator === "waiting-for-input") return 5;
+  if (asksUser(thread)) return 5;
   if (thread.indicator === "unread-error") return 4;
   if (
     thread.queuedWork === "waiting" ||
@@ -65,8 +66,13 @@ export function asksUser(thread: PluginSidebarThread): boolean {
   return thread.hasPendingInteraction || thread.indicator === "waiting-for-input";
 }
 
-function ownShelf(thread: PluginSidebarThread, lifecycle: InboxLifecycle): InboxShelf {
+function ownShelf(
+  thread: PluginSidebarThread,
+  lifecycle: InboxLifecycle,
+  captainIds: ReadonlySet<string>,
+): InboxShelf {
   if (lifecycle !== "active") return lifecycle;
+  if (captainIds.has(thread.id)) return "captains";
   if (thread.isPinned || asksUser(thread)) return "pinned";
   return activeSectionFor(thread) === "next-action" ? "nextAction" : "waiting";
 }
@@ -116,14 +122,18 @@ export interface InboxSort {
   snoozedAtFor?: (thread: PluginSidebarThread) => number | null;
   /** Clock for stamping shelf moves this build observes. */
   now?: number;
-  /** The bot a thread belongs to, if any; its active family moves to Bots. */
-  botOf?: (threadId: string) => string | null;
+  /** Live Captain thread ids from the Captain plugin; empty when Captain is absent. */
+  captainIds?: ReadonlySet<string>;
+  /** Thread ids the user shelved on Automation (`bb gtd-sidebar shelve`). */
+  automationIds?: ReadonlySet<string>;
 }
 
 interface ResolvedSort {
   arrivals: ShelfArrivals;
   snoozedAtFor(thread: PluginSidebarThread): number | null;
   now: number;
+  captainIds: ReadonlySet<string>;
+  automationIds: ReadonlySet<string>;
 }
 
 /**
@@ -148,7 +158,9 @@ function shelfEnteredAt(
         : null;
   const seed =
     exact ??
-    (shelf === "nextAction" || shelf === "pinned" ? thread.latestAttentionAt : thread.updatedAt);
+    (shelf === "nextAction" || shelf === "pinned" || shelf === "captains"
+      ? thread.latestAttentionAt
+      : thread.updatedAt);
   // Track parked shelves too, so leaving one restamps the next arrival.
   const tracked = sort.arrivals.enteredAt(thread.id, shelf, seed, sort.now);
   return exact ?? tracked;
@@ -157,12 +169,10 @@ function shelfEnteredAt(
 function createInboxNode(
   thread: PluginSidebarThread,
   lifecycleFor: (thread: PluginSidebarThread) => InboxLifecycle,
-  normalizedQuery: string,
   sort: ResolvedSort,
 ): InboxThreadNode {
   const lifecycle = thread.isArchived ? "settled" : lifecycleFor(thread);
-  const shelf = ownShelf(thread, lifecycle);
-  const matchesTitle = thread.displayTitle.toLowerCase().includes(normalizedQuery);
+  const shelf = ownShelf(thread, lifecycle, sort.captainIds);
   return {
     thread,
     lifecycle,
@@ -173,28 +183,27 @@ function createInboxNode(
     pinOrderKey: thread.isPinned ? thread.pinSortKey : null,
     statusThread: thread,
     hasUnread: thread.isUnread,
-    matchesSearch: matchesTitle,
-    matchesTitle,
   };
 }
 
 /**
  * Each node's displayed parent. A child shows under its parent only when both
- * share a lifecycle and a bot, so moving a child to another bot (or to none)
- * moves its row too; the threads themselves stay linked in bb.
+ * share a lifecycle; the threads themselves stay linked in bb. A Captain
+ * thread is always a root on the Captains shelf, never buried under another
+ * thread.
  */
 function linkedParentIds(
   nodes: ReadonlyMap<string, InboxThreadNode>,
-  botOf: (threadId: string) => string | null,
+  captainIds: ReadonlySet<string>,
 ): Map<string, string> {
   const parents = new Map<string, string>();
   for (const node of nodes.values()) {
+    if (node.lifecycle === "active" && captainIds.has(node.thread.id)) continue;
     const parentId = effectiveParentThreadId(node.thread);
     if (
       parentId &&
       parentId !== node.thread.id &&
-      nodes.get(parentId)?.lifecycle === node.lifecycle &&
-      botOf(parentId) === botOf(node.thread.id)
+      nodes.get(parentId)?.lifecycle === node.lifecycle
     ) {
       parents.set(node.thread.id, parentId);
     }
@@ -230,8 +239,12 @@ function aggregateFamilies(roots: readonly InboxThreadNode[]): void {
   for (let index = preorder.length - 1; index >= 0; index--) {
     const node = preorder[index]!;
     for (const child of node.children) {
-      node.matchesSearch ||= child.matchesSearch;
-      node.hasUnread ||= child.hasUnread;
+      // Long-lived threads (Captains) coordinate crew that report back to them
+      // rather than directly to the user; a crew thread left unread by a
+      // recovered error (e.g. host restart) must not pin a permanent dot on
+      // the Captain row. Live status (working, waiting-for-input) still rolls
+      // up via `statusThread`.
+      if (!isLongLivedThread(node.thread)) node.hasUnread ||= child.hasUnread;
       if (statusPriority(child.statusThread) > statusPriority(node.statusThread))
         node.statusThread = child.statusThread;
     }
@@ -247,43 +260,22 @@ function aggregateFamilies(roots: readonly InboxThreadNode[]): void {
 }
 
 /**
- * SlopCop's automated reviews and triages share one shelf, apart from the
- * user's own work, whether they run or rest. Only the family's root decides:
- * a SlopCop thread nested under the user's work still counts toward that
- * family like any child. A raised hand stays in Next Action, where a folded
- * shelf cannot hide it.
+ * SlopCop's automated reviews and triages share one shelf, and the threads the
+ * user shelved on Automation share another, apart from the user's own work,
+ * whether they run or rest. Only the family's root decides: a SlopCop thread
+ * nested under the user's work still counts toward that family like any
+ * child. A question goes to Pinned, where a folded shelf cannot hide
+ * it.
  */
-function rootShelf(
-  node: InboxThreadNode,
-  botOf: ((threadId: string) => string | null) | undefined,
-): InboxShelf {
-  if (botOf?.(node.thread.id) && (BOT_SHELF_SOURCES.has(node.shelf) || askingNotPinned(node))) {
-    return "bots";
-  }
-  if (node.thread.originPluginId !== SLOPCOP_PLUGIN_ID) return node.shelf;
-  if (node.shelf === "waiting") return "slopcop";
-  return node.shelf === "nextAction" && statusPriority(node.statusThread) < 5
-    ? "slopcop"
-    : node.shelf;
-}
-
-/**
- * The shelves a bot's family leaves for Bots: the active ones the user did not
- * place by hand. A pin, a snooze, or a settle stays where the user put it.
- */
-const BOT_SHELF_SOURCES: ReadonlySet<InboxShelf> = new Set(["nextAction", "waiting", "slopcop"]);
-
-/** Whether the user pinned this thread or one of its descendants by hand. */
-function pinnedByHand(node: InboxThreadNode): boolean {
-  return node.thread.isPinned || node.children.some(pinnedByHand);
-}
-
-/**
- * A family in Pinned only because one of its threads is asking. A bot's
- * question stays with its bot on the Bots shelf; a hand pin still wins.
- */
-function askingNotPinned(node: InboxThreadNode): boolean {
-  return node.shelf === "pinned" && !pinnedByHand(node);
+function rootShelf(node: InboxThreadNode, automationIds: ReadonlySet<string>): InboxShelf {
+  const shelf: InboxShelf | null = automationIds.has(node.thread.id)
+    ? "automation"
+    : node.thread.originPluginId === SLOPCOP_PLUGIN_ID
+      ? "slopcop"
+      : null;
+  if (shelf === null) return node.shelf;
+  if (node.shelf === "waiting") return shelf;
+  return node.shelf === "nextAction" && statusPriority(node.statusThread) < 5 ? shelf : node.shelf;
 }
 
 /** The earlier of two pin sort keys; a null loses to any known key. */
@@ -299,6 +291,11 @@ function minPinOrderKey(left: string | null, right: string | null): string | nul
  * user, and a pinned descendant pins the family.
  */
 function familyShelf(node: InboxThreadNode): InboxShelf {
+  // The Captains shelf folds, so a raised hand anywhere in a Captain's family
+  // rises to Next Action rather than hiding behind a folded shelf.
+  if (node.shelf === "captains") {
+    return statusPriority(node.statusThread) >= 5 ? "nextAction" : "captains";
+  }
   if (node.shelf !== "nextAction" && node.shelf !== "waiting") {
     return node.children.some((child) => child.shelf === "pinned") ? "pinned" : node.shelf;
   }
@@ -317,23 +314,25 @@ function familyShelf(node: InboxThreadNode): InboxShelf {
 function familyComparator() {
   const shelfOrder: Record<InboxShelf, number> = {
     pinned: 0,
-    bots: 1,
+    captains: 1,
     nextAction: 2,
     waiting: 3,
     slopcop: 4,
-    snoozed: 5,
-    settled: 6,
+    automation: 5,
+    snoozed: 6,
+    settled: 7,
   };
   // One comparator for every shelf: the family's shelf, then its place on
-  // it — Pinned leads with families asking a question, then follows bb's own
-  // pin order, the rest take most recent arrival first — then creation time
-  // and id.
+  // it — questions lead Pinned, then bb’s pin order applies. Other rows take
+  // most recent arrival first — then creation time and id.
   return (a: InboxThreadNode, b: InboxThreadNode) => {
     const shelfDelta = shelfOrder[a.shelf] - shelfOrder[b.shelf];
     if (shelfDelta !== 0) return shelfDelta;
     if (a.shelf === "pinned") {
       const askDelta = Number(asksUser(b.statusThread)) - Number(asksUser(a.statusThread));
       if (askDelta !== 0) return askDelta;
+    }
+    if (a.shelf === "pinned" || a.shelf === "captains") {
       const pinDelta = comparePinOrderKeys(a.pinOrderKey, b.pinOrderKey);
       if (pinDelta !== 0) return pinDelta;
     }
@@ -355,22 +354,19 @@ function comparePinOrderKeys(a: string | null, b: string | null): number {
 export function buildInboxTree(
   threads: readonly PluginSidebarThread[],
   lifecycleFor: (thread: PluginSidebarThread) => InboxLifecycle,
-  query = "",
   sort: InboxSort = {},
 ): InboxThreadNode[] {
-  const normalizedQuery = query.trim().toLowerCase();
   const resolved: ResolvedSort = {
     arrivals: sort.arrivals ?? createShelfArrivals(),
     snoozedAtFor: sort.snoozedAtFor ?? (() => null),
     now: sort.now ?? Date.now(),
+    captainIds: sort.captainIds ?? NO_CAPTAINS,
+    automationIds: sort.automationIds ?? NO_AUTOMATIONS,
   };
   const nodes = new Map(
-    threads.map((thread) => [
-      thread.id,
-      createInboxNode(thread, lifecycleFor, normalizedQuery, resolved),
-    ]),
+    threads.map((thread) => [thread.id, createInboxNode(thread, lifecycleFor, resolved)]),
   );
-  const parents = linkedParentIds(nodes, sort.botOf ?? (() => null));
+  const parents = linkedParentIds(nodes, resolved.captainIds);
   const roots: InboxThreadNode[] = [];
   for (const node of nodes.values()) {
     const parentId = parents.get(node.thread.id);
@@ -378,53 +374,67 @@ export function buildInboxTree(
     else roots.push(node);
   }
   aggregateFamilies(roots);
-  for (const root of roots) root.shelf = rootShelf(root, sort.botOf);
+  for (const root of roots) root.shelf = rootShelf(root, resolved.automationIds);
   return roots.sort(familyComparator());
+}
+
+type PendingInboxRow = Omit<VisibleInboxRow, "expanded" | "statusThread" | "isUnread"> & {
+  underLongLived: boolean;
+};
+
+/**
+ * A row's unread dot. Expanded crew rows match their Captain parent: crew
+ * threads left unread by recovered errors do not show one.
+ */
+function rowIsUnread(node: InboxThreadNode, expanded: boolean, underLongLived: boolean): boolean {
+  if (underLongLived) return false;
+  return expanded ? node.thread.isUnread : node.hasUnread;
+}
+
+/** The tree guides a child of `row` draws: one digit per open ancestor. */
+function childGuides(row: PendingInboxRow): string {
+  if (row.depth === 0) return "";
+  return row.guides + (row.lastChild ? "0" : "1");
 }
 
 export function visibleInboxRows(
   roots: readonly InboxThreadNode[],
   collapsed: ReadonlySet<string>,
-  query = "",
 ): VisibleInboxRow[] {
-  const searching = query.trim().length > 0;
   const rows: VisibleInboxRow[] = [];
   const stack = roots
-    .filter((node) => node.matchesSearch)
     .map((node) => ({
       node,
       depth: 0,
       parentId: null,
       parentProjectId: null,
-      parentTitle: null,
       guides: "",
       lastChild: false,
-      ancestorMatches: false,
+      underLongLived: false,
     }))
-    .reverse() as (Omit<VisibleInboxRow, "expanded" | "statusThread" | "isUnread"> & {
-    ancestorMatches: boolean;
-  })[];
+    .reverse() as PendingInboxRow[];
   while (stack.length) {
     const row = stack.pop()!;
-    const ancestorMatches = row.ancestorMatches || row.node.matchesTitle;
-    const children = row.node.children.filter((child) => ancestorMatches || child.matchesSearch);
-    const expanded = children.length > 0 && (searching || !collapsed.has(row.node.thread.id));
+    const children = row.node.children;
+    const expanded = children.length > 0 && !collapsed.has(row.node.thread.id);
+    const { underLongLived, ...visibleRow } = row;
     rows.push({
-      ...row,
+      ...visibleRow,
       expanded,
       statusThread: expanded ? row.node.thread : row.node.statusThread,
-      isUnread: expanded ? row.node.thread.isUnread : row.node.hasUnread,
+      isUnread: rowIsUnread(row.node, expanded, underLongLived),
     });
     if (!expanded) continue;
+    const childUnderLongLived = underLongLived || isLongLivedThread(row.node.thread);
+    const guides = childGuides(row);
     for (let index = children.length - 1; index >= 0; index--) {
       stack.push({
-        ancestorMatches,
+        underLongLived: childUnderLongLived,
         node: children[index]!,
         depth: row.depth + 1,
         parentId: row.node.thread.id,
         parentProjectId: row.node.thread.projectId,
-        parentTitle: row.node.thread.displayTitle,
-        guides: row.depth === 0 ? "" : row.guides + (row.lastChild ? "0" : "1"),
+        guides,
         lastChild: index === children.length - 1,
       });
     }
@@ -449,19 +459,22 @@ function indexTree(
 
 /**
  * Whether dropping `sourceId` onto `targetId` may nest it there: both rows are
- * in the forest and the same project, the target is not the source, not its
- * current parent (a no-op), and not somewhere inside its family (a cycle).
+ * in the forest and the same project, the source is not a long-lived Captain
+ * (Captains stay top-level), the target is not the source, not its current
+ * parent (a no-op), and not somewhere inside its family (a cycle).
  */
 export function nestDropAllowed(
   roots: readonly InboxThreadNode[],
   sourceId: string,
   targetId: string,
+  captainIds: ReadonlySet<string> = NO_CAPTAINS,
 ): boolean {
   if (sourceId === targetId) return false;
   const index = indexTree(roots);
   const source = index.get(sourceId);
   const target = index.get(targetId);
   if (source === undefined || target === undefined) return false;
+  if (isLongLivedThread(source.node.thread) || captainIds.has(sourceId)) return false;
   if (source.node.thread.projectId !== target.node.thread.projectId) return false;
   if (source.parentId === targetId) return false;
   for (

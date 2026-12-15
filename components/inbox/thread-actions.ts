@@ -1,23 +1,25 @@
-import type { IconName } from "../ui/icon";
+import type { IconName } from "../hugeicon";
+import { snoozeUntilTomorrow } from "../../lib/lifecycle";
 
-export type ActiveThreadShelf = "pinned" | "bots" | "nextAction" | "waiting" | "slopcop";
+export type ActiveThreadShelf =
+  | "pinned"
+  | "captains"
+  | "nextAction"
+  | "waiting"
+  | "slopcop"
+  | "automation";
 
-/** The snooze's name in menus and on the row's button. The toast states the time. */
+/** The fixed snooze preset in the row menu. The toast states the time. */
 export const SNOOZE_TOMORROW_LABEL = "Snooze until tomorrow";
 
 export type RowCommand =
   | { kind: "open"; threadId: string; split: boolean }
   | { kind: "settle"; threadId: string }
+  | { kind: "quick-snooze"; threadId: string; pullRequestUrl: string | null }
   | { kind: "snooze"; threadId: string; until: number }
-  | {
-      kind: "quick-snooze";
-      threadId: string;
-      projectId: string;
-      pullRequestUrl: string | null;
-    }
   | { kind: "restore"; threadId: string; shelf: "snoozed" | "settled" }
-  /** bb's own Pin or Unpin, from the row's hover button. */
-  | { kind: "pin"; threadId: string };
+  | { kind: "toggle-read"; threadId: string }
+  | { kind: "toggle-pin"; threadId: string };
 
 export type DispatchRowCommand = (command: RowCommand) => void;
 
@@ -25,28 +27,34 @@ export type RowLifecycleState =
   | {
       kind: "active";
       canPark: boolean;
-      /** The one-click snooze; the backend picks the wake time. */
-      quickSnooze: () => void;
-      /** Where the one-click snooze would land, e.g. “Snooze until Monday”. */
-      quickSnoozeLabel: string;
+      /**
+       * Why this thread stays open (lib/long-lived), or null. Settle and
+       * Snooze then stay listed, disabled with the reason.
+       */
+      stayOpenReason: string | null;
+      /** Why Settle waits for bb's answer to a request already under way, or null. */
+      settleWaitReason?: string | null;
+      snoozeUntilTomorrow: () => void;
       settle: () => void;
     }
   | { kind: "snoozed"; wakeNow: () => void }
-  | { kind: "settled"; unsettle: () => void };
+  | { kind: "settled"; unsettle: () => void; settleWaitReason?: string | null };
 
-export type ThreadActionId = "settle" | "quick-snooze" | "wake-now" | "unsettle";
+export type ThreadActionId = "settle" | "snooze-tomorrow" | "wake-now" | "unsettle";
 
 export interface ThreadAction {
   id: ThreadActionId;
   label: string;
   icon: IconName;
+  /** Set when the action is listed but unavailable; says why. */
+  disabledReason?: string;
   execute: () => void;
 }
 
 /**
  * The GTD lifecycle moves for one row. Both menus lead with them, then list
  * bb's thread actions (split, copy link, pin, read, rename, delete, and every
- * plugin's) from its registry through ThreadMenuActions. The card's hover
+ * plugin's) from its registry (thread-menu-actions). The card's hover
  * buttons pick single entries out of it.
  */
 export type ThreadActionPlan = readonly ThreadAction[];
@@ -54,17 +62,34 @@ export type ThreadActionPlan = readonly ThreadAction[];
 export function buildThreadActionPlan(lifecycle: RowLifecycleState): ThreadActionPlan {
   switch (lifecycle.kind) {
     case "active": {
+      const reason = lifecycle.stayOpenReason;
+      if (reason !== null) {
+        const noop = () => {};
+        return [
+          { id: "settle", label: "Settle", icon: "Check", disabledReason: reason, execute: noop },
+          {
+            id: "snooze-tomorrow",
+            label: SNOOZE_TOMORROW_LABEL,
+            icon: "Clock",
+            disabledReason: reason,
+            execute: noop,
+          },
+        ];
+      }
       // Settle is bb's archive, which bb offers on every thread, so it is not
       // gated on `canPark` the way a snooze is.
       const actions: ThreadAction[] = [
-        { id: "settle", label: "Settle", icon: "Check", execute: lifecycle.settle },
+        withWait(
+          { id: "settle", label: "Settle", icon: "Check", execute: lifecycle.settle },
+          lifecycle.settleWaitReason,
+        ),
       ];
       if (lifecycle.canPark) {
         actions.push({
-          id: "quick-snooze",
-          label: lifecycle.quickSnoozeLabel,
+          id: "snooze-tomorrow",
+          label: SNOOZE_TOMORROW_LABEL,
           icon: "Clock",
-          execute: lifecycle.quickSnooze,
+          execute: lifecycle.snoozeUntilTomorrow,
         });
       }
       return actions;
@@ -75,14 +100,56 @@ export function buildThreadActionPlan(lifecycle: RowLifecycleState): ThreadActio
       ];
     case "settled":
       return [
-        {
-          id: "unsettle",
-          label: "Un-settle",
-          icon: "ArrowTurnBackward",
-          execute: lifecycle.unsettle,
-        },
+        withWait(
+          {
+            id: "unsettle",
+            label: "Un-settle",
+            icon: "ArrowTurnBackward",
+            execute: lifecycle.unsettle,
+          },
+          lifecycle.settleWaitReason,
+        ),
       ];
   }
+}
+
+function withWait(action: ThreadAction, reason: string | null | undefined): ThreadAction {
+  return reason === null || reason === undefined
+    ? action
+    : { ...action, disabledReason: reason, execute: () => {} };
+}
+
+/**
+ * The plan for a row on `shelf`. The list's shared menu leads with it, and a
+ * row's hover buttons use its Settle action alongside adaptive snooze.
+ * A thread that stays open only offers Pin on hover. Its menu explains why
+ * Snooze and Settle are disabled.
+ */
+export function rowActionPlan(
+  shelf: "active" | "snoozed" | "settled",
+  threadId: string,
+  canPark: boolean,
+  command: DispatchRowCommand,
+  stayOpenReason: string | null = null,
+  settleWaitReason: string | null = null,
+): ThreadActionPlan {
+  if (shelf === "active") {
+    return buildThreadActionPlan({
+      kind: "active",
+      canPark,
+      stayOpenReason,
+      settleWaitReason,
+      snoozeUntilTomorrow: () =>
+        command({ kind: "snooze", threadId, until: snoozeUntilTomorrow(new Date()) }),
+      settle: () => command({ kind: "settle", threadId }),
+    });
+  }
+  const restore = () => command({ kind: "restore", threadId, shelf });
+  return buildThreadActionPlan(
+    shelf === "snoozed"
+      ? { kind: "snoozed", wakeNow: restore }
+      : { kind: "settled", unsettle: restore, settleWaitReason },
+  );
 }
 
 export function findThreadAction(

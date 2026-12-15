@@ -1,13 +1,11 @@
 import { experimental_execHostFile as execFileAsync } from "@get-bb/plugin-sdk/process";
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
-import { completeCodexInference } from "@bb-plugins/codex-inference/client";
-import { toAiServiceFailure } from "@bb-plugins/codex-inference/failure";
 import { parseGitButlerBranchSummary } from "./lib/gitbutler.ts";
 import { parseGithubRemote } from "./lib/github-repo.ts";
-import { gtdSidebarHostContract } from "./lib/host-contract.ts";
+import { gitButlerHostContract } from "./lib/gitbutler-contract.ts";
 
 export default experimental_defineHostEntry({
-  contract: gtdSidebarHostContract,
+  contract: gitButlerHostContract,
   handlers: {
     async branchSummary({ cwd }, context) {
       try {
@@ -42,13 +40,6 @@ export default experimental_defineHostEntry({
         return { owner: parsed?.owner ?? null, repo: parsed?.repo ?? null };
       } catch {
         return { owner: null, repo: null };
-      }
-    },
-    "codex.ai.complete": async (input, context) => {
-      try {
-        return { ok: true as const, text: await completeCodexInference(input, context.signal) };
-      } catch (error) {
-        return toAiServiceFailure(error);
       }
     },
   },
