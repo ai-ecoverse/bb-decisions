@@ -1,0 +1,91 @@
+// A thread's open decision card in the context row above its composer, so an
+// open question or step stays in view however long ago the agent posted it.
+// Reads the same cached `listDecisions` answer as the homepage list.
+import {
+  experimental_useRpcQuery as useRpcQuery,
+  type ExperimentalThreadContextSegmentInput,
+  type ExperimentalThreadContextSegmentProps,
+} from "@get-bb/plugin-sdk/app";
+import { TooltipProvider } from "@bb-plugins/ui/tooltip";
+import { cn } from "@bb-plugins/ui/utils";
+import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
+import { ALL_PROJECTS } from "./decision-inbox";
+import { CardItems } from "./card-items";
+import { Icon } from "./decision-ui";
+
+function useThreadCard(threadId: string) {
+  const { data } = useRpcQuery({
+    contract: gtdSidebarRpcContract,
+    method: "listDecisions",
+    input: ALL_PROJECTS,
+  });
+  return data?.cards.find((card) => card.threadId === threadId) ?? null;
+}
+
+export function useThreadDecisionsVisible({ threadId }: ExperimentalThreadContextSegmentInput) {
+  const card = useThreadCard(threadId);
+  return card !== null && card.items.some((item) => item.state === "open");
+}
+
+function openCounts(card: NonNullable<ReturnType<typeof useThreadCard>>) {
+  const open = card.items.filter((item) => item.state === "open");
+  const questions = open.filter((item) => item.kind === "question").length;
+  const rest = open.length - questions;
+  return { questions, rest };
+}
+
+export function ThreadDecisionsSummary({
+  threadId,
+  isExpanded,
+  onToggle,
+  toggleRef,
+}: ExperimentalThreadContextSegmentProps) {
+  const card = useThreadCard(threadId);
+  if (card === null) return null;
+  const { questions, rest } = openCounts(card);
+  const label = [
+    questions > 0 ? `${questions} question${questions === 1 ? "" : "s"}` : null,
+    rest > 0 ? `${rest} open` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <button
+      ref={toggleRef}
+      type="button"
+      aria-expanded={isExpanded}
+      onClick={onToggle}
+      className={cn(
+        "inline-flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-xs outline-none",
+        "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent",
+      )}
+    >
+      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[color:var(--warning-text)]" />
+      <span className="shrink-0 font-medium text-foreground">Decision</span>
+      {label ? <span className="truncate text-muted-foreground">{label}</span> : null}
+      <Icon
+        name={isExpanded ? "ChevronUp" : "ChevronDown"}
+        aria-hidden
+        className="size-3 shrink-0 text-muted-foreground"
+      />
+    </button>
+  );
+}
+
+// The summary above stays the toggle, so the details draw no second collapse
+// control and focus stays on the summary.
+export function ThreadDecisionsDetails({
+  threadId,
+  isExpanded,
+}: ExperimentalThreadContextSegmentProps) {
+  const card = useThreadCard(threadId);
+  if (!isExpanded || card === null) return null;
+  return (
+    <TooltipProvider delayDuration={400}>
+      <div className="flex min-w-0 flex-col gap-3 px-3 pt-1 pb-3 text-[13px] leading-5">
+        <p className="min-w-0 text-muted-foreground">{card.summary}</p>
+        <CardItems threadId={threadId} items={card.items} postedAt={card.postedAt} />
+      </div>
+    </TooltipProvider>
+  );
+}

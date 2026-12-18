@@ -7,6 +7,16 @@ import { definePluginApp } from "@get-bb/plugin-sdk/app";
 import "./app.css";
 import { ThreadInbox } from "./components/inbox/thread-inbox";
 import { GithubWebhookSettings } from "./components/github-webhook-settings";
+import {
+  DecisionInbox,
+  DecisionInboxNewThreadTab,
+  DecisionInboxThreadTab,
+} from "./components/decisions/decision-inbox";
+import {
+  ThreadDecisionsDetails,
+  ThreadDecisionsSummary,
+  useThreadDecisionsVisible,
+} from "./components/decisions/thread-decisions";
 
 import { mountNewThreadFabStyle } from "./components/inbox/new-thread-fab-style";
 import { LinearRail } from "./components/nav/linear-rail";
@@ -72,6 +82,46 @@ export default definePluginApp((app) => {
     isAvailable: ({ threadId }) => threadId !== null && canSettleThread(threadId),
     run: ({ threadId }) => {
       if (threadId !== null) archiveThread(threadId);
+    },
+  });
+
+  // Threads that need the user: failures, questions, decision cards and
+  // unread turns, each with the actions to clear it from the homepage.
+  app.slots.homepageSection({
+    id: "decisions",
+    title: "Decisions",
+    component: DecisionInbox,
+  });
+
+  // The same list in the right panel's New tab launcher, on a thread and on
+  // the New thread screen.
+  app.slots.experimental_tab({
+    context: { kind: "thread" },
+    availability: "action",
+    id: "decision-inbox",
+    title: "Decision inbox",
+    icon: "ListTodo",
+    layout: "padded",
+    component: DecisionInboxThreadTab,
+  });
+  app.slots.experimental_newThreadPanelAction({
+    id: "decision-inbox",
+    title: "Decision inbox",
+    icon: "ListTodo",
+    layout: "padded",
+    component: DecisionInboxNewThreadTab,
+  });
+
+  // A thread's open decision card, above its composer. Banner only, so it
+  // shows above the composer in wide panes too, not in the side card.
+  app.slots.experimental_threadContextItem({
+    id: "decisions",
+    title: "Open decisions",
+    group: "0_decisions",
+    banner: {
+      summary: ThreadDecisionsSummary,
+      details: ThreadDecisionsDetails,
+      useVisible: useThreadDecisionsVisible,
     },
   });
 

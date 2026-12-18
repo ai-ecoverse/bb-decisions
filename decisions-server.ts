@@ -1,0 +1,1103 @@
+// The homepage Decisions inbox and the coordinator metrics, server side.
+//
+// Decision cards and coordinator headlines live in each thread's plugin
+// metadata, so they travel with the thread and go when it is deleted. GitHub
+// metrics and dismissed failures are plugin KV state.
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import {
+  applyCardAction,
+  backlogEstimate,
+  cardFromInput,
+  COORDINATOR_STATUS_KEY,
+  coordinatorMetricsSchema,
+  coordinatorStatusInputSchema,
+  DECISION_CARD_KEY,
+  decisionCardInputSchema,
+  endsMidTask,
+  excerpt,
+  firstSentence,
+  githubRepoFromRemote,
+  MTTR_DAYS,
+  mttrSeries,
+  openItemCount,
+  POST_DECISION_CARD_TOOL,
+  saysNothingForUser,
+  SET_COORDINATOR_STATUS_TOOL,
+  storedCardSchema,
+  storedStatusSchema,
+  workerConcurrency,
+  type CardAction,
+  type CoordinatorMetrics,
+  type Resolution,
+  type StoredCard,
+  imageTypeOf,
+  isImageUrl,
+} from "./lib/decisions.ts";
+import { DECISION_TAGS, type CoordinatorRow, type Decisions } from "./lib/decisions-contract.ts";
+import { githubGraphql, type GhRunner } from "./lib/gh-cli.ts";
+import { createStatusLabeler, type StatusModel } from "./lib/status-labeler.ts";
+import {
+  holdsCoordinator,
+  MIN_AGE_DAYS,
+  namesRole,
+  promptSignals,
+  scoreCoordinator,
+  type StoredVerdict,
+} from "./lib/coordinator-classifier.ts";
+import { z } from "zod";
+
+type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
+type Interaction = Awaited<
+  ReturnType<BbPluginApi["sdk"]["threads"]["interactions"]["list"]>
+>[number];
+
+export interface DecisionDeps {
+  /** The plugin's own snooze for a thread, or null. */
+  snoozedUntil(threadId: string): number | null;
+  /** Threads whose current snooze the agent asked for itself. */
+  agentSnoozedIds(): Promise<ReadonlySet<string>>;
+  /** Wake a snoozed thread, then send it a message. */
+  unsnoozeThenSend(threadId: string, send: () => Promise<void>): Promise<void>;
+  settings(): Promise<{
+    idleMinutes: number;
+    statusModel: StatusModel;
+  }>;
+  gh(): Promise<GhRunner | null>;
+  signal: AbortSignal;
+}
+
+const DISMISSED_KEY = "decisions:dismissed-failures";
+const METRICS_KEY = "decisions:coordinator-metrics:v1";
+const LABELS_KEY = "decisions:status-labels:v1";
+const VERDICTS_KEY = "decisions:coordinator-verdicts:v1";
+/** Thread metadata: "on" or "off" overrides the classifier for that thread. */
+const COORDINATOR_OVERRIDE_KEY = "coordinatorOverride";
+const FAILED_WINDOW_MS = 3 * 86_400_000;
+const ARCHIVED_FAILED_WINDOW_MS = 2 * 86_400_000;
+const MAX_UNREAD_LOOKUPS = 60;
+const DAY_MS = 86_400_000;
+const MAX_IMAGE_BYTES = 8 * 1_048_576;
+
+const dismissedSchema = z.record(z.string(), z.number());
+const metricsStoreSchema = z.record(z.string(), coordinatorMetricsSchema);
+const verdictsSchema = z.record(
+  z.string(),
+  z.object({
+    score: z.number(),
+    positiveAt: z.number().nullable(),
+    checkedAt: z.number(),
+    attentionAt: z.number(),
+    title: z.string().nullable().optional(),
+    reasons: z.array(z.string()),
+  }),
+);
+const labelsSchema = z.record(z.string(), z.object({ at: z.number(), label: z.string() }));
+
+const isUnread = (thread: Thread) => thread.latestAttentionAt > (thread.lastReadAt ?? 0);
+const isFailed = (thread: Thread) =>
+  thread.status === "error" || thread.runtime.displayStatus === "error";
+const titleOf = (thread: Thread) => thread.title ?? thread.titleFallback ?? "Untitled thread";
+
+async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>) {
+  const results: R[] = Array.from({ length: items.length });
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await run(items[index]!);
+      }
+    }),
+  );
+  return results;
+}
+
+export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
+  const invalidateDecisions = () => bb.rpc.experimental_invalidate([DECISION_TAGS.decisions]);
+  const invalidateCoordinators = () => bb.rpc.experimental_invalidate([DECISION_TAGS.coordinators]);
+
+  // ── Shared reads ──────────────────────────────────────────────────────────
+  let projectCache: {
+    at: number;
+    byId: Map<string, { name: string; remote: string | null; kind: string }>;
+  } | null = null;
+  /** Projects by id; a project created since the last read refetches the list. */
+  const projects = async (needed: readonly string[] = []) => {
+    const cache = projectCache;
+    if (
+      cache !== null &&
+      Date.now() - cache.at < 5 * 60_000 &&
+      needed.every((id) => cache.byId.has(id))
+    ) {
+      return cache.byId;
+    }
+    const list = await bb.sdk.projects.list({ includePersonal: true });
+    const byId = new Map(
+      list.map((project) => [
+        project.id,
+        { name: project.name, remote: project.gitRemoteUrl ?? null, kind: project.kind },
+      ]),
+    );
+    projectCache = { at: Date.now(), byId };
+    return byId;
+  };
+
+  /** Last agent message per thread, kept while the thread's turn is unchanged. */
+  const outputs = new Map<string, { at: number; output: string | null }>();
+  const lastOutput = async (thread: Thread): Promise<string | null> => {
+    const cached = outputs.get(thread.id);
+    if (cached !== undefined && cached.at === thread.latestAttentionAt) return cached.output;
+    let output: string | null = null;
+    try {
+      output = (await bb.sdk.threads.output({ threadId: thread.id })).output;
+    } catch {
+      output = null;
+    }
+    outputs.set(thread.id, { at: thread.latestAttentionAt, output });
+    if (outputs.size > 600) outputs.delete(outputs.keys().next().value!);
+    return output;
+  };
+
+  const readCards = async (threadIds: readonly string[]) => {
+    const cards = new Map<string, StoredCard>();
+    for (let index = 0; index < threadIds.length; index += 200) {
+      const chunk = threadIds.slice(index, index + 200);
+      if (chunk.length === 0) continue;
+      const { threads } = await bb.sdk.threads.experimental_listPluginMetadata({
+        threadIds: chunk,
+      });
+      for (const { threadId, metadata } of threads) {
+        const parsed = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]);
+        if (parsed.success) cards.set(threadId, parsed.data);
+      }
+    }
+    return cards;
+  };
+
+  const readCard = async (threadId: string): Promise<StoredCard | null> =>
+    (await readCards([threadId])).get(threadId) ?? null;
+
+  const writeCard = async (threadId: string, card: StoredCard | null) => {
+    await bb.sdk.threads.updatePluginMetadata(
+      card === null
+        ? { threadId, remove: [DECISION_CARD_KEY] }
+        : { threadId, set: { [DECISION_CARD_KEY]: card } },
+    );
+    invalidateDecisions();
+  };
+
+  const sendToThread = async (threadId: string, text: string) => {
+    await deps.unsnoozeThenSend(threadId, async () => {
+      await bb.sdk.threads.send({
+        threadId,
+        mode: "auto",
+        input: [{ type: "text", text, mentions: [] }],
+      });
+    });
+  };
+
+  // ── Decisions ─────────────────────────────────────────────────────────────
+  const listDecisions = async ({ projectId }: { projectId: string | null }): Promise<Decisions> => {
+    const now = Date.now();
+    const { idleMinutes } = await deps.settings();
+    const scope = projectId === null ? {} : { projectId };
+    const [live, archived, agentSnoozed, dismissedRaw] = await Promise.all([
+      bb.sdk.threads.list({ ...scope, archived: false, limit: 500 }),
+      bb.sdk.threads.list({ ...scope, archived: true, limit: 100 }),
+      deps.agentSnoozedIds(),
+      bb.storage.kv.get(DISMISSED_KEY),
+    ]);
+    const dismissed = dismissedSchema.safeParse(dismissedRaw).data ?? {};
+    const byProject = await projects([...new Set(live.map((thread) => thread.projectId))]);
+    const visible = live.filter(
+      (thread) => thread.visibility === "visible" && thread.deletedAt === null,
+    );
+    const byId = new Map([...visible, ...archived].map((thread) => [thread.id, thread]));
+    const snoozed = (thread: Thread) => (deps.snoozedUntil(thread.id) ?? 0) > now;
+    const userSnoozed = (thread: Thread) => snoozed(thread) && !agentSnoozed.has(thread.id);
+    const base = (thread: Thread, at: number) => ({
+      threadId: thread.id,
+      projectId: thread.projectId,
+      projectName: byProject.get(thread.projectId)?.name ?? null,
+      title: titleOf(thread),
+      at,
+    });
+
+    const failed: Decisions["failed"] = [];
+    const failedCandidates = [
+      ...visible.filter((thread) => thread.archivedAt === null),
+      ...archived.filter(
+        (thread) =>
+          thread.visibility === "visible" &&
+          thread.parentThreadId !== null &&
+          thread.archivedAt !== null &&
+          thread.archivedAt > now - ARCHIVED_FAILED_WINDOW_MS,
+      ),
+    ];
+    for (const thread of failedCandidates) {
+      if (!isFailed(thread) || thread.updatedAt < now - FAILED_WINDOW_MS) continue;
+      if ((dismissed[thread.id] ?? 0) >= thread.updatedAt || userSnoozed(thread)) continue;
+      const parent = thread.parentThreadId ? byId.get(thread.parentThreadId) : undefined;
+      failed.push({
+        ...base(thread, thread.statusChangedAt ?? thread.updatedAt),
+        detail:
+          thread.runtime.failure === "provisioning" ? "The environment could not be set up." : null,
+        archived: thread.archivedAt !== null,
+        parentTitle: parent ? titleOf(parent) : null,
+      });
+    }
+
+    const questions: Decisions["questions"] = [];
+    const approvals: Decisions["approvals"] = [];
+    const asking = visible.filter(
+      (thread) => thread.hasPendingInteraction && thread.archivedAt === null,
+    );
+    await mapLimit(asking, 6, async (thread) => {
+      let pending: Interaction[] = [];
+      try {
+        pending = (await bb.sdk.threads.interactions.list({ threadId: thread.id })).filter(
+          (interaction) => interaction.status === "pending",
+        );
+      } catch (error) {
+        bb.log.warn(`decisions: interactions for ${thread.id} failed: ${String(error)}`);
+      }
+      for (const interaction of pending) {
+        const parsed = parseQuestions(interaction);
+        if (parsed !== null) {
+          questions.push({
+            ...base(thread, interaction.createdAt),
+            interactionId: interaction.id,
+            via: parsed.via,
+            questions: parsed.questions,
+          });
+        } else {
+          approvals.push({
+            ...base(thread, interaction.createdAt),
+            detail: approvalDetail(interaction),
+          });
+        }
+      }
+    });
+
+    const cardMap = await readCards(visible.map((thread) => thread.id));
+    const cards: Decisions["cards"] = [];
+    const shownIds = new Set<string>([
+      ...failed.map((row) => row.threadId),
+      ...questions.map((row) => row.threadId),
+      ...approvals.map((row) => row.threadId),
+    ]);
+    for (const [threadId, card] of cardMap) {
+      const thread = byId.get(threadId);
+      if (thread === undefined || thread.archivedAt !== null) continue;
+      if (openItemCount(card) === 0 || userSnoozed(thread)) continue;
+      cards.push({
+        ...base(thread, card.postedAt),
+        summary: card.summary,
+        postedAt: card.postedAt,
+        items: card.items,
+      });
+      shownIds.add(threadId);
+    }
+
+    const idleMs = idleMinutes * 60_000;
+    const quiet = visible
+      .filter(
+        (thread) =>
+          thread.archivedAt === null &&
+          thread.status === "idle" &&
+          isUnread(thread) &&
+          !shownIds.has(thread.id) &&
+          !snoozed(thread) &&
+          now - thread.latestAttentionAt >= idleMs,
+      )
+      .sort((a, b) => b.latestAttentionAt - a.latestAttentionAt)
+      .slice(0, MAX_UNREAD_LOOKUPS);
+    const stalled: Decisions["stalled"] = [];
+    const unread: Decisions["unread"] = [];
+    const fyi: Decisions["fyi"] = [];
+    await mapLimit(quiet, 6, async (thread) => {
+      const output = await lastOutput(thread);
+      if (output !== null && saysNothingForUser(output)) {
+        fyi.push({ threadId: thread.id, title: titleOf(thread) });
+      } else if (endsMidTask(output)) {
+        stalled.push({
+          ...base(thread, thread.latestAttentionAt),
+          excerpt: output ? excerpt(output) : "",
+        });
+      } else {
+        unread.push({ ...base(thread, thread.latestAttentionAt), excerpt: excerpt(output ?? "") });
+      }
+    });
+
+    const newest = <T extends { at: number }>(rows: T[]) => rows.sort((a, b) => b.at - a.at);
+    return {
+      failed: newest(failed),
+      questions: newest(questions),
+      approvals: newest(approvals),
+      cards: newest(cards),
+      stalled: newest(stalled),
+      unread: newest(unread),
+      fyi,
+      idleMinutes,
+      generatedAt: now,
+    };
+  };
+
+  // ── Coordinators ──────────────────────────────────────────────────────────
+  // Scored from behaviour (lib/coordinator-classifier.ts): long-running,
+  // dispatching worker threads, and woken by automations and snoozes. Scores
+  // are cached per thread and redone only after a new turn, at most hourly.
+  let verdicts: Record<string, StoredVerdict> | null = null;
+  let overrides = new Map<string, "on" | "off">();
+  /** Coordinator ids as last decided, for the synchronous agent configure. */
+  let coordinatorIdSet: ReadonlySet<string> = new Set();
+
+  const readVerdicts = async () =>
+    (verdicts ??= verdictsSchema.safeParse(await bb.storage.kv.get(VERDICTS_KEY)).data ?? {});
+
+  const rootCandidates = async (): Promise<Thread[]> =>
+    (await bb.sdk.threads.list({ archived: false, hasParent: false, limit: 500 })).filter(
+      (thread) =>
+        thread.parentThreadId === null &&
+        thread.visibility === "visible" &&
+        thread.archivedAt === null &&
+        thread.deletedAt === null,
+    );
+
+  const scoreThread = async (thread: Thread, now: number): Promise<StoredVerdict> => {
+    const [workers, history] = await Promise.all([
+      bb.sdk.threads.count({
+        parentThreadId: thread.id,
+        includeArchived: true,
+        includeHidden: true,
+      }),
+      bb.sdk.threads.promptHistory({ threadId: thread.id, limit: 200 }),
+    ]);
+    const prompts = history.map((entry) => ({
+      createdAt: entry.createdAt,
+      text: entry.input.map((part) => ("text" in part ? String(part.text) : "")).join(""),
+    }));
+    const verdict = scoreCoordinator({
+      ageDays: (now - thread.createdAt) / DAY_MS,
+      workers: workers.total,
+      ...promptSignals(prompts, now),
+      namesRole: namesRole(thread.title, thread.titleFallback),
+    });
+    const previous = verdicts?.[thread.id];
+    return {
+      score: verdict.score,
+      positiveAt: verdict.isCoordinator ? now : (previous?.positiveAt ?? null),
+      checkedAt: now,
+      attentionAt: thread.latestAttentionAt,
+      title: thread.title,
+      reasons: verdict.reasons,
+    };
+  };
+
+  const decide = (threads: readonly Thread[], store: Record<string, StoredVerdict>, now: number) =>
+    threads.filter((thread) => {
+      const override = overrides.get(thread.id);
+      return override === undefined ? holdsCoordinator(store[thread.id], now) : override === "on";
+    });
+
+  let classifying: Promise<void> | null = null;
+  /** Rescore threads whose turn changed since their last score; one pass at a time. */
+  const classify = (threads: readonly Thread[], force = false): Promise<void> => {
+    classifying ??= (async () => {
+      try {
+        const now = Date.now();
+        const store = { ...(await readVerdicts()) };
+        const live = new Set(threads.map((thread) => thread.id));
+        for (const id of Object.keys(store)) if (!live.has(id)) delete store[id];
+        const stale = threads.filter((thread) => {
+          if ((now - thread.createdAt) / DAY_MS < MIN_AGE_DAYS) return false;
+          const known = store[thread.id];
+          if (known === undefined || force) return true;
+          // A rename changes the role-name signal: rescore at once.
+          if ((known.title ?? null) !== thread.title) return true;
+          return (
+            known.attentionAt !== thread.latestAttentionAt && now - known.checkedAt > 3_600_000
+          );
+        });
+        await mapLimit(stale, 4, async (thread) => {
+          if (deps.signal.aborted) return;
+          try {
+            store[thread.id] = await scoreThread(thread, now);
+          } catch (error) {
+            bb.log.warn(`decisions: scoring ${thread.id} failed: ${String(error)}`);
+          }
+        });
+        if (deps.signal.aborted) return;
+        verdicts = store;
+        await bb.storage.kv.set(VERDICTS_KEY, store);
+        const before = [...coordinatorIdSet].sort().join(",");
+        coordinatorIdSet = new Set(decide(threads, store, now).map((thread) => thread.id));
+        if ([...coordinatorIdSet].sort().join(",") !== before || stale.length > 0) {
+          invalidateCoordinators();
+        }
+      } finally {
+        classifying = null;
+      }
+    })();
+    return classifying;
+  };
+
+  const readOverrides = async (threads: readonly Thread[]) => {
+    const next = new Map<string, "on" | "off">();
+    for (let index = 0; index < threads.length; index += 200) {
+      const { threads: rows } = await bb.sdk.threads.experimental_listPluginMetadata({
+        threadIds: threads.slice(index, index + 200).map((thread) => thread.id),
+      });
+      for (const { threadId, metadata } of rows) {
+        const value = metadata[COORDINATOR_OVERRIDE_KEY];
+        if (value === "on" || value === "off") next.set(threadId, value);
+      }
+    }
+    overrides = next;
+  };
+
+  /** Coordinators now: cached scores at once, with stale ones rescored in the background. */
+  const coordinatorThreads = async (): Promise<Thread[]> => {
+    const threads = await rootCandidates();
+    const [store] = await Promise.all([readVerdicts(), readOverrides(threads)]);
+    const decided = decide(threads, store, Date.now());
+    coordinatorIdSet = new Set(decided.map((thread) => thread.id));
+    void classify(threads).catch((error: unknown) =>
+      bb.log.warn(`decisions: classification failed: ${String(error)}`),
+    );
+    return decided;
+  };
+
+  /** Score one thread now, for the CLI, and report why. */
+  const explainCoordinator = async (threadId: string) => {
+    const [thread] = await bb.sdk.threads.list({
+      threadIds: [threadId],
+      archived: false,
+      includeHidden: true,
+      limit: 1,
+    });
+    if (thread === undefined) throw new Error(`No open thread ${threadId}.`);
+    const verdict = await scoreThread(thread, Date.now());
+    const store = { ...(await readVerdicts()), [threadId]: verdict };
+    verdicts = store;
+    await bb.storage.kv.set(VERDICTS_KEY, store);
+    await readOverrides([thread]);
+    const override = overrides.get(threadId) ?? null;
+    const isCoordinator =
+      override === null ? holdsCoordinator(verdict, Date.now()) : override === "on";
+    invalidateCoordinators();
+    return { verdict, override, isCoordinator };
+  };
+
+  const setCoordinatorOverride = async (threadId: string, value: "on" | "off" | "auto") => {
+    await bb.sdk.threads.updatePluginMetadata(
+      value === "auto"
+        ? { threadId, remove: [COORDINATOR_OVERRIDE_KEY] }
+        : { threadId, set: { [COORDINATOR_OVERRIDE_KEY]: value } },
+    );
+    return explainCoordinator(threadId);
+  };
+
+  const readMetrics = async () =>
+    metricsStoreSchema.safeParse(await bb.storage.kv.get(METRICS_KEY)).data ?? {};
+
+  // ── Status lines from a small model ───────────────────────────────────────
+  const labeler = createStatusLabeler(deps.signal, (message) => bb.log.warn(message));
+  const labelQueue = new Map<string, { at: number; message: string }>();
+  let labeling = false;
+  const drainLabels = async () => {
+    if (labeling) return;
+    labeling = true;
+    try {
+      while (labelQueue.size > 0 && !deps.signal.aborted) {
+        const [threadId, job] = labelQueue.entries().next().value!;
+        labelQueue.delete(threadId);
+        const { statusModel } = await deps.settings();
+        const label = await labeler(statusModel, job.message).catch(() => null);
+        if (label === null) continue;
+        const labels = labelsSchema.safeParse(await bb.storage.kv.get(LABELS_KEY)).data ?? {};
+        labels[threadId] = { at: job.at, label };
+        await bb.storage.kv.set(LABELS_KEY, labels);
+        invalidateCoordinators();
+      }
+    } finally {
+      labeling = false;
+    }
+  };
+
+  const listCoordinators = async (): Promise<{ coordinators: CoordinatorRow[] }> => {
+    const threads = await coordinatorThreads();
+    const [metrics, statusRows, labelsRaw, openRows, { statusModel }] = await Promise.all([
+      readMetrics(),
+      threads.length === 0
+        ? Promise.resolve({ threads: [] })
+        : bb.sdk.threads.experimental_listPluginMetadata({
+            threadIds: threads.map((t) => t.id).slice(0, 200),
+          }),
+      bb.storage.kv.get(LABELS_KEY),
+      bb.sdk.threads.list({ archived: false, limit: 500 }),
+      deps.settings(),
+    ]);
+    const labels = labelsSchema.safeParse(labelsRaw).data ?? {};
+    const coordinatorIds = new Set(threads.map((thread) => thread.id));
+    const openThreads = new Map<string, number>();
+    for (const thread of openRows) {
+      if (coordinatorIds.has(thread.id) || thread.visibility !== "visible") continue;
+      openThreads.set(thread.projectId, (openThreads.get(thread.projectId) ?? 0) + 1);
+    }
+    const statuses = new Map(
+      statusRows.threads.flatMap(({ threadId, metadata }) => {
+        const parsed = storedStatusSchema.safeParse(metadata[COORDINATOR_STATUS_KEY]);
+        return parsed.success ? [[threadId, parsed.data] as const] : [];
+      }),
+    );
+    const coordinators = await mapLimit(threads, 6, async (thread): Promise<CoordinatorRow> => {
+      const status = statuses.get(thread.id);
+      // A status older than the last turn is stale; the last message wins then.
+      let headline = status?.headline ?? null;
+      let headlineAt = status?.updatedAt ?? null;
+      if (status === undefined || status.updatedAt < thread.latestAttentionAt - 60_000) {
+        const label = labels[thread.id];
+        if (label !== undefined && label.at === thread.latestAttentionAt && statusModel !== "off") {
+          headline = label.label;
+          headlineAt = label.at;
+        } else {
+          const output = await lastOutput(thread);
+          if (output !== null && output.trim().length > 0) {
+            headline = label?.label ?? firstSentence(output);
+            headlineAt = thread.latestAttentionAt;
+            if (statusModel !== "off") {
+              labelQueue.set(thread.id, { at: thread.latestAttentionAt, message: output });
+            } else {
+              headline = firstSentence(output);
+            }
+          }
+        }
+      }
+      return {
+        threadId: thread.id,
+        projectId: thread.projectId,
+        headline,
+        headlineAt,
+        openThreads: openThreads.get(thread.projectId) ?? 0,
+        metrics: metrics[thread.projectId] ?? null,
+      };
+    });
+    if (labelQueue.size > 0) void drainLabels();
+    // A coordinator that appeared since the last hourly pass gets its
+    // numbers now rather than at the next hour.
+    if (coordinators.some((row) => row.metrics === null)) scheduleCatchUp();
+    return { coordinators };
+  };
+
+  let lastCatchUp = 0;
+  const scheduleCatchUp = () => {
+    if (Date.now() - lastCatchUp < 10 * 60_000 || deps.signal.aborted) return;
+    lastCatchUp = Date.now();
+    void refreshMetrics().catch((error: unknown) =>
+      bb.log.warn(`decisions: metrics catch-up failed: ${String(error)}`),
+    );
+  };
+
+  let refreshing: Promise<void> | null = null;
+  const refreshMetrics = (): Promise<void> => {
+    refreshing ??= (async () => {
+      try {
+        const gh = await deps.gh();
+        if (gh === null) return;
+        const threads = await coordinatorThreads();
+        const byProject = await projects([...new Set(threads.map((thread) => thread.projectId))]);
+        const targets = [
+          ...new Map(
+            threads.flatMap((thread) => {
+              const repo = githubRepoFromRemote(byProject.get(thread.projectId)?.remote);
+              return repo === null ? [] : [[thread.projectId, repo] as const];
+            }),
+          ),
+        ];
+        const current = await readMetrics();
+        const next: Record<string, CoordinatorMetrics> = {};
+        await mapLimit(targets, 2, async ([projectId, repo]) => {
+          if (deps.signal.aborted) return;
+          try {
+            const computed = await computeMetrics(bb, gh, projectId, repo, deps);
+            if (computed !== null) next[projectId] = computed;
+            else if (current[projectId]) next[projectId] = current[projectId]!;
+          } catch (error) {
+            bb.log.warn(`decisions: metrics for ${repo} failed: ${String(error)}`);
+            if (current[projectId]) next[projectId] = current[projectId]!;
+          }
+        });
+        if (deps.signal.aborted) return;
+        await bb.storage.kv.set(METRICS_KEY, next);
+        invalidateCoordinators();
+      } finally {
+        refreshing = null;
+      }
+    })();
+    return refreshing;
+  };
+
+  bb.background.schedule("coordinator-metrics", "23 * * * *", () => refreshMetrics());
+  // First install: fill the sidebar without waiting for the hour.
+  const firstFill = setTimeout(() => {
+    void readMetrics().then((metrics) =>
+      Object.keys(metrics).length === 0 && !deps.signal.aborted ? refreshMetrics() : undefined,
+    );
+  }, 15_000);
+  firstFill.unref?.();
+  deps.signal.addEventListener("abort", () => clearTimeout(firstFill), { once: true });
+
+  // ── Events ────────────────────────────────────────────────────────────────
+  bb.events.on("thread.idle", () => {
+    invalidateDecisions();
+    invalidateCoordinators();
+  });
+  bb.events.on("thread.failed", () => invalidateDecisions());
+  bb.background.service("decisions-watch", {
+    async start(signal) {
+      const unsubscribe = bb.sdk.subscribe({
+        event: "thread:changed",
+        callback: (event) => {
+          if (event.changes.includes("interactions-changed")) invalidateDecisions();
+          // A rename or a new parent can make or unmake a coordinator; the
+          // sidebar's refetch rescores the thread.
+          if (event.changes.includes("title-changed") || event.changes.includes("parent-changed")) {
+            invalidateCoordinators();
+          }
+        },
+      });
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) return resolve();
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      unsubscribe();
+    },
+  });
+
+  // ── Card images ───────────────────────────────────────────────────────────
+  /** A card image file, read from the thread's machine, then the server's. */
+  const readImageFile = async (
+    threadId: string,
+    path: string,
+  ): Promise<{ bytes: Buffer; type: string } | null> => {
+    const type = imageTypeOf(path);
+    if (type === null) return null;
+    const find = (archived: boolean) =>
+      bb.sdk.threads.list({ threadIds: [threadId], archived, includeHidden: true, limit: 1 });
+    const thread = (await find(false))[0] ?? (await find(true))[0];
+    const hosts = [thread?.environmentHostId ?? undefined, undefined].filter(
+      (host, index, all) => all.indexOf(host) === index,
+    );
+    for (const hostId of hosts) {
+      try {
+        const file = await bb.sdk.files.read({ path, ...(hostId ? { hostId } : {}) });
+        const bytes = Buffer.from(
+          file.content,
+          file.contentEncoding === "base64" ? "base64" : "utf8",
+        );
+        if (bytes.byteLength > MAX_IMAGE_BYTES) return null;
+        return { bytes, type };
+      } catch {
+        // Try the next machine.
+      }
+    }
+    return null;
+  };
+
+  // Serves only images a card lists, by position: never an arbitrary path.
+  bb.http.route("GET", "/decision-image", async (c) => {
+    const threadId = c.req.query("threadId") ?? "";
+    const itemId = c.req.query("itemId") ?? "";
+    const index = Number(c.req.query("index"));
+    const card = threadId.length > 0 ? await readCard(threadId) : null;
+    const ref = card?.items.find((item) => item.id === itemId)?.images?.[index];
+    if (ref === undefined || isImageUrl(ref)) return c.text("Not found", 404);
+    const image = await readImageFile(threadId, ref).catch(() => null);
+    if (image === null) return c.text("Not found", 404);
+    return new Response(new Uint8Array(image.bytes), {
+      headers: {
+        "content-type": image.type,
+        "cache-control": "private, max-age=600",
+        "x-content-type-options": "nosniff",
+        // An svg is drawn as an image; it may not run script or load anything.
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+      },
+    });
+  });
+
+  // ── Agent tools ───────────────────────────────────────────────────────────
+  const registerTools = (text: { tool(name: string): { description: string } }) => {
+    bb.agents.registerTool({
+      name: POST_DECISION_CARD_TOOL,
+      description: text.tool(POST_DECISION_CARD_TOOL).description,
+      presentation: {
+        label: { pending: "Posting a decision card", completed: "Posted a decision card" },
+        icon: { glyph: "ListTodo" },
+      },
+      parameters: decisionCardInputSchema,
+      async execute(input, ctx) {
+        const empty =
+          !input.questions?.length && !input.nextSteps?.length && !input.looseEnds?.length;
+        // Every image file must be readable now, so a typo fails here rather
+        // than as a broken tile on the user's homepage.
+        const files = (input.questions ?? []).flatMap((question) =>
+          (question.images ?? []).filter((ref) => !isImageUrl(ref)),
+        );
+        const unreadable: string[] = [];
+        for (const path of files) {
+          const image = await readImageFile(ctx.threadId, path).catch(() => null);
+          if (image === null) unreadable.push(path);
+        }
+        if (unreadable.length > 0) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Not posted: these image files could not be read on this thread's machine (or are over ${MAX_IMAGE_BYTES / 1_048_576} MB): ${unreadable.join(", ")}. Fix the paths and call the tool again.`,
+              },
+            ],
+            isError: true,
+          };
+        }
+        await writeCard(ctx.threadId, empty ? null : cardFromInput(input, Date.now()));
+        return empty
+          ? "Cleared this thread's decision card: it lists nothing for the user, so it is not on their homepage."
+          : "Posted. The card is on the user's homepage Decisions list; each answer, step or hand-back arrives here as a new message.";
+      },
+    });
+    bb.agents.registerTool({
+      name: SET_COORDINATOR_STATUS_TOOL,
+      description: text.tool(SET_COORDINATOR_STATUS_TOOL).description,
+      presentation: {
+        label: { pending: "Updating status", completed: "Updated status" },
+        icon: { glyph: "Info" },
+      },
+      parameters: coordinatorStatusInputSchema,
+      async execute(input, ctx) {
+        await bb.sdk.threads.updatePluginMetadata({
+          threadId: ctx.threadId,
+          set: { [COORDINATOR_STATUS_KEY]: { headline: input.headline, updatedAt: Date.now() } },
+        });
+        invalidateCoordinators();
+        return "Status updated. It shows under this thread's name in the sidebar.";
+      },
+    });
+  };
+
+  /** Tools to list for one agent session. */
+  const toolsFor = (session: { thread: { id: string } }) =>
+    coordinatorIdSet.has(session.thread.id)
+      ? [POST_DECISION_CARD_TOOL, SET_COORDINATOR_STATUS_TOOL]
+      : [POST_DECISION_CARD_TOOL];
+  // The agent configure is synchronous, so the set must exist before a turn.
+  const warmUp = setTimeout(() => {
+    if (!deps.signal.aborted) void coordinatorThreads().catch(() => undefined);
+  }, 2_000);
+  warmUp.unref?.();
+  deps.signal.addEventListener("abort", () => clearTimeout(warmUp), { once: true });
+
+  // ── RPC handlers ──────────────────────────────────────────────────────────
+  const handlers = {
+    listDecisions,
+    listCoordinators,
+    async answerInteraction(input: {
+      threadId: string;
+      interactionId: string;
+      via: "resolve" | "respond";
+      answers: Record<string, { selected: string[]; freeText?: string }>;
+    }) {
+      try {
+        if (input.via === "resolve") {
+          await bb.sdk.threads.interactions.resolve({
+            threadId: input.threadId,
+            interactionId: input.interactionId,
+            resolution: { kind: "user_answer", answers: input.answers },
+          });
+        } else {
+          await bb.sdk.threads.interactions.respond({
+            threadId: input.threadId,
+            interactionId: input.interactionId,
+            value: { answers: input.answers },
+          });
+        }
+        invalidateDecisions();
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    async actOnCard(input: {
+      threadId: string;
+      itemId: string;
+      action: CardAction["kind"];
+      answer?: string;
+    }) {
+      const card = await readCard(input.threadId);
+      if (card === null) return { ok: false, reason: "This card is gone." };
+      const action: CardAction =
+        input.action === "answer"
+          ? { kind: "answer", answer: input.answer ?? "" }
+          : { kind: input.action };
+      if (action.kind === "answer" && action.answer === "")
+        return { ok: false, reason: "Empty answer." };
+      const result = applyCardAction(card, input.itemId, action);
+      if (result === null) return { ok: false, reason: "That item cannot do this." };
+      await writeCard(input.threadId, result.card);
+      if (result.message !== null) {
+        try {
+          await sendToThread(input.threadId, result.message);
+          await bb.sdk.threads.markRead({ threadId: input.threadId }).catch(() => undefined);
+        } catch (error) {
+          await writeCard(input.threadId, card);
+          return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+        }
+      }
+      return { ok: true };
+    },
+    async clearCard({ threadId }: { threadId: string }) {
+      await writeCard(threadId, null);
+      return { ok: true };
+    },
+    async dismissFailure({ threadId }: { threadId: string }) {
+      const dismissed =
+        dismissedSchema.safeParse(await bb.storage.kv.get(DISMISSED_KEY)).data ?? {};
+      const now = Date.now();
+      const kept = Object.fromEntries(
+        Object.entries(dismissed).filter(([, at]) => at > now - 7 * DAY_MS),
+      );
+      kept[threadId] = now;
+      await bb.storage.kv.set(DISMISSED_KEY, kept);
+      invalidateDecisions();
+      return { ok: true };
+    },
+    async retryThread({ threadId }: { threadId: string }) {
+      try {
+        await bb.sdk.threads.retry({ threadId });
+        invalidateDecisions();
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    async continueThread({ threadId }: { threadId: string }) {
+      try {
+        await sendToThread(threadId, "Continue where you left off, then report back.");
+        invalidateDecisions();
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    async markThreadsRead({ threadIds }: { threadIds: string[] }) {
+      await mapLimit(threadIds, 6, (threadId) =>
+        bb.sdk.threads.markRead({ threadId }).catch(() => undefined),
+      );
+      invalidateDecisions();
+      return { ok: true };
+    },
+  };
+
+  return {
+    handlers,
+    registerTools,
+    toolsFor,
+    refreshMetrics,
+    explainCoordinator,
+    setCoordinatorOverride,
+  };
+}
+
+// ── Interaction parsing ─────────────────────────────────────────────────────
+
+type ParsedQuestion = Decisions["questions"][number]["questions"][number];
+
+const pluginQuestionsSchema = z.object({
+  questions: z.array(
+    z.object({
+      id: z.string(),
+      prompt: z.string(),
+      multiSelect: z.boolean().default(false),
+      allowFreeText: z.boolean().default(true),
+      options: z
+        .array(
+          z.object({ value: z.string(), label: z.string(), description: z.string().optional() }),
+        )
+        .default([]),
+    }),
+  ),
+});
+
+export function parseQuestions(
+  interaction: Interaction,
+): { via: "resolve" | "respond"; questions: ParsedQuestion[] } | null {
+  const payload = interaction.payload as { kind: string; questions?: unknown; data?: unknown };
+  if (payload.kind === "user_question") {
+    const parsed = pluginQuestionsSchema.safeParse({ questions: payload.questions });
+    return parsed.success ? { via: "resolve", questions: parsed.data.questions } : null;
+  }
+  if (payload.kind === "plugin") {
+    const parsed = pluginQuestionsSchema.safeParse(payload.data);
+    return parsed.success && parsed.data.questions.length > 0
+      ? { via: "respond", questions: parsed.data.questions }
+      : null;
+  }
+  return null;
+}
+
+function approvalDetail(interaction: Interaction): string | null {
+  const payload = interaction.payload as {
+    kind: string;
+    title?: string;
+    subject?: {
+      kind?: string;
+      command?: string;
+      toolName?: string | null;
+      writeScope?: string | null;
+    };
+  };
+  if (payload.kind === "plugin") return payload.title ?? null;
+  const subject = payload.subject;
+  if (subject?.command) return subject.command;
+  if (subject?.writeScope) return subject.writeScope;
+  return subject?.toolName ?? null;
+}
+
+// ── GitHub metrics ──────────────────────────────────────────────────────────
+
+const searchPage = z.object({
+  issueCount: z.number(),
+  pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
+  nodes: z.array(
+    z
+      .object({
+        createdAt: z.string(),
+        mergedAt: z.string().nullable().optional(),
+        closedAt: z.string().nullable().optional(),
+      })
+      .partial(),
+  ),
+});
+
+async function searchAll(gh: GhRunner, query: string, maxPages: number) {
+  const resolutions: Resolution[] = [];
+  let total = 0;
+  let cursor: string | null = null;
+  for (let page = 0; page < maxPages; page++) {
+    const after: string = cursor === null ? "" : `, after: ${JSON.stringify(cursor)}`;
+    const response = await githubGraphql(
+      gh,
+      `query { search(type: ISSUE, first: 100${after}, query: ${JSON.stringify(query)}) {
+        issueCount pageInfo { hasNextPage endCursor }
+        nodes { ... on PullRequest { createdAt mergedAt } ... on Issue { createdAt closedAt } }
+      } }`,
+    );
+    const parsed = searchPage.safeParse(
+      (response.raw as { data?: { search?: unknown } } | null)?.data?.search,
+    );
+    if (!parsed.success) break;
+    total = parsed.data.issueCount;
+    for (const node of parsed.data.nodes) {
+      const resolved = node.mergedAt ?? node.closedAt;
+      if (node.createdAt && resolved) {
+        resolutions.push({
+          openedAt: Date.parse(node.createdAt),
+          resolvedAt: Date.parse(resolved),
+        });
+      }
+    }
+    if (!parsed.data.pageInfo.hasNextPage) break;
+    cursor = parsed.data.pageInfo.endCursor;
+  }
+  return { total, resolutions };
+}
+
+const repoSchema = z.object({
+  pullRequests: z.object({
+    totalCount: z.number(),
+    nodes: z.array(
+      z.object({
+        isDraft: z.boolean(),
+        commits: z.object({
+          nodes: z.array(
+            z.object({
+              commit: z.object({ statusCheckRollup: z.object({ state: z.string() }).nullable() }),
+            }),
+          ),
+        }),
+      }),
+    ),
+  }),
+  issues: z.object({ totalCount: z.number() }),
+});
+
+async function computeMetrics(
+  bb: BbPluginApi,
+  gh: GhRunner,
+  projectId: string,
+  repo: string,
+  deps: DecisionDeps,
+): Promise<CoordinatorMetrics | null> {
+  const [owner, name] = repo.split("/");
+  const now = Date.now();
+  const since = new Date(now - MTTR_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const response = await githubGraphql(
+    gh,
+    `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
+      pullRequests(states: OPEN, first: 100) { totalCount nodes { isDraft
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }
+      issues(states: OPEN) { totalCount }
+    } }`,
+  );
+  if (response.aborted) return null;
+  const parsed = repoSchema.safeParse(
+    (response.raw as { data?: { repository?: unknown } } | null)?.data?.repository,
+  );
+  if (!parsed.success) return null;
+  const pulls = parsed.data.pullRequests.nodes;
+  const failing = pulls.filter((pull) => {
+    const state = pull.commits.nodes[0]?.commit.statusCheckRollup?.state;
+    return state === "FAILURE" || state === "ERROR";
+  }).length;
+  const drafts = pulls.filter((pull) => pull.isDraft).length;
+
+  const [merged, closed] = await Promise.all([
+    searchAll(gh, `repo:${repo} is:pr is:merged merged:>=${since}`, 5),
+    searchAll(gh, `repo:${repo} is:issue is:closed closed:>=${since}`, 5),
+  ]);
+  if (deps.signal.aborted) return null;
+
+  // Worker threads: every non-root thread of the project in the window.
+  const threadRows = (
+    await Promise.all([
+      bb.sdk.threads.list({ projectId, archived: true, limit: 500 }),
+      bb.sdk.threads.list({ projectId, archived: false, limit: 500 }),
+    ])
+  ).flat();
+  const windowStart = now - MTTR_DAYS * DAY_MS;
+  const workers = threadRows.filter(
+    (thread) => thread.parentThreadId !== null && (thread.archivedAt ?? now) > windowStart,
+  );
+  const threadResolutions: Resolution[] = workers.flatMap((thread) =>
+    thread.archivedAt === null
+      ? []
+      : [{ openedAt: thread.createdAt, resolvedAt: thread.archivedAt }],
+  );
+  const concurrency = workerConcurrency(
+    workers.map((thread) => ({ startedAt: thread.createdAt, endedAt: thread.archivedAt })),
+    now,
+  );
+  const backlog = backlogEstimate(parsed.data.issues.totalCount, closed.total, concurrency);
+  return {
+    repo,
+    prOpen: parsed.data.pullRequests.totalCount - drafts,
+    prDraft: drafts,
+    prFailing: failing,
+    issuesOpen: parsed.data.issues.totalCount,
+    closedPerDay: backlog.closedPerDay,
+    drainDays: backlog.drainDays,
+    threadsForWeek: backlog.threadsForWeek,
+    mttr: mttrSeries([...merged.resolutions, ...closed.resolutions, ...threadResolutions], now),
+    computedAt: now,
+  };
+}

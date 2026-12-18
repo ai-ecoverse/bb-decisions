@@ -74,6 +74,7 @@ import { nextThreadIdAfterSettle } from "../../lib/inbox";
 import { archiveAsksFirst, archiveCascade, isPlainThread } from "../../lib/optimistic-settles";
 import type { SettleOwner } from "../../lib/settle-owner";
 import {
+  asksUser,
   buildInboxTree,
   createShelfArrivals,
   nestDropAllowed,
@@ -107,6 +108,8 @@ import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { NewThreadFab } from "./new-thread-fab";
 import { NewCaptainDialog, type NewCaptainRequest } from "./new-captain-dialog";
 import { useCaptainRoster } from "../../hooks/use-captain";
+import { useCoordinatorIds, useCoordinatorRows } from "../../hooks/use-coordinators";
+import { coordinatorLoad, QUIET_COORDINATOR_MAX } from "../../lib/decisions";
 import { useAutomationThreadIds } from "../../hooks/use-automation-threads";
 import { repoChoices } from "../../lib/new-captain";
 import { MachineAppearanceProvider, useRemoteMachine } from "./machine-appearance";
@@ -250,11 +253,20 @@ function InboxList({
   // `captains` RPC ids once answered), independent of plugin availability.
   const {
     available: captainAvailable,
-    captainIds,
-    shelvedIds,
+    captainIds: captainPluginIds,
+    shelvedIds: captainShelvedIds,
     needsYou,
     refetch: refetchCaptain,
   } = useCaptainRoster(threads);
+  // Coordinators (matched by title on the server) share the Captains shelf
+  // and stay on it while they snooze themselves between reminders.
+  const coordinatorIds = useCoordinatorIds();
+  // A pinned coordinator stays on Pinned: an explicit pin beats the title match.
+  const shelfCoordinatorIds = useUnpinnedIds(threads, coordinatorIds);
+  const captainIds = useUnionIds(captainPluginIds, shelfCoordinatorIds);
+  // Quiet coordinators (no open PRs, nothing for the user) fold into Shelved.
+  const quietCoordinatorIds = useQuietCoordinatorIds(threads);
+  const shelvedIds = useUnionIds(captainShelvedIds, quietCoordinatorIds);
   const captainProjectIds = useCaptainProjectIds(threads);
   const automationIds = useAutomationThreadIds();
   const { tree, shelves, foldingThreads, toggleThread, revealFamily } = useInboxTree(
@@ -262,6 +274,7 @@ function InboxList({
     lifecycle,
     captainIds,
     automationIds,
+    coordinatorIds,
   );
   useSidebarRefresh(refetchCaptain, workerActivity.refresh);
   const captainsAttention = useMemo(
@@ -282,7 +295,7 @@ function InboxList({
   );
   const { pinned, captains, nextAction, waiting, slopcop, automation } = groupedShelves;
   const { shelfViews, windowLayout, captainsOpen, waitingOpen, slopcopOpen, automationOpen } =
-    useShelfWindow(groupedShelves, grouped, isGroupCollapsed);
+    useShelfWindow(groupedShelves, grouped, isGroupCollapsed, coordinatorIds.size > 0);
   const visibleActiveRows = useMemo(
     () =>
       collectVisibleActiveRows(
@@ -364,6 +377,7 @@ function InboxList({
     return (
       <ThreadCard
         isCaptain={captainIds.has(thread.id)}
+        isCoordinator={coordinatorIds.has(thread.id)}
         isUnread={row.isUnread}
         thread={thread}
         shelf={shelf}
@@ -836,7 +850,9 @@ function useShelfWindow(
   groupedShelves: Record<InboxShelf, readonly ProjectGroupRows[]>,
   grouped: boolean,
   isGroupCollapsed: (key: string) => boolean,
+  hasCoordinators: boolean,
 ) {
+  const captainsLabel = hasCoordinators ? "Coordinators" : "Captains";
   // Pinned and Next Action always show; the rest fold.
   const [captainsOpen, setCaptainsOpen] = useState(true);
   const [snoozedOpen, setSnoozedOpen] = useState(false);
@@ -855,7 +871,7 @@ function useShelfWindow(
     { shelf: "pinned", label: "Pinned" },
     {
       shelf: "captains",
-      label: "Captains",
+      label: captainsLabel,
       fold: { expanded: captainsOpen, onToggle: () => setCaptainsOpen((open) => !open) },
     },
     { shelf: "nextAction", label: "Next Action" },
@@ -1456,6 +1472,7 @@ function useInboxTree(
   lifecycle: LifecycleApi,
   captainIds: ReadonlySet<string>,
   automationIds: ReadonlySet<string>,
+  alwaysActiveIds: ReadonlySet<string>,
 ) {
   // Folded families are the backend's `expandedThreads` preference, kept
   // across reloads and windows. Folded project groups stay session state below.
@@ -1477,15 +1494,19 @@ function useInboxTree(
     () =>
       buildInboxTree(
         threads,
-        (thread) => (lifecycle.shelfFor(thread) === "snoozed" ? "snoozed" : "active"),
+        (thread) =>
+          !alwaysActiveIds.has(thread.id) && lifecycle.shelfFor(thread) === "snoozed"
+            ? "snoozed"
+            : "active",
         {
           arrivals,
           snoozedAtFor: lifecycle.snoozedAtFor,
           captainIds,
           automationIds,
+          coordinatorIds: alwaysActiveIds,
         },
       ),
-    [lifecycle, threads, arrivals, captainIds, automationIds],
+    [lifecycle, threads, arrivals, captainIds, automationIds, alwaysActiveIds],
   );
   const shelves = useMemo(() => {
     const rows = (shelf: (typeof tree)[number]["shelf"]) =>
@@ -1783,4 +1804,50 @@ function ShelfHeader({
       </button>
     </h2>
   );
+}
+
+const NO_UNION: ReadonlySet<string> = new Set();
+
+/** The union of two id sets, with an identity that only changes with membership. */
+function useUnionIds(a: ReadonlySet<string>, b: ReadonlySet<string>): ReadonlySet<string> {
+  const joined = useMemo(() => [...new Set([...a, ...b])].sort().join(","), [a, b]);
+  return useMemo(() => (joined === "" ? NO_UNION : new Set(joined.split(","))), [joined]);
+}
+
+/** The ids in `ids` whose thread is not pinned. */
+function useUnpinnedIds(
+  threads: readonly PluginSidebarThread[],
+  ids: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const joined = useMemo(
+    () =>
+      threads
+        .filter((thread) => ids.has(thread.id) && !thread.isPinned)
+        .map((thread) => thread.id)
+        .sort()
+        .join(","),
+    [threads, ids],
+  );
+  return useMemo(() => (joined === "" ? NO_UNION : new Set(joined.split(","))), [joined]);
+}
+
+/**
+ * Coordinators with little going on fold into Shelved: open issues, open PRs
+ * and open threads add up to QUIET_COORDINATOR_MAX or fewer, and it asks the
+ * user nothing.
+ */
+function useQuietCoordinatorIds(threads: readonly PluginSidebarThread[]): ReadonlySet<string> {
+  const rows = useCoordinatorRows();
+  const joined = useMemo(() => {
+    const ids: string[] = [];
+    for (const thread of threads) {
+      const row = rows.get(thread.id);
+      // An unread report is the normal state of a coordinator, so only a
+      // question or an approval keeps a quiet one out of Shelved.
+      if (row === undefined || asksUser(thread)) continue;
+      if (coordinatorLoad(row) <= QUIET_COORDINATOR_MAX) ids.push(thread.id);
+    }
+    return ids.sort().join(",");
+  }, [threads, rows]);
+  return useMemo(() => (joined === "" ? NO_UNION : new Set(joined.split(","))), [joined]);
 }

@@ -63,6 +63,7 @@
     "app.css",
     "thread-namer.ts",
     "thread-naming-server.ts",
+    "decisions-server.ts",
     "lib/",
     "components/",
     "hooks/",
@@ -119,7 +120,7 @@
     "dev": "bb plugin dev .",
     "build": "bb plugin build .",
     "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile ../../node_modules/.cache/tsc/plugins-gtd-sidebar.tsbuildinfo",
-    "test": "bun test --isolate --timeout=30000 test/*.test.ts && node --import ../../scripts/test-tmp-root-preload.mjs --experimental-strip-types --test test/feature-settings.node.ts test/snooze-family.node.ts test/family-folds.node.ts test/deletion-refresh.node.ts test/cli.node.ts test/automation-shelf.node.ts test/self-snooze.node.ts",
+    "test": "bun test --isolate --timeout=30000 test/*.test.ts && node --import ../../scripts/test-tmp-root-preload.mjs --experimental-strip-types --test test/feature-settings.node.ts test/snooze-family.node.ts test/family-folds.node.ts test/deletion-refresh.node.ts test/cli.node.ts test/automation-shelf.node.ts test/self-snooze.node.ts test/decision-tools.node.ts",
     "clean": "rm -rf dist"
   },
   "bundledDependencies": [

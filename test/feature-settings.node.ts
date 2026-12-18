@@ -13,6 +13,7 @@ describe("public feature opt-ins", () => {
       }
       assert.equal(descriptors.gitButlerBranches?.default, false);
       assert.equal(descriptors.agentSelfSnooze?.default, false);
+      assert.equal(descriptors.agentDecisionCards?.default, false);
       assert.equal(
         harness.inspection.registrations.rpcMethods.includes("listEnvironmentBranches"),
         true,
@@ -38,7 +39,7 @@ describe("public feature opt-ins", () => {
           }
           assert.deepEqual(
             registrations.agentTools.map((tool) => tool.name),
-            ["snooze_this_thread"],
+            ["post_decision_card", "set_coordinator_status", "snooze_this_thread"],
           );
           assert.equal(registrations.rpcMethods.includes("listInitiatives"), false);
           assert.equal(registrations.rpcMethods.includes("createInitiative"), false);

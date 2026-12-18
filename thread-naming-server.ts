@@ -18,7 +18,9 @@ export function registerThreadNaming(
   bb: BbPluginApi,
   options: {
     settings: NamingSettings;
-    agentTool?: () => { name: string; instructions?: string } | null;
+    agentTools?: (session: {
+      thread: { id: string; title: string | null; parentThreadId: string | null };
+    }) => ReadonlyArray<{ name: string; instructions?: string }>;
   },
 ): { renameCommand: ReturnType<typeof cliCommand> } {
   const { settings } = options;
@@ -40,11 +42,14 @@ export function registerThreadNaming(
   const agentRenames = createAgentRenameGuard(bb);
   // Selecting nothing would drop the manifest skill from every thread.
   bb.agents.configure((session) => {
-    const tool = options.agentTool?.();
+    const tools = options.agentTools?.(session) ?? [];
+    const toolInstructions = tools
+      .flatMap((tool) => (tool.instructions ? [tool.instructions] : []))
+      .join("\n\n");
     const agentSelection = {
-      tools: tool ? [tool.name] : [],
+      tools: tools.map((tool) => tool.name),
       skills: ["configure-gtd-naming"],
-      ...(tool?.instructions ? { instructions: tool.instructions } : {}),
+      ...(toolInstructions ? { instructions: toolInstructions } : {}),
     };
     // Child threads are named by their parent; side chats are plugin-owned forks.
     if (
@@ -59,7 +64,7 @@ export function registerThreadNaming(
       const rules = projectTitleRules.peek(session.project.id, session.environment?.id ?? null);
       return {
         ...agentSelection,
-        instructions: [tool?.instructions, renderAgentRenameInstructions(rules)]
+        instructions: [toolInstructions, renderAgentRenameInstructions(rules)]
           .filter(Boolean)
           .join("\n\n"),
       };

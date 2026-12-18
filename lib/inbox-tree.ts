@@ -126,6 +126,11 @@ export interface InboxSort {
   captainIds?: ReadonlySet<string>;
   /** Thread ids the user shelved on Automation (`bb gtd-sidebar shelve`). */
   automationIds?: ReadonlySet<string>;
+  /**
+   * Coordinators found by behaviour. Like Captains, their workers report to
+   * them, so a worker's unread turn does not put a dot on the folded row.
+   */
+  coordinatorIds?: ReadonlySet<string>;
 }
 
 interface ResolvedSort {
@@ -134,6 +139,7 @@ interface ResolvedSort {
   now: number;
   captainIds: ReadonlySet<string>;
   automationIds: ReadonlySet<string>;
+  coordinatorIds: ReadonlySet<string>;
 }
 
 /**
@@ -225,7 +231,10 @@ function linkedParentIds(
   return parents;
 }
 
-function aggregateFamilies(roots: readonly InboxThreadNode[]): void {
+function aggregateFamilies(
+  roots: readonly InboxThreadNode[],
+  coordinatorIds: ReadonlySet<string>,
+): void {
   const preorder: InboxThreadNode[] = [];
   const stack = [...roots];
   while (stack.length) {
@@ -244,7 +253,11 @@ function aggregateFamilies(roots: readonly InboxThreadNode[]): void {
       // recovered error (e.g. host restart) must not pin a permanent dot on
       // the Captain row. Live status (working, waiting-for-input) still rolls
       // up via `statusThread`.
-      if (!isLongLivedThread(node.thread)) node.hasUnread ||= child.hasUnread;
+      // Coordinators found by behaviour get the same rule: opening one never
+      // clears a worker's unread turn, so the dot could not be cleared.
+      if (!isLongLivedThread(node.thread) && !coordinatorIds.has(node.thread.id)) {
+        node.hasUnread ||= child.hasUnread;
+      }
       if (statusPriority(child.statusThread) > statusPriority(node.statusThread))
         node.statusThread = child.statusThread;
     }
@@ -362,6 +375,7 @@ export function buildInboxTree(
     now: sort.now ?? Date.now(),
     captainIds: sort.captainIds ?? NO_CAPTAINS,
     automationIds: sort.automationIds ?? NO_AUTOMATIONS,
+    coordinatorIds: sort.coordinatorIds ?? NO_AUTOMATIONS,
   };
   const nodes = new Map(
     threads.map((thread) => [thread.id, createInboxNode(thread, lifecycleFor, resolved)]),
@@ -373,7 +387,7 @@ export function buildInboxTree(
     if (parentId) nodes.get(parentId)!.children.push(node);
     else roots.push(node);
   }
-  aggregateFamilies(roots);
+  aggregateFamilies(roots, resolved.coordinatorIds);
   for (const root of roots) root.shelf = rootShelf(root, resolved.automationIds);
   return roots.sort(familyComparator());
 }

@@ -25,6 +25,7 @@ import {
 import { STATUS_SLOT_CLASS, StatusOrTime } from "./status-slot";
 import { FadingText, HostLead } from "./thread-details";
 import { useRowPullRequest } from "../../hooks/use-row-pull-request";
+import { CoordinatorLine } from "../decisions/coordinator-line";
 import { useCommittedEvent } from "../../hooks/use-committed-event";
 import { useNestRow, type SidebarDragApi } from "../../hooks/use-nest-drag";
 import { isLongLivedThread } from "../../lib/long-lived";
@@ -45,6 +46,8 @@ export {
 
 interface ThreadCardProps {
   isCaptain: boolean;
+  /** A long-lived coordinator (by title): draws its status lines, wherever it sits. */
+  isCoordinator: boolean;
   thread: PluginSidebarThread;
   isUnread: boolean;
   shelf: ActiveThreadShelf;
@@ -114,6 +117,7 @@ export const ThreadCard = memo(function ThreadCard(props: ThreadCardProps) {
  */
 const ThreadCardBody = memo(function ThreadCardBody({
   isCaptain,
+  isCoordinator,
   thread,
   isUnread,
   shelf,
@@ -155,7 +159,9 @@ const ThreadCardBody = memo(function ThreadCardBody({
   const { title: titleText, rename, menuState, shortcut, statusId } = rowState;
   // A Captain stays open (lib/long-lived), so its row offers no Snooze or
   // Settle at all; the right-click menu still lists them, disabled with why.
-  const showActions = !isLongLivedThread(thread) && (shelf === "nextAction" || canPark);
+  // Coordinators share the Captains shelf and stay on it, so their row offers
+  // no Snooze or Settle either.
+  const showActions = rowOffersParking(thread, isCoordinator, shelf, canPark);
   const rowClassName = cn(
     "group/card",
     threadRowBaseClass({
@@ -293,6 +299,7 @@ const ThreadCardBody = memo(function ThreadCardBody({
           />
         )}
       </div>
+      <CoordinatorLine threadId={thread.id} isCoordinator={isCoordinator} depth={depth} />
     </ThreadRowFrame>
   );
 
@@ -488,6 +495,17 @@ function DesktopThreadSummary({
       </span>
     </>
   );
+}
+
+/** Whether the row draws Snooze and Settle: never on a Captain or a coordinator. */
+function rowOffersParking(
+  thread: PluginSidebarThread,
+  isCoordinator: boolean,
+  shelf: ActiveThreadShelf,
+  canPark: boolean,
+): boolean {
+  if (isLongLivedThread(thread) || isCoordinator) return false;
+  return shelf === "nextAction" || canPark;
 }
 
 /** A long-lived thread, or one whose settle is waiting on bb, offers no swipe to Archive. */

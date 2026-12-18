@@ -4,6 +4,31 @@
 
 ### Minor Changes
 
+- A Decisions section on the homepage lists the threads that need you:
+  failures (Retry, Dismiss), open questions answered in place, decision
+  cards, turns that stopped mid-task (Continue), and unread turns idle past
+  a threshold. The selected project's decisions come first, then every
+  other project. The same list opens as "Decision inbox" from the right
+  panel's New tab, and a thread's open card shows in the context row above
+  its composer.
+- A `post_decision_card` agent tool (setting "Let agents post decision
+  cards", off by default) puts questions, next steps and loose ends on a
+  card. Answers, Run and Hand back reach the agent as messages. A question
+  may carry one image per option, drawn as a gallery with a full-size viewer.
+- Long-lived coordinator threads are found from their behaviour (age,
+  dispatched workers, turns started by automations and wakes) and share the
+  Captains shelf as "Coordinators". Each row shows open, draft and failing
+  PRs, open issues with a drain estimate, a 14-day median time-to-resolution
+  sparkline, and a status line from `set_coordinator_status` or, optionally,
+  Claude Haiku. Quiet coordinators fold into Shelved; a pinned one stays on
+  Pinned. `bb gtd-sidebar coordinator <thread> [--set on|off|auto]` explains
+  or overrides the verdict.
+
+### Patch Changes
+
+- A coordinator's folded row no longer shows a worker's unread turn, which
+  opening the coordinator could never clear.
+
 - Captains hidden with Captain's Hide menu item move to a Shelved group at
   the bottom of the Captains shelf, folded by default; unfold it to see and
   open them. A hidden Captain with a Needs you item stays in the main list

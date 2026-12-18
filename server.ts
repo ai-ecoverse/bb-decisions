@@ -42,6 +42,7 @@ import {
   type SelfSnoozeInput,
 } from "./lib/self-snooze.ts";
 import { instructionFiles } from "@bb-plugins/instructions";
+import { registerDecisions } from "./decisions-server.ts";
 import {
   createGhRunner,
   githubGraphql,
@@ -388,6 +389,28 @@ export default async function plugin(bb: BbPluginApi) {
         "Give agents a tool to snooze their own thread while they wait on something outside it, such as CI or a review. The snooze starts when the agent's turn ends. Applies from each thread's next session.",
       default: false,
     },
+    agentDecisionCards: {
+      type: "boolean",
+      label: "Let agents post decision cards",
+      description:
+        "Give agents a tool to put their open questions, next steps and loose ends on the homepage Decisions list, and give coordinator threads a tool to set their sidebar status line. Applies from each thread's next session.",
+      default: false,
+    },
+    decisionIdleMinutes: {
+      type: "number",
+      label: "Decisions: idle minutes before an unread turn shows",
+      description:
+        "An unread finished turn without a decision card joins the homepage Decisions list after this many idle minutes. Failures, questions and cards show at once.",
+      default: 30,
+    },
+    coordinatorStatusModel: {
+      type: "select",
+      label: "Coordinator status lines",
+      description:
+        "How the sidebar writes a coordinator's status line when the coordinator has not set one. 'claude-haiku' rewrites its last message with Claude Code's smallest model on the bb server's machine (no tools, no settings, no saved session); 'off' uses the message's first sentence.",
+      options: ["off", "claude-haiku"],
+      default: "off",
+    },
   });
   // Agents snooze their own thread. The tool is offered only while the
   // setting is on; `configure` is synchronous, so the setting is mirrored.
@@ -397,17 +420,66 @@ export default async function plugin(bb: BbPluginApi) {
     () => undefined,
   );
   pluginSettings.onChange((next) => (selfSnoozeEnabled = next.agentSelfSnooze));
+  let decisionToolsEnabled = false;
+  void pluginSettings.get().then(
+    (values) => (decisionToolsEnabled = values.agentDecisionCards),
+    () => undefined,
+  );
+  pluginSettings.onChange((next) => (decisionToolsEnabled = next.agentDecisionCards));
   const agentText = instructionFiles(import.meta.url);
 
-  const { renameCommand } = registerThreadNaming(bb, {
-    settings: pluginSettings,
-    agentTool: () =>
-      selfSnoozeEnabled
-        ? { name: SELF_SNOOZE_TOOL, instructions: agentText.tool(SELF_SNOOZE_TOOL).instructions }
-        : null,
-  });
   const db = bb.storage.database();
   bb.storage.migrate(db, migrationsForDatabase(db));
+  const shutdownForDecisions = new AbortController();
+  bb.onDispose(() => shutdownForDecisions.abort());
+  let decisionsGhPath: string | null | undefined;
+  const decisions = registerDecisions(bb, {
+    snoozedUntil: (threadId) => {
+      const row = db
+        .prepare(`SELECT snoozed_until FROM thread_lifecycle WHERE thread_id = ?`)
+        .get(threadId) as { snoozed_until: number | null } | undefined;
+      return row?.snoozed_until ?? null;
+    },
+    agentSnoozedIds: async () => {
+      const stored = agentWakesSchema.safeParse(await bb.storage.kv.get(AGENT_WAKES_KEY));
+      return new Set(stored.success ? stored.data.map((wake) => wake.threadId) : []);
+    },
+    unsnoozeThenSend: (threadId, send) => unsnoozeThenSend(threadId, send),
+    settings: async () => {
+      const values = await pluginSettings.get();
+      const idle = Number(values.decisionIdleMinutes);
+      return {
+        idleMinutes: Number.isFinite(idle) && idle >= 0 ? idle : 30,
+        statusModel: values.coordinatorStatusModel === "claude-haiku" ? "claude-haiku" : "off",
+      };
+    },
+    gh: async () => {
+      if (decisionsGhPath === undefined) {
+        decisionsGhPath = await resolveGhPath(shutdownForDecisions.signal);
+      }
+      return decisionsGhPath === null
+        ? null
+        : createGhRunner(shutdownForDecisions.signal, decisionsGhPath);
+    },
+    signal: shutdownForDecisions.signal,
+  });
+  decisions.registerTools(agentText);
+  const { renameCommand } = registerThreadNaming(bb, {
+    settings: pluginSettings,
+    agentTools: (session) => {
+      const tools = (decisionToolsEnabled ? decisions.toolsFor(session) : []).map((name) => ({
+        name,
+        instructions: agentText.tool(name).instructions,
+      }));
+      if (selfSnoozeEnabled) {
+        tools.push({
+          name: SELF_SNOOZE_TOOL,
+          instructions: agentText.tool(SELF_SNOOZE_TOOL).instructions,
+        });
+      }
+      return tools;
+    },
+  });
   /** Agent snoozes made mid-turn, by thread, with the family ids they cover. */
   const pendingSelfSnoozes = new Map<string, readonly string[]>();
 
@@ -1353,6 +1425,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.rpc.register(
     gtdSidebarRpcContract,
     {
+      ...decisions.handlers,
       async listCollapsedThreads({ familyIds }) {
         const expanded = new Set(await expandedThreads.read());
         return { threadIds: familyIds.filter((id) => !expanded.has(id)) };
@@ -2133,6 +2206,51 @@ export default async function plugin(bb: BbPluginApi) {
       usageErrorExitCode: 2,
       commands: {
         rename: renameCommand,
+        coordinator: cliCommand({
+          summary:
+            "Show whether a thread counts as a coordinator and why, or override it with --set on|off|auto.",
+          positionals: [
+            {
+              name: "threadId",
+              description: "Thread to check; defaults to the thread this command runs from.",
+            },
+          ],
+          options: {
+            set: {
+              type: "string",
+              description: "on or off to override the classifier for this thread, auto to clear.",
+            },
+          },
+          async run({ positionals, options }, context) {
+            const threadId = positionals.threadId ?? context.threadId;
+            if (threadId === undefined) {
+              throw new PluginCliError("Pass a thread id or run this command from a thread.", {
+                code: "missing_thread",
+                exitCode: 2,
+              });
+            }
+            if (options.set !== undefined && !["on", "off", "auto"].includes(options.set)) {
+              throw new PluginCliError("--set takes on, off or auto.", {
+                code: "invalid_override",
+                exitCode: 2,
+              });
+            }
+            const result =
+              options.set === undefined
+                ? await decisions.explainCoordinator(threadId)
+                : await decisions.setCoordinatorOverride(
+                    threadId,
+                    options.set as "on" | "off" | "auto",
+                  );
+            const lines = [
+              `${result.isCoordinator ? "Coordinator" : "Not a coordinator"}: score ${result.verdict.score} (5 or more counts)${
+                result.override ? `, overridden ${result.override}` : ""
+              }`,
+              ...result.verdict.reasons.map((reason) => `  ${reason}`),
+            ];
+            return { exitCode: 0, stdout: `${lines.join("\n")}\n` };
+          },
+        }),
         shelve: shelveCommand,
         snooze: cliCommand({
           summary:

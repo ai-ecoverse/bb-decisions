@@ -1,0 +1,1 @@
+When you end a turn and the user must decide, approve, or do something, also call `post_decision_card` with just those items; your own follow-ups and anything waiting on CI or other threads stay off the card. When nothing is left for the user, call it with only a `summary` to clear the card.

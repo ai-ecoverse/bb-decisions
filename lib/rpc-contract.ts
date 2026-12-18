@@ -3,6 +3,7 @@
 // lives apart from the backend's handlers and storage.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { decisionsContractEntries } from "./decisions-contract.ts";
 
 /**
  * Tags on the backend's cached reads. A write invalidates its tag in every
@@ -31,6 +32,7 @@ const lifecycleWriteSchema = z.object({
 });
 
 export const gtdSidebarRpcContract = defineRpcContract({
+  ...decisionsContractEntries,
   listEnvironmentBranches: {
     experimental_description:
       "GitButler branch labels for plain (non-worktree) checkouts, when the setting is on.",

@@ -260,6 +260,26 @@ describe("inbox families", () => {
     assert.equal(tree[0]?.lifecycle, "active");
   });
 
+  it("a coordinator's folded row shows only its own unread turn, not its workers'", () => {
+    const coordinator = thread({ id: "pm", isUnread: false, isPinned: true });
+    const worker = thread({ id: "worker", parentThreadId: "pm", isUnread: true });
+    const tree = buildInboxTree([coordinator, worker], active, {
+      coordinatorIds: new Set(["pm"]),
+    });
+    assert.equal(visibleInboxRows(tree, new Set(["pm"]))[0]?.isUnread, false);
+    // Expanded, the worker keeps its own dot so it can be opened and read.
+    assert.deepEqual(
+      visibleInboxRows(tree, new Set()).map((row) => [row.node.thread.id, row.isUnread]),
+      [
+        ["pm", false],
+        ["worker", true],
+      ],
+    );
+    // Any other parent still rolls its children's unread up.
+    const plain = buildInboxTree([coordinator, worker], active);
+    assert.equal(visibleInboxRows(plain, new Set(["pm"]))[0]?.isUnread, true);
+  });
+
   it("suppresses unread dots on Captain parents and expanded crew rows alike", () => {
     for (const crewOrigin of ["scott-tasks", "captain"] as const) {
       const captain = thread({ id: "captain", originPluginId: "captain", isUnread: false });
