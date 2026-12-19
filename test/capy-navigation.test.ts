@@ -77,7 +77,8 @@ describe("compact More sheets", () => {
   for (const placement of ["rail", "list"] as const) {
     it(placement + " exposes hidden destination status on the compact button", async () => {
       const { LinearRail } = await import("../components/nav/linear-rail.tsx");
-      const { COMPACT_VIEWPORT_QUERY } = await import("@bb-plugins/ui/hooks/use-compact-viewport");
+      const { COMPACT_VIEWPORT_QUERY } =
+        await import("../vendor/ui/src/hooks/use-compact-viewport.tsx");
       setMedia((query) => query === COMPACT_VIEWPORT_QUERY);
       const slot = renderSlot(
         { component: placement === "rail" ? LinearRail : CapyNavigation },
@@ -492,7 +493,7 @@ describe("CapyNavigation", () => {
         return { plugins: CAPTAIN_RUNNING };
       };
       const app = await loadPluginApp(() => import("../app.tsx"));
-      const scripts = await mountPluginContentScripts(app, { pluginId: "gtd-sidebar" });
+      const scripts = await mountPluginContentScripts(app, { pluginId: "decisions" });
       try {
         const slot = mount(items(), { listPlugins, subscribe });
         await slot.findByRole("button", { name: "New Captain" });
@@ -763,7 +764,7 @@ describe("Linear rail", () => {
         opened = true;
       },
     };
-    const key = "gtd-sidebar:captain-row";
+    const key = "decisions:captain-row";
     const previous = localStorage.getItem(key);
     localStorage.setItem(key, "1");
     publishSidebarActions(actions);

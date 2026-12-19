@@ -92,7 +92,7 @@ export async function startTrycloudflareTunnel(args: {
   // catch-all 404. Quick tunnels must not inherit it.
   const configDir = await mkdtemp(join(tmpdir(), "gtd-cloudflared-"));
   const configPath = join(configDir, "config.yml");
-  await writeFile(configPath, "# gtd-sidebar webhook quick tunnel\n", "utf8");
+  await writeFile(configPath, "# decisions webhook quick tunnel\n", "utf8");
   const child = spawnFn(
     args.bin,
     ["tunnel", "--no-autoupdate", "--config", configPath, "--url", args.localOrigin],

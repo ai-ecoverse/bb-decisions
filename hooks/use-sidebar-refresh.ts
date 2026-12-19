@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { experimental_useRpcRefresh as useRpcRefresh } from "@get-bb/plugin-sdk/app";
-import { onResume } from "@bb-plugins/ui/lib/native-shell";
+import { onResume } from "../vendor/ui/src/lib/native-shell.ts";
 import { useCommittedEvent } from "./use-committed-event";
 
 /**

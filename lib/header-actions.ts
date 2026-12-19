@@ -6,11 +6,11 @@ import { requestNewThread } from "./new-thread";
 // so `group` and `order` only order these two. At desktop width each `item`
 // returns null and the header is bb's own.
 import type { PluginThreadActionRegistration } from "@get-bb/plugin-sdk/app";
-import { useIsCompactViewport } from "@bb-plugins/ui/hooks/use-compact-viewport";
+import { useIsCompactViewport } from "../vendor/ui/src/hooks/use-compact-viewport.tsx";
 import { useMemo } from "react";
 import { settleThread, useSettleableThreads } from "./sidebar-actions-bridge";
 
-const HEADER_GROUP = "gtd-sidebar";
+const HEADER_GROUP = "decisions";
 
 /** Opens the New thread screen with the open thread's project selected. */
 export const newThreadHeaderAction: PluginThreadActionRegistration<boolean> = {

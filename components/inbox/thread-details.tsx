@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import { cn } from "@bb-plugins/ui/utils";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { MachineGlobe } from "./machine-globe";
 import { useRemoteMachine } from "./machine-appearance";
 

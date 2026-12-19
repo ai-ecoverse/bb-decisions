@@ -25,7 +25,7 @@ function setup(options: { enabled?: boolean; projectRules?: string; title?: stri
     status: "active",
   });
   const host = createFakePluginHost({
-    pluginId: "gtd-sidebar",
+    pluginId: "decisions",
     agentSkillIds: ["configure-gtd-naming"],
     settings: { automaticallyNameThreads: options.enabled ?? true },
     sdk: {
@@ -80,7 +80,7 @@ function setup(options: { enabled?: boolean; projectRules?: string; title?: stri
     settings,
   });
   host.bb.cli.register(
-    defineCli({ name: "gtd-sidebar", summary: "test", commands: { rename: renameCommand } }),
+    defineCli({ name: "decisions", summary: "test", commands: { rename: renameCommand } }),
   );
   const configure = (overrides: Parameters<typeof makePluginAgentConfigurationContext>[0] = {}) =>
     host.harness.resolveAgentConfiguration(
@@ -115,7 +115,7 @@ describe("agent rename instructions", () => {
     await flush();
     const cold = await configure();
     assert.deepEqual(cold.skills, ["configure-gtd-naming"]);
-    assert.match(cold.instructions ?? "", /bb gtd-sidebar rename --title "<title>"/u);
+    assert.match(cold.instructions ?? "", /bb decisions rename --title "<title>"/u);
     assert.match(cold.instructions ?? "", /not loaded when this session started/u);
     await flush();
     const warm = await configure();
@@ -139,7 +139,7 @@ describe("agent rename instructions", () => {
     const { configure } = setup();
     await flush();
     const result = await configure({ environment: null, host: null });
-    assert.match(result.instructions ?? "", /bb gtd-sidebar rename --title "<title>"/u);
+    assert.match(result.instructions ?? "", /bb decisions rename --title "<title>"/u);
   });
 
   test("stay off for child threads, side chats, and when naming is disabled", async () => {
@@ -161,7 +161,7 @@ describe("agent rename instructions", () => {
   });
 });
 
-describe("bb gtd-sidebar rename --title", () => {
+describe("bb decisions rename --title", () => {
   test("sets the agent's title in one call and prints the change", async () => {
     const { host, updates } = setup({ projectRules: "Prefix titles with [API]." });
     const result = await host.harness.runCli(["rename", "--title", "  [API] Add CSV export  "], {

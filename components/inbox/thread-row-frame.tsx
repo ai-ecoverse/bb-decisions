@@ -16,7 +16,7 @@ import {
   type PluginSidebarThreadShortcut,
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "../hugeicon";
-import { cn } from "@bb-plugins/ui/utils";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { useCommittedEvent } from "../../hooks/use-committed-event";
 import { compactShelfInset, depthStep } from "../../lib/inbox-window";
 import { useThreadRename, type ThreadRename } from "./inline-rename";

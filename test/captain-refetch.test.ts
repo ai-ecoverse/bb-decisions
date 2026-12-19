@@ -68,7 +68,7 @@ function mountRoster({
     { component: Probe },
     { rows: threads },
     {
-      pluginId: "gtd-sidebar",
+      pluginId: "decisions",
       sdk: {
         plugins: {
           list: async () => ({

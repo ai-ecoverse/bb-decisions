@@ -236,7 +236,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
   const { CapyNavigation } = await import("../components/nav/capy-navigation.tsx");
   const { newThreadHeaderAction, settleHeaderAction } = await import("../lib/header-actions.ts");
   const { CompactViewportOverrideProvider } =
-    await import("@bb-plugins/ui/hooks/use-compact-viewport");
+    await import("../vendor/ui/src/hooks/use-compact-viewport.tsx");
   const { useCommittedEvent } = await import("../hooks/use-committed-event.ts");
   const {
     canSettleThread,

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSdk, useRealtimeConnectionState } from "@get-bb/plugin-sdk/app";
 
-// GTD Sidebar (lib/) and GitButler (src/app/) each carry this file byte for
+// Decisions (lib/) and GitButler (src/app/) each carry this file byte for
 // byte, so machine appearance matches across both plugins. Edit both copies;
 // plugins/gitbutler/test/machine-colors.test.ts fails when they differ.
 

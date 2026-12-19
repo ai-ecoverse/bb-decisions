@@ -6,7 +6,7 @@ const NO_INPUT = {};
 const NO_IDS: ReadonlySet<string> = new Set();
 
 /**
- * Thread ids shelved on Automation with `bb gtd-sidebar shelve`. Until the
+ * Thread ids shelved on Automation with `bb decisions shelve`. Until the
  * read lands, nothing is shelved there and the threads draw where their
  * activity puts them.
  */

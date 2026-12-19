@@ -9,10 +9,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { cn } from "@bb-plugins/ui/utils";
-import { Icon } from "@bb-plugins/ui/icon";
-import { haptic } from "@bb-plugins/ui/lib/native-shell";
-import { getMediaQuerySnapshot, REDUCED_MOTION_QUERY } from "@bb-plugins/ui/hooks/use-media-query";
+import { cn } from "../../vendor/ui/src/utils.ts";
+import { Icon } from "../../vendor/ui/src/icon.tsx";
+import { haptic } from "../../vendor/ui/src/lib/native-shell.ts";
+import {
+  getMediaQuerySnapshot,
+  REDUCED_MOTION_QUERY,
+} from "../../vendor/ui/src/hooks/use-media-query.ts";
 import {
   beginSwipeDrag,
   computeSwipeBounds,

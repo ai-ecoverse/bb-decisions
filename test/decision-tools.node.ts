@@ -42,7 +42,7 @@ async function loadSidebar(agentDecisionCards: boolean) {
   const metadata = new Map<string, Record<string, unknown>>();
   const sent: unknown[] = [];
   const { bb, harness } = createFakePluginHost({
-    pluginId: "gtd-sidebar",
+    pluginId: "decisions",
     settings: { agentDecisionCards },
     agentSkillIds: ["configure-gtd-naming"],
     sdk: {

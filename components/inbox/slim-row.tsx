@@ -1,9 +1,9 @@
 import { memo, type PointerEvent, type ReactNode } from "react";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import { Icon } from "../hugeicon";
-import { usePointerCoarse } from "@bb-plugins/ui/hooks/use-pointer-coarse";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@bb-plugins/ui/tooltip";
-import { cn } from "@bb-plugins/ui/utils";
+import { usePointerCoarse } from "../../vendor/ui/src/hooks/use-pointer-coarse.ts";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../vendor/ui/src/tooltip.tsx";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import {
   findThreadAction,
   rowActionPlan,

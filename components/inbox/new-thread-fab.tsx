@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { experimental_Icon as RegistryIcon } from "@get-bb/plugin-sdk/app";
-import { CompactButton as Button } from "@bb-plugins/ui/button";
-import { haptic } from "@bb-plugins/ui/lib/native-shell";
+import { CompactButton as Button } from "../../vendor/ui/src/button.tsx";
+import { haptic } from "../../vendor/ui/src/lib/native-shell.ts";
 import { focusComposeEditorWithKeyboard } from "../../lib/compose-keyboard";
 
 /** Marks the pill; `new-thread-fab-style.ts` hides bb's New thread row while it shows. */

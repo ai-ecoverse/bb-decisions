@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "bun:test";
-import { installDom } from "@bb-plugins/testing";
+import { installDom } from "../vendor/testing/src/install-dom.ts";
 
 installDom();
 const { mountPhoneDrawer } = await import("../lib/phone-drawer.ts");

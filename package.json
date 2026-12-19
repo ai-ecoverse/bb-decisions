@@ -1,25 +1,26 @@
 {
-  "name": "@smsunarto/bb-plugin-gtd-sidebar",
-  "version": "0.6.0",
-  "description": "An action-oriented sidebar that groups threads by who can act next.",
+  "name": "@ai-ecoverse/bb-plugin-decisions",
+  "version": "0.1.0",
+  "description": "A decision inbox for bb: an action-oriented sidebar, a homepage Decisions list, decision cards from agents, and coordinator rows.",
   "license": "MIT",
   "author": "Scott Sunarto",
-  "homepage": "https://github.com/smsunarto/bb-plugins/tree/main/plugins/gtd-sidebar#readme",
+  "homepage": "https://github.com/ai-ecoverse/bb-decisions#readme",
   "bugs": {
-    "url": "https://github.com/smsunarto/bb-plugins/issues"
+    "url": "https://github.com/ai-ecoverse/bb-decisions/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/smsunarto/bb-plugins.git",
-    "directory": "plugins/gtd-sidebar"
+    "url": "git+https://github.com/ai-ecoverse/bb-decisions.git"
   },
   "keywords": [
     "bb",
     "bb-plugin",
-    "sidebar",
+    "coordinator",
+    "decisions",
     "inbox",
-    "threads",
-    "snooze"
+    "sidebar",
+    "snooze",
+    "threads"
   ],
   "publishConfig": {
     "access": "public"
@@ -30,8 +31,8 @@
     "bbPluginSdk": ">=0.6.216"
   },
   "bb": {
-    "name": "GTD Sidebar",
-    "description": "An action-oriented sidebar that groups threads by who can act next.",
+    "name": "Decisions",
+    "description": "An action-oriented sidebar and a homepage decision inbox for the threads that need you.",
     "branding": {
       "icon": "./assets/icon.svg",
       "logo": {
@@ -47,84 +48,92 @@
     ]
   },
   "files": [
-    "dist/server.js",
-    "dist/server.meta.json",
-    "dist/host.js",
-    "dist/host.meta.json",
+    "LICENSE",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "app.css",
+    "app.tsx",
+    "assets/",
+    "components/",
+    "decisions-server.ts",
+    "dist/app.css",
     "dist/app.js",
     "dist/app.meta.json",
-    "dist/app.css",
-    "assets/",
-    "README.md",
-    "LICENSE",
-    "THIRD_PARTY_NOTICES.md",
+    "dist/host.js",
+    "dist/host.meta.json",
+    "dist/server.js",
+    "dist/server.meta.json",
+    "hooks/",
+    "instructions/",
+    "lib/",
     "server.ts",
-    "app.tsx",
-    "app.css",
+    "skills/",
     "thread-namer.ts",
     "thread-naming-server.ts",
-    "decisions-server.ts",
-    "lib/",
-    "components/",
-    "hooks/",
-    "skills/",
-    "instructions/"
+    "vendor/"
   ],
   "dependencies": {
-    "@animate-ui/react": "^2.4.1",
-    "@bb-plugins/instructions": "workspace:*",
-    "@bb-plugins/ui": "workspace:*",
+    "@animate-ui/react": "2.4.2",
     "@dnd-kit/core": "6.3.1",
     "@dnd-kit/sortable": "10.0.0",
     "@dnd-kit/utilities": "3.2.2",
     "@get-bb/plugin-sdk": "0.6.255",
     "@hugeicons/core-free-icons": "^4.1.3",
     "@hugeicons/react": "^1.1.6",
-    "@radix-ui/react-label": "^2.1.17",
-    "@radix-ui/react-slot": "^1.5.0",
+    "@radix-ui/react-label": "2.1.17",
+    "@radix-ui/react-slot": "1.5.0",
     "@tanstack/react-virtual": "3.14.13",
-    "motion": "^14.7.1",
-    "radix-ui": "^1.8.1",
+    "motion": "14.9.0",
+    "radix-ui": "1.8.1",
     "zod": "^4.3.6",
-    "zustand": "^5.0.16"
+    "zustand": "^5.0.16",
+    "@radix-ui/react-checkbox": "1.4.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "tailwind-merge": "^3.4.0"
   },
   "devDependencies": {
-    "@bb-plugins/testing": "workspace:*",
     "@pierre/diffs": "^1.2.9",
-    "@radix-ui/react-alert-dialog": "^1.1.19",
-    "@radix-ui/react-context-menu": "^2.3.3",
-    "@radix-ui/react-dialog": "^1.1.19",
-    "@radix-ui/react-dropdown-menu": "^2.1.20",
-    "@radix-ui/react-hover-card": "^1.1.19",
-    "@radix-ui/react-menubar": "^1.1.20",
-    "@radix-ui/react-navigation-menu": "^1.2.18",
-    "@radix-ui/react-popover": "^1.1.19",
-    "@radix-ui/react-select": "^2.3.3",
-    "@radix-ui/react-tooltip": "^1.2.12",
+    "@radix-ui/react-alert-dialog": "1.2.1",
+    "@radix-ui/react-context-menu": "2.4.1",
+    "@radix-ui/react-dialog": "1.3.1",
+    "@radix-ui/react-dropdown-menu": "2.2.1",
+    "@radix-ui/react-hover-card": "1.2.1",
+    "@radix-ui/react-menubar": "1.2.1",
+    "@radix-ui/react-navigation-menu": "1.4.1",
+    "@radix-ui/react-popover": "1.3.1",
+    "@radix-ui/react-select": "2.4.1",
+    "@radix-ui/react-tooltip": "1.4.1",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.2",
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.3.0",
     "better-sqlite3": "^12.0.0",
     "bun-types": "^1.4.0",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
+    "cron-parser": "^5.10.2",
     "hono": "^4.11.9",
+    "jsdom": "25.0.1",
+    "oxfmt": "0.64.0",
+    "oxlint": "1.90.0",
+    "oxlint-plugin-complexity": "2.1.8",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "sonner": "^1.7.4",
-    "tailwind-merge": "^3.4.0",
     "typescript": "^7.0.0",
     "vaul": "^1.1.2"
   },
   "scripts": {
     "dev": "bb plugin dev .",
     "build": "bb plugin build .",
-    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile ../../node_modules/.cache/tsc/plugins-gtd-sidebar.tsbuildinfo",
-    "test": "bun test --isolate --timeout=30000 test/*.test.ts && node --import ../../scripts/test-tmp-root-preload.mjs --experimental-strip-types --test test/feature-settings.node.ts test/snooze-family.node.ts test/family-folds.node.ts test/deletion-refresh.node.ts test/cli.node.ts test/automation-shelf.node.ts test/self-snooze.node.ts test/decision-tools.node.ts",
-    "clean": "rm -rf dist"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --isolate --timeout=30000 test/*.test.ts && node --import ./scripts/test-tmp-root-preload.mjs --experimental-strip-types --test test/feature-settings.node.ts test/snooze-family.node.ts test/family-folds.node.ts test/deletion-refresh.node.ts test/cli.node.ts test/automation-shelf.node.ts test/self-snooze.node.ts test/decision-tools.node.ts",
+    "clean": "rm -rf dist",
+    "lint": "oxlint --format=agent .",
+    "fmt": "oxfmt"
   },
-  "bundledDependencies": [
-    "@bb-plugins/instructions",
-    "@bb-plugins/ui"
+  "contributors": [
+    "Lars Trieloff"
   ]
 }

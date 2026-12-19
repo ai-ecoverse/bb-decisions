@@ -6,8 +6,8 @@ import {
   type ExperimentalThreadContextSegmentInput,
   type ExperimentalThreadContextSegmentProps,
 } from "@get-bb/plugin-sdk/app";
-import { TooltipProvider } from "@bb-plugins/ui/tooltip";
-import { cn } from "@bb-plugins/ui/utils";
+import { TooltipProvider } from "../../vendor/ui/src/tooltip.tsx";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
 import { ALL_PROJECTS } from "./decision-inbox";
 import { CardItems } from "./card-items";

@@ -1,4 +1,4 @@
-// GTD Sidebar stores snoozes, watches pull requests and manages thread shelves.
+// Decisions stores snoozes, watches pull requests and manages thread shelves.
 //
 // This state lives in the plugin's own SQLite database, never on bb's thread.
 // Putting it on the thread would mean a schema change, a wire change, and a
@@ -41,7 +41,7 @@ import {
   selfSnoozeWake,
   type SelfSnoozeInput,
 } from "./lib/self-snooze.ts";
-import { instructionFiles } from "@bb-plugins/instructions";
+import { instructionFiles } from "./vendor/instructions/src/instructions.ts";
 import { registerDecisions } from "./decisions-server.ts";
 import {
   createGhRunner,
@@ -1409,7 +1409,7 @@ export default async function plugin(bb: BbPluginApi) {
         throw new PluginCliError("Pass --shelf automation or --shelf default.", {
           code: "invalid_shelf",
           exitCode: 2,
-          hint: "bb gtd-sidebar shelve <thread id> --shelf automation",
+          hint: "bb decisions shelve <thread id> --shelf automation",
         });
       }
       const thread = await bb.sdk.threads.get({ threadId }).catch(() => null);
@@ -1826,7 +1826,7 @@ export default async function plugin(bb: BbPluginApi) {
     {
       experimental_discoverable: true,
       experimental_description:
-        "Snooze and label threads for the GTD Sidebar, an action-oriented sidebar that groups threads by who can act next.",
+        "Snooze and label threads for Decisions, an action-oriented sidebar that groups threads by who can act next.",
     },
   );
 
@@ -1859,7 +1859,7 @@ export default async function plugin(bb: BbPluginApi) {
     return result;
   };
   /**
-   * A thread snoozing itself, from the agent tool or `bb gtd-sidebar snooze`.
+   * A thread snoozing itself, from the agent tool or `bb decisions snooze`.
    * The thread is usually mid-turn: its snooze restarts when it goes idle.
    */
   const snoozeOwnThread = async (
@@ -1868,7 +1868,7 @@ export default async function plugin(bb: BbPluginApi) {
     input: SelfSnoozeInput,
   ): Promise<{ ok: true; text: string } | { ok: false; error: string }> => {
     if (!selfSnoozeEnabled) {
-      return { ok: false, error: "Snoozing is turned off in GTD Sidebar's settings." };
+      return { ok: false, error: "Snoozing is turned off in Decisions' settings." };
     }
     const now = Date.now();
     const refusal = await snoozeRefusal(bb, threadId);
@@ -2201,8 +2201,8 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.cli.register(
     defineCli({
-      name: "gtd-sidebar",
-      summary: "Manage GTD Sidebar threads.",
+      name: "decisions",
+      summary: "Manage Decisions threads: snooze, shelve, rename, coordinators.",
       usageErrorExitCode: 2,
       commands: {
         rename: renameCommand,

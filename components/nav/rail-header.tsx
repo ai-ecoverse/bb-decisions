@@ -1,4 +1,4 @@
-import { usePointerCoarse } from "@bb-plugins/ui/hooks/use-pointer-coarse";
+import { usePointerCoarse } from "../../vendor/ui/src/hooks/use-pointer-coarse.ts";
 import { grid } from "../../lib/inbox-window";
 import { requestNewThread } from "../../lib/new-thread";
 import { RailMenuContent, RailSubContent } from "./rail-menu";
@@ -20,7 +20,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-} from "@bb-plugins/ui/dropdown-menu";
+} from "../../vendor/ui/src/dropdown-menu.tsx";
 import { Icon } from "../hugeicon";
 
 export const defaults = ["source-control/source-control", "__bb__/search-threads"];
@@ -68,7 +68,7 @@ export function RailHeader({
   async function save(patch: Record<string, string | boolean>) {
     setSaving(true);
     try {
-      await sdk.plugins.updateSettings({ pluginId: "gtd-sidebar", values: patch });
+      await sdk.plugins.updateSettings({ pluginId: "decisions", values: patch });
       setError(false);
     } catch {
       setError(true);

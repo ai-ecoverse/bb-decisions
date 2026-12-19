@@ -20,8 +20,8 @@ import {
 describe("githubWebhookUrl", () => {
   it("joins the connect origin to the plugin HTTP path", () => {
     assert.equal(
-      githubWebhookUrl("https://lars.getbb.app/", "gtd-sidebar"),
-      "https://lars.getbb.app/api/v1/plugins/gtd-sidebar/http/github-webhook",
+      githubWebhookUrl("https://lars.getbb.app/", "decisions"),
+      "https://lars.getbb.app/api/v1/plugins/decisions/http/github-webhook",
     );
   });
 });
@@ -41,15 +41,15 @@ describe("resolveWebhookDeliveryUrl", () => {
       resolveWebhookDeliveryUrl({
         configuredOrigin: "https://hooks.example.com",
         tunnelOrigin: "https://random-words.trycloudflare.com",
-        pluginId: "gtd-sidebar",
+        pluginId: "decisions",
       }),
-      "https://hooks.example.com/api/v1/plugins/gtd-sidebar/http/github-webhook",
+      "https://hooks.example.com/api/v1/plugins/decisions/http/github-webhook",
     );
     assert.equal(
       resolveWebhookDeliveryUrl({
         configuredOrigin: "https://lars.getbb.app",
         tunnelOrigin: "https://random-words.trycloudflare.com",
-        pluginId: "gtd-sidebar",
+        pluginId: "decisions",
       }),
       "https://random-words.trycloudflare.com/github-webhook",
     );
@@ -57,7 +57,7 @@ describe("resolveWebhookDeliveryUrl", () => {
       resolveWebhookDeliveryUrl({
         configuredOrigin: "",
         tunnelOrigin: null,
-        pluginId: "gtd-sidebar",
+        pluginId: "decisions",
       }),
       null,
     );
@@ -166,7 +166,7 @@ describe("webhookPrNumbers", () => {
 
 describe("matchingGithubHook", () => {
   it("finds the hook with our URL", () => {
-    const url = "https://lars.getbb.app/api/v1/plugins/gtd-sidebar/http/github-webhook";
+    const url = "https://lars.getbb.app/api/v1/plugins/decisions/http/github-webhook";
     const found = matchingGithubHook(
       [
         { id: 1, config: { url: "https://example.com" }, events: ["push"] },

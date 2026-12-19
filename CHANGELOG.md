@@ -1,6 +1,8 @@
-# @smsunarto/bb-plugin-gtd-sidebar
+# @ai-ecoverse/bb-plugin-decisions
 
-## Unreleased
+## 0.1.0
+
+Forked from GTD Sidebar 0.6.0 (smsunarto/bb-plugins) as its own plugin, `decisions`.
 
 ### Minor Changes
 
@@ -21,7 +23,7 @@
   PRs, open issues with a drain estimate, a 14-day median time-to-resolution
   sparkline, and a status line from `set_coordinator_status` or, optionally,
   Claude Haiku. Quiet coordinators fold into Shelved; a pinned one stays on
-  Pinned. `bb gtd-sidebar coordinator <thread> [--set on|off|auto]` explains
+  Pinned. `bb decisions coordinator <thread> [--set on|off|auto]` explains
   or overrides the verdict.
 
 ### Patch Changes
@@ -350,6 +352,11 @@
   versions left under `gtd-sidebar:v1:*` in `localStorage` are removed the first
   time this version loads. Provider names and marks now come from bb's own cached
   roster instead of a plugin round trip.
+
+- Renamed to **Decisions**, plugin id `decisions`, CLI `bb decisions`. It installs as a separate plugin, so GTD Sidebar's snoozes, cards and settings do not carry over.
+- Builds on its own: the shared UI kit, instruction loader and test helpers it uses are vendored under `vendor/`.
+
+# Earlier history: @smsunarto/bb-plugin-gtd-sidebar
 
 ## [0.6.0](https://github.com/smsunarto/bb-plugins/compare/gtd-sidebar/v0.5.1...gtd-sidebar/v0.6.0) (2026-10-21)
 

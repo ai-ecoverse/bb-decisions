@@ -25,7 +25,7 @@ const shelved = (harness: Harness) => harness.behavior.callRpc("listAutomationTh
 const shelve = (harness: Harness, threadId: string, shelf: string) =>
   harness.behavior.runCli(["shelve", threadId, "--shelf", shelf]);
 
-describe("bb gtd-sidebar shelve", () => {
+describe("bb decisions shelve", () => {
   it("shelves a thread on Automation and back, refreshing every window's read", async () => {
     await withPlugin(async (harness) => {
       assert.deepEqual(await shelved(harness), { threadIds: [] });

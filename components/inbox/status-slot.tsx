@@ -6,7 +6,7 @@ import {
   type PluginSidebarThreadRowStatus,
   type PluginSidebarThreadShortcut,
 } from "@get-bb/plugin-sdk/app";
-import { cn } from "@bb-plugins/ui/utils";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { relativeTimeLabel } from "../../lib/relative-time";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
 

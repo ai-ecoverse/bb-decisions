@@ -3,8 +3,8 @@ import {
   DropdownMenuContent,
   DropdownMenuPortal,
   DropdownMenuSubContent,
-} from "@bb-plugins/ui/dropdown-menu";
-import { useIsCompactViewport } from "@bb-plugins/ui/hooks/use-compact-viewport";
+} from "../../vendor/ui/src/dropdown-menu.tsx";
+import { useIsCompactViewport } from "../../vendor/ui/src/hooks/use-compact-viewport.tsx";
 import { OverlayScrollbar } from "../inbox/overlay-scrollbar";
 
 function MenuRows({ children }: { children: ReactNode }) {

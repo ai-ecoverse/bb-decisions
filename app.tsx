@@ -1,4 +1,4 @@
-// @smsunarto/bb-plugin-gtd-sidebar — an action-oriented replacement for bb's
+// @ai-ecoverse/bb-plugin-decisions — an action-oriented replacement for bb's
 // sidebar thread list, and a reference for `app.slots.experimental_threadList`.
 //
 // Active threads are grouped by who acts next. Every section orders by when
@@ -33,7 +33,7 @@ export default definePluginApp((app) => {
   // Versions up to 0.4.x cached the shelves and provider marks in web storage,
   // which bb's uninstall never clears. Drop those entries on the way in.
   try {
-    for (const key of ["gtd-sidebar:v1:lifecycle-rows", "gtd-sidebar:v1:providers"]) {
+    for (const key of ["decisions:v1:lifecycle-rows", "decisions:v1:providers"]) {
       localStorage.removeItem(key);
     }
   } catch {
@@ -42,7 +42,7 @@ export default definePluginApp((app) => {
 
   app.slots.experimental_threadList({
     id: "inbox",
-    title: "GTD Sidebar (Inbox)",
+    title: "Decisions (Inbox)",
     description: "Next Action and Waiting, with the newest arrivals first.",
     component: ThreadInbox,
   });
@@ -50,7 +50,7 @@ export default definePluginApp((app) => {
   // Automatic chooses the first third-party provider. Keep explicit Capy picks intact.
   app.slots.experimental_sidebarNavigation({
     id: "linear-rail",
-    title: "GTD Sidebar (Linear Rail)",
+    title: "Decisions (Linear Rail)",
     placement: "rail",
     component: LinearRail,
     headerComponent: RailHeader,
@@ -58,7 +58,7 @@ export default definePluginApp((app) => {
 
   app.slots.experimental_sidebarNavigation({
     id: "capy-list",
-    title: "GTD Sidebar (Capy List)",
+    title: "Decisions (Capy List)",
     description: "Capy-style rows above the thread list, Search included.",
     placement: "list",
     component: CapyNavigation,
@@ -77,7 +77,7 @@ export default definePluginApp((app) => {
 
   app.commands.register({
     id: "settle-thread",
-    title: "GTD Sidebar: settle thread",
+    title: "Decisions: settle thread",
     // Hidden on a thread that stays open, such as a Captain (lib/long-lived).
     isAvailable: ({ threadId }) => threadId !== null && canSettleThread(threadId),
     run: ({ threadId }) => {

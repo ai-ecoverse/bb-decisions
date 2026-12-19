@@ -124,7 +124,7 @@ export interface InboxSort {
   now?: number;
   /** Live Captain thread ids from the Captain plugin; empty when Captain is absent. */
   captainIds?: ReadonlySet<string>;
-  /** Thread ids the user shelved on Automation (`bb gtd-sidebar shelve`). */
+  /** Thread ids the user shelved on Automation (`bb decisions shelve`). */
   automationIds?: ReadonlySet<string>;
   /**
    * Coordinators found by behaviour. Like Captains, their workers report to

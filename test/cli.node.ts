@@ -23,7 +23,7 @@ const withCli = (
     ({ harness }) => run((argv, ctx) => harness.behavior.runCli(argv, ctx)),
   );
 
-describe("bb gtd-sidebar CLI", () => {
+describe("bb decisions CLI", () => {
   it("needs a thread id or a thread context", async () => {
     await withCli(async (cli) => {
       const result = await cli(["rename", "--title", "Fix login"]);

@@ -8,7 +8,7 @@ import {
   RecordIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
-import { cn } from "@bb-plugins/ui/utils";
+import { cn } from "../../vendor/ui/src/utils.ts";
 
 export type GithubCountKind = "open" | "draft" | "failing" | "issues" | "merged";
 

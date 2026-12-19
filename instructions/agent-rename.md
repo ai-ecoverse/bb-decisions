@@ -1,8 +1,8 @@
-## Thread title (GTD Sidebar)
+## Thread title (Decisions)
 
 Name this thread with one command:
 
-`bb gtd-sidebar rename --title "<title>"`
+`bb decisions rename --title "<title>"`
 
 - **First request:** if you are the agent answering the user's request in this turn, make this command your first tool call, before any other work, even when the request is a question you can answer without tools. Background and internal agents, such as memory consolidation, leave the title alone.
 - **Later:** rename only when the user clearly moves the thread to different work that its title no longer describes. Follow-ups, fixes, tests, reviews, commits, and shipping for the same task are the same work.

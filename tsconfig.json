@@ -1,24 +1,40 @@
 {
-  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "target": "ES2022",
-    "jsx": "react-jsx",
     "lib": ["ES2022", "DOM"],
-    "types": ["node", "bun-types/test", "bun-types/sqlite"],
+    "jsx": "react-jsx",
+    "module": "Preserve",
+    "moduleDetection": "force",
+    "moduleResolution": "bundler",
+    "allowJs": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "strict": true,
+    "noEmit": true,
     "skipLibCheck": false,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "types": ["node", "bun-types/test", "bun-types/sqlite"],
     "paths": {
       "@/*": ["./*"]
     }
   },
   "include": [
-    "server.ts",
-    "host.ts",
     "app.tsx",
-    "types",
     "components",
+    "decisions-server.ts",
     "hooks",
-    "shared",
+    "host.ts",
     "lib",
-    "test"
+    "scripts",
+    "server.ts",
+    "shared",
+    "test",
+    "thread-namer.ts",
+    "thread-naming-server.ts",
+    "types",
+    "vendor"
   ]
 }

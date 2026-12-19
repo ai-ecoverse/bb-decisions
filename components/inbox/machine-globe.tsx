@@ -1,6 +1,6 @@
 import { Icon } from "../hugeicon";
 import type { SidebarMachine } from "../../lib/machines";
-import { cn } from "@bb-plugins/ui/utils";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { useIsBoatMachine, useMachineColors } from "./machine-appearance";
 
 export function MachineGlobe({

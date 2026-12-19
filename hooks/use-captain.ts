@@ -32,7 +32,7 @@ const AVAILABILITY_TIMEOUT_MS = 5_000;
  * group at first paint rather than flashing in the main list until Captain
  * answers, and a count still loading keeps the last confirmed placement.
  */
-export const HIDDEN_CAPTAINS_CACHE_KEY = "gtd-sidebar:hidden-captains";
+export const HIDDEN_CAPTAINS_CACHE_KEY = "decisions:hidden-captains";
 
 interface HiddenCache {
   /** Hidden Captain ids, joined with commas. */
@@ -78,7 +78,7 @@ function writeHiddenCache(ids: string, counts: Readonly<Record<string, number>>)
 }
 
 // Geometry only. Never use a previous session to enable actions or RPCs.
-const CAPTAIN_ROW_KEY = "gtd-sidebar:captain-row";
+const CAPTAIN_ROW_KEY = "decisions:captain-row";
 
 function rememberedCaptainRow(): boolean {
   try {

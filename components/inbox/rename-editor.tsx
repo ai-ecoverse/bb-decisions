@@ -5,8 +5,8 @@
 // desktop-v0.51.0: the IME guard on Enter and Escape (get-bb/bb#7793).
 import { useEffect, useId, useRef, type RefObject, type SyntheticEvent } from "react";
 import { useStore } from "zustand";
-import { isImeComposing, isNonImeKey } from "@bb-plugins/ui/lib/ime-keyboard";
-import { cn } from "@bb-plugins/ui/utils";
+import { isImeComposing, isNonImeKey } from "../../vendor/ui/src/lib/ime-keyboard.ts";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import type { RenameStore } from "./inline-rename";
 
 function readHttpError(error: unknown): { status: number | null } | null {

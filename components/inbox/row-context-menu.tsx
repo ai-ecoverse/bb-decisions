@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { ContextMenu, ContextMenuTrigger } from "@bb-plugins/ui/context-menu";
+import { ContextMenu, ContextMenuTrigger } from "../../vendor/ui/src/context-menu.tsx";
 import { MenuSurface } from "./menu-surface";
 import { ThreadContextMenuItems } from "./thread-menu-actions";
 import { useThreadRename } from "./inline-rename";

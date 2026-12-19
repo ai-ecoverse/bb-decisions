@@ -26,7 +26,7 @@ import {
   type PluginThreadListProps,
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
-import { cn } from "@bb-plugins/ui/utils";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { NeedsYouCount, ThreadCard } from "./thread-card";
 import { SlimRow } from "./slim-row";
 import { Icon } from "../hugeicon";
@@ -44,7 +44,7 @@ import {
   type SidebarDragApi,
   type SidebarProjectDrop,
 } from "../../hooks/use-nest-drag";
-import { usePortalScopeProps } from "@bb-plugins/ui/lib/portal-scope";
+import { usePortalScopeProps } from "../../vendor/ui/src/lib/portal-scope.ts";
 import { useLifecycle, type LifecycleApi } from "../../hooks/use-lifecycle";
 import { useBackgroundCommandAges } from "../../hooks/use-background-command-ages";
 import { useHiddenWorkerActivity } from "../../hooks/use-hidden-worker-activity";
@@ -117,13 +117,13 @@ import { RenameProvider } from "./inline-rename";
 import {
   CompactViewportOverrideProvider,
   useIsCompactViewport,
-} from "@bb-plugins/ui/hooks/use-compact-viewport";
-import { usePointerCoarse } from "@bb-plugins/ui/hooks/use-pointer-coarse";
+} from "../../vendor/ui/src/hooks/use-compact-viewport.tsx";
+import { usePointerCoarse } from "../../vendor/ui/src/hooks/use-pointer-coarse.ts";
 import { OverlayScrollbar } from "./overlay-scrollbar";
-import { CompactButton } from "@bb-plugins/ui/button";
-import { EmptyState } from "@bb-plugins/ui/empty-state";
-import { Skeleton } from "@bb-plugins/ui/skeleton";
-import { TooltipProvider } from "@bb-plugins/ui/tooltip";
+import { CompactButton } from "../../vendor/ui/src/button.tsx";
+import { EmptyState } from "../../vendor/ui/src/empty-state.tsx";
+import { Skeleton } from "../../vendor/ui/src/skeleton.tsx";
+import { TooltipProvider } from "../../vendor/ui/src/tooltip.tsx";
 import {
   useInboxWindow,
   type HeaderMeasureProps,

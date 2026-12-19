@@ -16,7 +16,7 @@ const RULES = `
 
 const drawer = '[data-sidebar="panel"][data-vaul-drawer-direction]';
 const reserve = `${drawer} [data-testid="app-sidebar-top-reserve-row"]`;
-const navigationRail = `[data-sidebar-navigation-placement="rail"]:has([data-bb-plugin="gtd-sidebar"] > [data-testid="app-nav-rail"])`;
+const navigationRail = `[data-sidebar-navigation-placement="rail"]:has([data-bb-plugin="decisions"] > [data-testid="app-nav-rail"])`;
 const rail = `${drawer} ${navigationRail}`;
 // The host owns the recessed backing behind the navigation slot and Settings.
 const railSurface = `
@@ -25,7 +25,7 @@ const railSurface = `
     background-color: var(--sidebar);
   }
 `;
-const header = `${reserve}:has(> [data-sidebar-header-slot] > [data-bb-plugin="gtd-sidebar"])`;
+const header = `${reserve}:has(> [data-sidebar-header-slot] > [data-bb-plugin="decisions"])`;
 
 // Match Monokai's touch rail and native history gestures in every theme.
 // The Settings cell shares the rail's grid track and must use the same width.
@@ -41,26 +41,26 @@ const touchDrawer = `
   }
 `;
 
-// workaround:gtd-sidebar/compact-chrome begin
+// workaround:decisions/compact-chrome begin
 // The SDK supplies the rail and header contents but not their reserves.
-const slot = '[data-sidebar-header-slot]:has(> [data-bb-plugin="gtd-sidebar"])';
+const slot = '[data-sidebar-header-slot]:has(> [data-bb-plugin="decisions"])';
 const compactChrome = `
   ${header} { height: auto; }
   ${reserve} > ${slot} { min-height: 0; }
   ${rail} > div[aria-hidden="true"]:first-child:empty { display: none; }
 `;
-// workaround:gtd-sidebar/compact-chrome end
+// workaround:decisions/compact-chrome end
 
 export function mountPhoneDrawerStyle(document: Document, signal: AbortSignal): () => void {
   if (signal.aborted) return () => {};
   const style = document.createElement("style");
   style.setAttribute("data-gtd-phone-drawer-style", "");
   style.textContent = RULES + railSurface + touchDrawer;
-  // workaround:gtd-sidebar/compact-chrome begin
+  // workaround:decisions/compact-chrome begin
   // Compact native Mac windows still need the traffic-light reserve.
   const host = document.defaultView as (Window & { bbDesktop?: { platform?: string } }) | null;
   if (host?.bbDesktop?.platform !== "macos") style.textContent += compactChrome;
-  // workaround:gtd-sidebar/compact-chrome end
+  // workaround:decisions/compact-chrome end
   document.head.append(style);
   const dispose = () => style.remove();
   signal.addEventListener("abort", dispose, { once: true });

@@ -23,7 +23,7 @@ import {
   Settings01Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
-import { cn } from "@bb-plugins/ui/utils";
+import { cn } from "../vendor/ui/src/utils.ts";
 
 const ICON_MAP = {
   AlarmClock: AlarmClockIcon,

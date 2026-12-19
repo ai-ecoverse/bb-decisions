@@ -20,9 +20,9 @@ import {
   useBbNavigate,
   type PluginHomepageSectionProps,
 } from "@get-bb/plugin-sdk/app";
-import { Skeleton } from "@bb-plugins/ui/skeleton";
-import { TooltipProvider } from "@bb-plugins/ui/tooltip";
-import { cn } from "@bb-plugins/ui/utils";
+import { Skeleton } from "../../vendor/ui/src/skeleton.tsx";
+import { TooltipProvider } from "../../vendor/ui/src/tooltip.tsx";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { toast } from "sonner";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
 import type { Decisions } from "../../lib/decisions-contract";

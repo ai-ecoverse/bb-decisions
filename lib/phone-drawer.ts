@@ -44,7 +44,7 @@
  * right panel mounted after the script is picked up immediately. Each batch
  * reads a few attributes and inline properties and no layout.
  */
-import { haptic } from "@bb-plugins/ui/lib/native-shell";
+import { haptic } from "../vendor/ui/src/lib/native-shell.ts";
 
 const INSET = '[data-sidebar="inset"]';
 const PANEL_TESTID = "secondary-panel-shelf";

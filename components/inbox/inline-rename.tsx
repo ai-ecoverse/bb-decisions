@@ -20,7 +20,7 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import { useIsCompactViewport } from "@bb-plugins/ui/hooks/use-compact-viewport";
+import { useIsCompactViewport } from "../../vendor/ui/src/hooks/use-compact-viewport.tsx";
 import { useCommittedEvent } from "../../hooks/use-committed-event";
 import { RenameEditor, renameError } from "./rename-editor";
 

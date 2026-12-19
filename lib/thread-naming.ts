@@ -1,4 +1,4 @@
-import { instructionFiles } from "@bb-plugins/instructions";
+import { instructionFiles } from "../vendor/instructions/src/instructions.ts";
 
 const MAX_PROJECT_INSTRUCTIONS_LENGTH = 8_000;
 const MAX_GENERATED_TITLE_LENGTH = 96;

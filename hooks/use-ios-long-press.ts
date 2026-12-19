@@ -6,7 +6,7 @@ import {
   type MouseEvent,
   type TouchEvent,
 } from "react";
-import { haptic } from "@bb-plugins/ui/lib/native-shell";
+import { haptic } from "../vendor/ui/src/lib/native-shell.ts";
 
 /**
  * iOS's Fast Haptic Touch duration (Settings > Accessibility > Touch >

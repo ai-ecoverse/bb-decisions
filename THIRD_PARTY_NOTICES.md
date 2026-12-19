@@ -1,10 +1,23 @@
-# Third-party notices — GTD Sidebar
+# Third-party notices — Decisions
 
-The plugin's own code is MIT, Copyright (c) 2026 Scott Sunarto. See [LICENSE](LICENSE).
+The plugin's own code is MIT, Copyright (c) 2026 Scott Sunarto and Lars Trieloff. See [LICENSE](LICENSE). Decisions is forked from Scott Sunarto's GTD Sidebar.
 
 This package also ships code and artwork from the projects below, under their own
 terms. Every entry is MIT licensed; the licence text is given once at the end and
 applies to each copyright notice listed here.
+
+---
+
+## bb-plugins — `smsunarto/bb-plugins`
+
+MIT License, Copyright (c) 2026 Scott Sunarto.
+
+| What                                                                                                                                                       | Where it ships                                                  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The GTD Sidebar plugin this repository is forked from, with its history                                                                                    | `dist/app.js`, `dist/server.js`, `dist/host.js`, `dist/app.css` |
+| `vendor/ui`, `vendor/instructions`, `vendor/testing`: the files of `@bb-plugins/ui`, `@bb-plugins/instructions` and `@bb-plugins/testing` this plugin uses | `dist/app.js`, `dist/server.js`, `dist/app.css`                 |
+
+Source: <https://github.com/smsunarto/bb-plugins>
 
 ---
 

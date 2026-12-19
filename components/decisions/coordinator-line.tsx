@@ -1,7 +1,7 @@
 // The second line of a coordinator's sidebar row: its status headline, the
 // project's PR and issue counts, and the resolution-time sparkline.
 import { memo } from "react";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@bb-plugins/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../vendor/ui/src/tooltip.tsx";
 import { useCoordinatorRow } from "../../hooks/use-coordinators";
 import { GithubCount } from "./github-counts";
 import { MttrSparkline } from "./mttr-sparkline";

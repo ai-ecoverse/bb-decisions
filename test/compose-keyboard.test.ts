@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, it, mock } from "bun:test";
 import { waitFor } from "@testing-library/react";
-import { installDom } from "@bb-plugins/testing";
+import { installDom } from "../vendor/testing/src/install-dom.ts";
 import {
   cancelComposeKeyboardHandoff,
   focusComposeEditorWithKeyboard,

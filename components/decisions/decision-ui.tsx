@@ -3,10 +3,10 @@
 // rest, and icon-only actions named by a tooltip.
 import { useCallback, useState, type ReactNode } from "react";
 import { experimental_Icon as Icon } from "@get-bb/plugin-sdk/app";
-import { Button } from "@bb-plugins/ui/button";
-import { Input } from "@bb-plugins/ui/input";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@bb-plugins/ui/tooltip";
-import { cn } from "@bb-plugins/ui/utils";
+import { Button } from "../../vendor/ui/src/button.tsx";
+import { Input } from "../../vendor/ui/src/input.tsx";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../vendor/ui/src/tooltip.tsx";
+import { cn } from "../../vendor/ui/src/utils.ts";
 
 export { Icon };
 

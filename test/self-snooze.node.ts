@@ -16,7 +16,7 @@ async function loadSidebar(agentSelfSnooze: boolean, automaticallyNameThreads = 
     makeThreadResponse({ id: "helper", parentThreadId: "agent", latestAttentionAt: 100 }),
   ];
   const { bb, harness } = createFakePluginHost({
-    pluginId: "gtd-sidebar",
+    pluginId: "decisions",
     settings: { agentSelfSnooze, automaticallyNameThreads },
     // The manifest's skill: a `configure` naming an unknown one is rejected whole.
     agentSkillIds: ["configure-gtd-naming"],
@@ -75,7 +75,7 @@ describe("agent self-snooze", () => {
         ["snooze_this_thread"],
       );
       assert.match(selection.instructions ?? "", /snooze_this_thread/);
-      assert.match(selection.instructions ?? "", /bb gtd-sidebar rename/);
+      assert.match(selection.instructions ?? "", /bb decisions rename/);
     } finally {
       await harness.lifecycle.dispose();
     }
@@ -147,7 +147,7 @@ describe("agent self-snooze", () => {
     }
   });
 
-  it("snoozes the calling thread from `bb gtd-sidebar snooze`, sharing the tool's rules", async () => {
+  it("snoozes the calling thread from `bb decisions snooze`, sharing the tool's rules", async () => {
     const harness = await loadSidebar(true);
     try {
       const before = Date.now();
@@ -181,7 +181,7 @@ describe("agent self-snooze", () => {
       });
       const sent: { threadId: string; text: string }[] = [];
       const { bb, harness } = createFakePluginHost({
-        pluginId: "gtd-sidebar",
+        pluginId: "decisions",
         settings: { agentSelfSnooze: true },
         agentSkillIds: ["configure-gtd-naming"],
         sdk: {
@@ -268,7 +268,7 @@ describe("agent self-snooze", () => {
       ];
       const sent: string[] = [];
       const { bb, harness } = createFakePluginHost({
-        pluginId: "gtd-sidebar",
+        pluginId: "decisions",
         settings: { agentSelfSnooze: true },
         agentSkillIds: ["configure-gtd-naming"],
         sdk: {

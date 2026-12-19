@@ -7,7 +7,7 @@ import type {
   PluginSidebarThreadsState,
 } from "@get-bb/plugin-sdk/app";
 import { createFakePluginHost, type CreateFakePluginHostOptions } from "@get-bb/plugin-sdk/testing";
-import { installDom } from "@bb-plugins/testing";
+import { installDom } from "../vendor/testing/src/install-dom.ts";
 import type { LifecycleApi } from "../hooks/use-lifecycle.ts";
 
 /**
@@ -472,7 +472,7 @@ export async function withGtdPlugin<T>(
   const { default: plugin } = await import("../server.ts");
   const host = createFakePluginHost({
     ...options,
-    pluginId: "gtd-sidebar",
+    pluginId: "decisions",
     sdk: {
       subscribe: () => () => {},
       ...options.sdk,

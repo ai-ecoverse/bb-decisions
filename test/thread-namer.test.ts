@@ -23,7 +23,7 @@ function createHost(
     title: options.title ?? null,
   });
   const host = createFakePluginHost({
-    pluginId: "gtd-sidebar",
+    pluginId: "decisions",
     sdk: {
       environments: {
         get: async () => ({

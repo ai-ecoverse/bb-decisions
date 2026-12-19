@@ -16,8 +16,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   DropdownMenuSeparator,
-} from "@bb-plugins/ui/dropdown-menu";
-import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from "@bb-plugins/ui/tooltip";
+} from "../../vendor/ui/src/dropdown-menu.tsx";
+import {
+  TooltipProvider,
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+} from "../../vendor/ui/src/tooltip.tsx";
 import { Icon } from "../hugeicon";
 import { OverlayScrollbar } from "../inbox/overlay-scrollbar";
 import {

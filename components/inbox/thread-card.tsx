@@ -12,8 +12,8 @@ import {
   type PluginSidebarThreadShortcut,
 } from "@get-bb/plugin-sdk/app";
 import { Icon, type IconName } from "../hugeicon";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@bb-plugins/ui/tooltip";
-import { cn } from "@bb-plugins/ui/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../vendor/ui/src/tooltip.tsx";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { SwipeableThreadRow, type SwipeAction } from "./swipe-row";
 import {
   findThreadAction,

@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { experimental_useRpcMutation as useRpcMutation } from "@get-bb/plugin-sdk/app";
-import { CompactButton as Button } from "@bb-plugins/ui/button";
-import { Checkbox } from "@bb-plugins/ui/checkbox";
+import { CompactButton as Button } from "../../vendor/ui/src/button.tsx";
+import { Checkbox } from "../../vendor/ui/src/checkbox.tsx";
 import {
   Dialog,
   DialogContent,
@@ -9,12 +9,18 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@bb-plugins/ui/dialog";
-import { Alert, AlertDescription } from "@bb-plugins/ui/alert";
-import { EmptyState } from "@bb-plugins/ui/empty-state";
-import { Field, FieldError, FieldLabel, FieldLegend, FieldSet } from "@bb-plugins/ui/field";
-import { Input } from "@bb-plugins/ui/input";
-import { cn } from "@bb-plugins/ui/utils";
+} from "../../vendor/ui/src/dialog.tsx";
+import { Alert, AlertDescription } from "../../vendor/ui/src/alert.tsx";
+import { EmptyState } from "../../vendor/ui/src/empty-state.tsx";
+import {
+  Field,
+  FieldError,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "../../vendor/ui/src/field.tsx";
+import { Input } from "../../vendor/ui/src/input.tsx";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { CAPTAIN_PLUGIN_ID, captainContract } from "../../lib/captain-contract";
 import { newCaptainProblems, type RepoChoice } from "../../lib/new-captain";
 

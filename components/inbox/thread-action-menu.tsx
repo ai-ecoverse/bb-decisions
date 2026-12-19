@@ -1,7 +1,10 @@
 import { useCallback, type CSSProperties } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { usePortalScopeProps } from "@bb-plugins/ui/lib/portal-scope";
-import { getMediaQuerySnapshot, REDUCED_MOTION_QUERY } from "@bb-plugins/ui/hooks/use-media-query";
+import { usePortalScopeProps } from "../../vendor/ui/src/lib/portal-scope.ts";
+import {
+  getMediaQuerySnapshot,
+  REDUCED_MOTION_QUERY,
+} from "../../vendor/ui/src/hooks/use-media-query.ts";
 import { useThreadRename } from "./inline-rename";
 import type { RowMenuTarget } from "./row-menu";
 import { moveSheetFocus, ThreadSheetMenu } from "./thread-menu-actions";

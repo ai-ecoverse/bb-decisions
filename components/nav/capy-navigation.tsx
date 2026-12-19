@@ -9,14 +9,14 @@ import {
   type ExperimentalSidebarNavigationProps,
 } from "@get-bb/plugin-sdk/app";
 import { moreSummary, navigationLabel } from "./navigation-label";
-import { cn } from "@bb-plugins/ui/utils";
-import { usePointerCoarse } from "@bb-plugins/ui/hooks/use-pointer-coarse";
+import { cn } from "../../vendor/ui/src/utils.ts";
+import { usePointerCoarse } from "../../vendor/ui/src/hooks/use-pointer-coarse.ts";
 import {
   ContextMenu,
   ContextMenuGroup,
   ContextMenuItem,
   ContextMenuTrigger,
-} from "@bb-plugins/ui/context-menu";
+} from "../../vendor/ui/src/context-menu.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,7 +24,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@bb-plugins/ui/dropdown-menu";
+} from "../../vendor/ui/src/dropdown-menu.tsx";
 import { Icon } from "../hugeicon";
 import { MenuSurface } from "../inbox/menu-surface";
 import { useCaptainAvailability } from "../../hooks/use-captain";
@@ -58,7 +58,7 @@ function activationTarget(event: MouseEvent): "current" | "tab" {
   return event.metaKey || event.ctrlKey || event.button === 1 ? "tab" : "current";
 }
 
-export const NEW_CAPTAIN_NAV_ITEM_ID = "gtd-sidebar/new-captain";
+export const NEW_CAPTAIN_NAV_ITEM_ID = "decisions/new-captain";
 
 export function CapyNavigation({ isCompactViewport }: ExperimentalSidebarNavigationProps) {
   const navigation = useSidebarNavigation();

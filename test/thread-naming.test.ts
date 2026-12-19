@@ -12,8 +12,8 @@ describe("normalizeProjectTitleInstructions", () => {
 describe("sanitizeGeneratedTitle", () => {
   test("preserves useful scope, detail, and question punctuation", () => {
     assert.equal(
-      sanitizeGeneratedTitle("  🧪 [GTD Sidebar] Title accuracy   vs cost  "),
-      "[GTD Sidebar] Title accuracy vs cost",
+      sanitizeGeneratedTitle("  🧪 [Decisions] Title accuracy   vs cost  "),
+      "[Decisions] Title accuracy vs cost",
     );
     assert.equal(
       sanitizeGeneratedTitle("[Monaco] Can TextMate work?"),
@@ -42,7 +42,7 @@ describe("sanitizeGeneratedTitle", () => {
   });
 
   test("rejects empty or prefix-only output", () => {
-    for (const title of ["   ", "☑️", "🧪 [GTD Sidebar]", "[GTD + Vimium]", "♻️ [GTD] ---"]) {
+    for (const title of ["   ", "☑️", "🧪 [Decisions]", "[GTD + Vimium]", "♻️ [GTD] ---"]) {
       assert.equal(sanitizeGeneratedTitle(title), null, title);
     }
   });

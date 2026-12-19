@@ -12,10 +12,10 @@ import {
   ContextMenuItem,
   ContextMenuSub,
   ContextMenuSubTrigger,
-} from "@bb-plugins/ui/context-menu";
+} from "../../vendor/ui/src/context-menu.tsx";
 import { Icon } from "../hugeicon";
-import { cn } from "@bb-plugins/ui/utils";
-import { haptic } from "@bb-plugins/ui/lib/native-shell";
+import { cn } from "../../vendor/ui/src/utils.ts";
+import { haptic } from "../../vendor/ui/src/lib/native-shell.ts";
 import { ARCHIVE_ACTION_KEY, SHEET_HIDDEN_ACTION_KEYS } from "../../lib/thread-action-target";
 import type { ThreadActionPlan } from "./thread-actions";
 import { MenuSeparator, MenuSubSurface } from "./menu-surface";

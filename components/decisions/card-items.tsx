@@ -5,8 +5,8 @@ import {
   experimental_ImageLightbox as ImageLightbox,
   experimental_useRpcMutation as useRpcMutation,
 } from "@get-bb/plugin-sdk/app";
-import { Checkbox } from "@bb-plugins/ui/checkbox";
-import { cn } from "@bb-plugins/ui/utils";
+import { Checkbox } from "../../vendor/ui/src/checkbox.tsx";
+import { cn } from "../../vendor/ui/src/utils.ts";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
 import type { CardItem } from "../../lib/decisions";
 import { report } from "./report";
@@ -243,7 +243,7 @@ export function cardImageSrc(
     index: String(index),
     v: String(postedAt),
   });
-  return `/api/v1/plugins/gtd-sidebar/http/decision-image?${query}`;
+  return `/api/v1/plugins/decisions/http/decision-image?${query}`;
 }
 
 /**

@@ -11,7 +11,7 @@ interface NamingSettings {
 /**
  * Thread naming end to end: the thread's agent titles it on the first request
  * and renames it when the work changes direction, through
- * `bb gtd-sidebar rename --title`, guided by instructions this registers for
+ * `bb decisions rename --title`, guided by instructions this registers for
  * root threads.
  */
 export function registerThreadNaming(
@@ -106,7 +106,7 @@ export function registerThreadNaming(
           {
             code: "not_a_thread_id",
             exitCode: 2,
-            hint: 'bb gtd-sidebar rename --title "<new title>"',
+            hint: 'bb decisions rename --title "<new title>"',
           },
         );
       }
@@ -121,7 +121,7 @@ export function registerThreadNaming(
         throw new PluginCliError("Pass the new title with --title.", {
           code: "missing_title",
           exitCode: 2,
-          hint: 'bb gtd-sidebar rename --title "<new title>"',
+          hint: 'bb decisions rename --title "<new title>"',
         });
       }
 
