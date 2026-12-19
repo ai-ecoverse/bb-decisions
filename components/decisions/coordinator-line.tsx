@@ -25,17 +25,25 @@ function CoordinatorDetails({ threadId }: { threadId: string }) {
   const row = useCoordinatorRow(threadId);
   if (row === undefined) return null;
   const metrics = row.metrics;
-  if (row.headline === null && metrics === null) return null;
+  const asked = row.openQuestions;
+  if (row.headline === null && metrics === null && asked === 0) return null;
   return (
     <div className="gtd-coordinator-line pointer-events-none relative flex min-w-0 flex-col gap-0.5 pb-1.5 pr-1 text-[11.5px] leading-4">
-      {metrics ? (
+      {metrics || asked > 0 ? (
         <div className="flex min-w-0 items-center gap-2">
-          {metrics.prOpen > 0 ? <GithubCount kind="open" count={metrics.prOpen} /> : null}
-          {metrics.prDraft > 0 ? <GithubCount kind="draft" count={metrics.prDraft} /> : null}
-          {metrics.prFailing > 0 ? <GithubCount kind="failing" count={metrics.prFailing} /> : null}
-          <IssuesCount metrics={metrics} />
-          <span className="flex-1" />
-          <MttrSparkline series={metrics.mttr} />
+          {asked > 0 ? <OpenQuestions count={asked} /> : null}
+          {metrics ? (
+            <>
+              {metrics.prOpen > 0 ? <GithubCount kind="open" count={metrics.prOpen} /> : null}
+              {metrics.prDraft > 0 ? <GithubCount kind="draft" count={metrics.prDraft} /> : null}
+              {metrics.prFailing > 0 ? (
+                <GithubCount kind="failing" count={metrics.prFailing} />
+              ) : null}
+              <IssuesCount metrics={metrics} />
+              <span className="flex-1" />
+              <MttrSparkline series={metrics.mttr} />
+            </>
+          ) : null}
         </div>
       ) : null}
       {row.headline ? (
@@ -44,6 +52,21 @@ function CoordinatorDetails({ threadId }: { threadId: string }) {
         </span>
       ) : null}
     </div>
+  );
+}
+
+/** Open questions waiting on the user, in the sidebar's CI-pending yellow. */
+function OpenQuestions({ count }: { count: number }) {
+  const label = `${count} open question${count === 1 ? "" : "s"}`;
+  return (
+    <span
+      className="inline-flex items-center gap-0.5 font-mono text-[10.5px] font-semibold tabular-nums text-[color:oklch(from_var(--warning-text)_l_c_102)]"
+      aria-label={label}
+      title={label}
+    >
+      <span aria-hidden>?</span>
+      {count}
+    </span>
   );
 }
 

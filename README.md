@@ -4,8 +4,16 @@
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it.
 - **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. A question can carry one image per option, shown as a gallery with a full-size viewer.
-- **Coordinator rows.** Long-lived coordinator threads are recognised from how they behave: their age, the worker threads they dispatch, and how many of their turns automations and snooze wakes start. Each row shows open, draft and failing PRs, open issues with a drain estimate, a 14-day median time-to-resolution sparkline, and a status line. Quiet coordinators fold into Shelved.
+- **Coordinator rows.** Long-lived coordinator threads are recognised from how they behave: their age, the worker threads they dispatch, and how many of their turns automations and snooze wakes start. Each row shows open questions (a yellow `? 2`), open, draft and failing PRs, open issues with a drain estimate, a 14-day median time-to-resolution sparkline, and a status line. The hardest projects, by backlog and resolution time, sort to the top; quiet and snoozed ones fold into **More Coordinators**. Make any root thread a coordinator, or take one off, from its row or its thread menu.
 - **An action-oriented sidebar.** Threads grouped by who acts next: Pinned, Coordinators, Next Action, Waiting, Snoozed and Settled, with snooze, settle, PR badges and thread families. The sidebar comes from Scott Sunarto's [GTD Sidebar](https://github.com/smsunarto/bb-plugins/tree/main/plugins/gtd-sidebar); its full reference is in [docs/GTD_SIDEBAR.md](docs/GTD_SIDEBAR.md).
+
+![The homepage Decisions list beside the sidebar's Coordinators](docs/media/decisions-home.jpg)
+
+| Coordinators in the sidebar                                                                                                                                                                         | A design question as a gallery                                                                                                                       |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ![Coordinator rows with open questions, PR and issue counts, resolution-time sparklines and status lines; quiet and snoozed coordinators under More Coordinators](docs/media/decisions-sidebar.jpg) | ![A decision card whose options are three settings-page mockups, with a loose end and a homescoop triage card below](docs/media/decisions-cards.jpg) |
+
+![A coordinator thread with its open decision card above the composer, and the Decision inbox in the right panel](docs/media/decisions-thread.jpg)
 
 ## Install
 
@@ -31,7 +39,7 @@ The tool descriptions live in [instructions/tools](instructions/tools).
 
 ```sh
 bb decisions coordinator [<thread>]               # is it a coordinator, and why
-bb decisions coordinator <thread> --set on|off|auto
+bb decisions coordinator <thread> --set on|off|auto   # or the row's Make coordinator button
 bb decisions snooze [<thread>] --minutes 90 [--pr <url>]
 bb decisions shelve <thread> --shelf automation
 bb decisions rename [<thread>] --title "<title>"

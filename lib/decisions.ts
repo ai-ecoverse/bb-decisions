@@ -390,3 +390,27 @@ export function coordinatorLoad(row: {
     row.openThreads + (metrics === null ? 0 : metrics.issuesOpen + metrics.prOpen + metrics.prDraft)
   );
 }
+
+/**
+ * How hard a coordinator's project is right now, for ordering the sidebar:
+ * backlog (open issues, PRs and threads) blended with how slowly work
+ * resolves (median of the last seven days' daily medians, in hours). Both on
+ * a log scale, so a 10x larger backlog weighs as much as 10x slower work.
+ */
+export function coordinatorDifficulty(row: {
+  openThreads: number;
+  openQuestions?: number;
+  metrics: {
+    issuesOpen: number;
+    prOpen: number;
+    prDraft: number;
+    mttr: ReadonlyArray<number | null>;
+  } | null;
+}): number {
+  const backlog = coordinatorLoad(row);
+  const recent = (row.metrics?.mttr ?? [])
+    .slice(-7)
+    .filter((hours): hours is number => hours !== null);
+  const mttr = median(recent) ?? 0;
+  return Math.log10(1 + backlog) + Math.log10(1 + mttr);
+}

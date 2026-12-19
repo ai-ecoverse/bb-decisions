@@ -145,8 +145,9 @@ export function ProjectGroup({
   );
 }
 
-export const SHELVED_LABEL = "Shelved";
-const CAPTAINS = ["Captain", "Captains"] as const;
+/** Coordinators that need no attention now: quiet, snoozed, or hidden Captains. */
+export const SHELVED_LABEL = "More Coordinators";
+const CAPTAINS = ["coordinator", "coordinators"] as const;
 
 /**
  * The Captains shelf's Shelved group: the Captains the user hid, behind a

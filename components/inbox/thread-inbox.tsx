@@ -108,7 +108,12 @@ import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { NewThreadFab } from "./new-thread-fab";
 import { NewCaptainDialog, type NewCaptainRequest } from "./new-captain-dialog";
 import { useCaptainRoster } from "../../hooks/use-captain";
-import { useCoordinatorIds, useCoordinatorRows } from "../../hooks/use-coordinators";
+import {
+  useCoordinatorIds,
+  useCoordinatorRank,
+  useCoordinatorRows,
+  useSetCoordinator,
+} from "../../hooks/use-coordinators";
 import { coordinatorLoad, QUIET_COORDINATOR_MAX } from "../../lib/decisions";
 import { useAutomationThreadIds } from "../../hooks/use-automation-threads";
 import { repoChoices } from "../../lib/new-captain";
@@ -265,7 +270,12 @@ function InboxList({
   const shelfCoordinatorIds = useUnpinnedIds(threads, coordinatorIds);
   const captainIds = useUnionIds(captainPluginIds, shelfCoordinatorIds);
   // Quiet coordinators (no open PRs, nothing for the user) fold into Shelved.
-  const quietCoordinatorIds = useQuietCoordinatorIds(threads);
+  const isSnoozed = useCallback(
+    (thread: PluginSidebarThread) => lifecycle.shelfFor(thread) === "snoozed",
+    [lifecycle],
+  );
+  const quietCoordinatorIds = useQuietCoordinatorIds(threads, isSnoozed);
+  const coordinatorRank = useCoordinatorRank();
   const shelvedIds = useUnionIds(captainShelvedIds, quietCoordinatorIds);
   const captainProjectIds = useCaptainProjectIds(threads);
   const automationIds = useAutomationThreadIds();
@@ -275,6 +285,7 @@ function InboxList({
     captainIds,
     automationIds,
     coordinatorIds,
+    coordinatorRank,
   );
   useSidebarRefresh(refetchCaptain, workerActivity.refresh);
   const captainsAttention = useMemo(
@@ -1417,6 +1428,7 @@ function useRowCommands({
     return () => forgetSettleableThreads(settleable);
   }, [settleable]);
 
+  const setCoordinator = useSetCoordinator();
   const command = useCommittedEvent((command: RowCommand) => {
     switch (command.kind) {
       case "open":
@@ -1451,6 +1463,9 @@ function useRowCommands({
       case "toggle-pin":
         runActionIfPresent(threads, command.threadId, PIN_ACTION_KEY, runAction);
         return;
+      case "toggle-coordinator":
+        setCoordinator(command.threadId, command.makeCoordinator);
+        return;
     }
   });
 
@@ -1473,6 +1488,7 @@ function useInboxTree(
   captainIds: ReadonlySet<string>,
   automationIds: ReadonlySet<string>,
   alwaysActiveIds: ReadonlySet<string>,
+  coordinatorRank: ReadonlyMap<string, number>,
 ) {
   // Folded families are the backend's `expandedThreads` preference, kept
   // across reloads and windows. Folded project groups stay session state below.
@@ -1504,9 +1520,10 @@ function useInboxTree(
           captainIds,
           automationIds,
           coordinatorIds: alwaysActiveIds,
+          coordinatorRank,
         },
       ),
-    [lifecycle, threads, arrivals, captainIds, automationIds, alwaysActiveIds],
+    [lifecycle, threads, arrivals, captainIds, automationIds, alwaysActiveIds, coordinatorRank],
   );
   const shelves = useMemo(() => {
     const rows = (shelf: (typeof tree)[number]["shelf"]) =>
@@ -1836,18 +1853,23 @@ function useUnpinnedIds(
  * and open threads add up to QUIET_COORDINATOR_MAX or fewer, and it asks the
  * user nothing.
  */
-function useQuietCoordinatorIds(threads: readonly PluginSidebarThread[]): ReadonlySet<string> {
+function useQuietCoordinatorIds(
+  threads: readonly PluginSidebarThread[],
+  isSnoozed: (thread: PluginSidebarThread) => boolean,
+): ReadonlySet<string> {
   const rows = useCoordinatorRows();
   const joined = useMemo(() => {
     const ids: string[] = [];
     for (const thread of threads) {
       const row = rows.get(thread.id);
       // An unread report is the normal state of a coordinator, so only a
-      // question or an approval keeps a quiet one out of Shelved.
-      if (row === undefined || asksUser(thread)) continue;
-      if (coordinatorLoad(row) <= QUIET_COORDINATOR_MAX) ids.push(thread.id);
+      // question, an approval or an open question on its card keeps a quiet
+      // or snoozed one in the main list.
+      if (row === undefined || asksUser(thread) || row.openQuestions > 0) continue;
+      // A coordinator that snoozed itself is waiting on something: fold it.
+      if (isSnoozed(thread) || coordinatorLoad(row) <= QUIET_COORDINATOR_MAX) ids.push(thread.id);
     }
     return ids.sort().join(",");
-  }, [threads, rows]);
+  }, [threads, rows, isSnoozed]);
   return useMemo(() => (joined === "" ? NO_UNION : new Set(joined.split(","))), [joined]);
 }

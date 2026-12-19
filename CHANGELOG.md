@@ -1,5 +1,16 @@
 # @ai-ecoverse/bb-plugin-decisions
 
+## Unreleased
+
+- Coordinators that snooze themselves fold into the shelved group, now called
+  **More Coordinators**, unless they have an open question.
+- Root thread rows and thread menus offer **Make coordinator** / **Not a
+  coordinator**, the same override as `bb decisions coordinator --set`.
+- Coordinator rows show their open questions as a yellow `? N`.
+- The Coordinators shelf sorts hardest first: open issues, PRs and threads
+  blended with the last week's median time to resolution.
+- The README has screenshots.
+
 ## 0.1.0
 
 Forked from GTD Sidebar 0.6.0 (smsunarto/bb-plugins) as its own plugin, `decisions`.

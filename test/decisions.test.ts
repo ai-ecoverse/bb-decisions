@@ -4,6 +4,7 @@ import {
   backlogEstimate,
   decisionCardInputSchema,
   imageTypeOf,
+  coordinatorDifficulty,
   coordinatorLoad,
   QUIET_COORDINATOR_MAX,
   cardFromInput,
@@ -317,5 +318,24 @@ describe("gallery questions", () => {
     );
     expect(card.items[0]!.images).toEqual(["/x/a.png", "/x/b.png"]);
     expect(imageTypeOf("/x/b.SVG")).toBe("image/svg+xml");
+  });
+});
+
+describe("coordinator difficulty", () => {
+  const row = (backlog: number, mttr: Array<number | null>) => ({
+    openThreads: 0,
+    metrics: { issuesOpen: backlog, prOpen: 0, prDraft: 0, mttr },
+  });
+  test("blends backlog and recent resolution time, both on a log scale", () => {
+    const quick = coordinatorDifficulty(row(182, [0.5, 0.5, 0.5]));
+    const slow = coordinatorDifficulty(row(20, [30, 40, 50]));
+    const empty = coordinatorDifficulty(row(0, [null, null]));
+    expect(slow).toBeGreaterThan(quick);
+    expect(quick).toBeGreaterThan(empty);
+    expect(empty).toBe(0);
+    // Only the last seven days count.
+    expect(coordinatorDifficulty(row(5, [500, 500, 500, 1, 1, 1, 1, 1, 1, 1]))).toBeCloseTo(
+      coordinatorDifficulty(row(5, [1, 1, 1, 1, 1, 1, 1])),
+    );
   });
 });

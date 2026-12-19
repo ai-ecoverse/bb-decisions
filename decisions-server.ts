@@ -184,6 +184,8 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         : { threadId, set: { [DECISION_CARD_KEY]: card } },
     );
     invalidateDecisions();
+    // A coordinator row shows its card's open questions.
+    invalidateCoordinators();
   };
 
   const sendToThread = async (threadId: string, text: string) => {
@@ -481,10 +483,23 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     const store = { ...(await readVerdicts()), [threadId]: verdict };
     verdicts = store;
     await bb.storage.kv.set(VERDICTS_KEY, store);
-    await readOverrides([thread]);
+    const { threads: rows } = await bb.sdk.threads.experimental_listPluginMetadata({
+      threadIds: [threadId],
+    });
+    const value = rows[0]?.metadata[COORDINATOR_OVERRIDE_KEY];
+    const next = new Map(overrides);
+    if (value === "on" || value === "off") next.set(threadId, value);
+    else next.delete(threadId);
+    overrides = next;
     const override = overrides.get(threadId) ?? null;
     const isCoordinator =
       override === null ? holdsCoordinator(verdict, Date.now()) : override === "on";
+    // The agent configure reads this set synchronously: a thread made a
+    // coordinator gets its status tool from its next turn on.
+    const ids = new Set(coordinatorIdSet);
+    if (isCoordinator) ids.add(threadId);
+    else ids.delete(threadId);
+    coordinatorIdSet = ids;
     invalidateCoordinators();
     return { verdict, override, isCoordinator };
   };
@@ -551,6 +566,16 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         return parsed.success ? [[threadId, parsed.data] as const] : [];
       }),
     );
+    const openQuestions = new Map(
+      statusRows.threads.map(({ threadId, metadata }) => {
+        const card = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]);
+        const asked = card.success
+          ? card.data.items.filter((item) => item.kind === "question" && item.state === "open")
+              .length
+          : 0;
+        return [threadId, asked] as const;
+      }),
+    );
     const coordinators = await mapLimit(threads, 6, async (thread): Promise<CoordinatorRow> => {
       const status = statuses.get(thread.id);
       // A status older than the last turn is stale; the last message wins then.
@@ -580,6 +605,8 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         headline,
         headlineAt,
         openThreads: openThreads.get(thread.projectId) ?? 0,
+        // A pending question card counts as one more open question.
+        openQuestions: (openQuestions.get(thread.id) ?? 0) + (thread.hasPendingInteraction ? 1 : 0),
         metrics: metrics[thread.projectId] ?? null,
       };
     });
@@ -801,6 +828,18 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const handlers = {
     listDecisions,
     listCoordinators,
+    async setCoordinator({ threadId, value }: { threadId: string; value: "on" | "off" | "auto" }) {
+      try {
+        const result = await setCoordinatorOverride(threadId, value);
+        return { ok: true, isCoordinator: result.isCoordinator };
+      } catch (error) {
+        return {
+          ok: false,
+          isCoordinator: false,
+          reason: error instanceof Error ? error.message : String(error),
+        };
+      }
+    },
     async answerInteraction(input: {
       threadId: string;
       interactionId: string;

@@ -24,6 +24,7 @@ import { RailHeader } from "./components/nav/rail-header";
 import { CapyNavigation } from "./components/nav/capy-navigation";
 import { archiveThread, canSettleThread } from "./lib/sidebar-actions-bridge";
 import { newThreadHeaderAction, settleHeaderAction } from "./lib/header-actions";
+import { coordinatorThreadAction } from "./components/decisions/coordinator-action";
 import { disposeCaptainAvailability } from "./hooks/use-captain";
 import { cancelComposeKeyboardHandoff } from "./lib/compose-keyboard";
 import { mountPhoneDrawer } from "./lib/phone-drawer";
@@ -67,6 +68,8 @@ export default definePluginApp((app) => {
   // On a phone, New thread and Settle are rows of the open thread's "…" menu.
   app.slots.experimental_threadAction(newThreadHeaderAction);
   app.slots.experimental_threadAction(settleHeaderAction);
+  // Make a root thread a coordinator or take it off, in every thread menu.
+  app.slots.experimental_threadAction(coordinatorThreadAction);
 
   // On a phone the thread list floats a New thread pill in place of bb's
   // New thread navigation row.

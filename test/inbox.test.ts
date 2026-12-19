@@ -260,6 +260,25 @@ describe("inbox families", () => {
     assert.equal(tree[0]?.lifecycle, "active");
   });
 
+  it("orders the Coordinators shelf hardest first, unmeasured last", () => {
+    const threads = ["easy", "hard", "new", "mid"].map((id, index) =>
+      thread({ id, createdAt: 100 + index, latestAttentionAt: 100 + index }),
+    );
+    const captainIds = new Set(threads.map((t) => t.id));
+    const tree = buildInboxTree(threads, active, {
+      captainIds,
+      coordinatorRank: new Map([
+        ["easy", 2],
+        ["hard", 30],
+        ["mid", 11],
+      ]),
+    });
+    assert.deepEqual(
+      tree.map((node) => node.thread.id),
+      ["hard", "mid", "easy", "new"],
+    );
+  });
+
   it("a coordinator's folded row shows only its own unread turn, not its workers'", () => {
     const coordinator = thread({ id: "pm", isUnread: false, isPinned: true });
     const worker = thread({ id: "worker", parentThreadId: "pm", isUnread: true });

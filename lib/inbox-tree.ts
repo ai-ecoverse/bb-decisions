@@ -17,6 +17,7 @@ export type InboxShelf =
 const SLOPCOP_PLUGIN_ID = "slopcop";
 const NO_CAPTAINS: ReadonlySet<string> = new Set();
 const NO_AUTOMATIONS: ReadonlySet<string> = new Set();
+const NO_RANK: ReadonlyMap<string, number> = new Map();
 
 export interface InboxThreadNode {
   thread: PluginSidebarThread;
@@ -131,6 +132,8 @@ export interface InboxSort {
    * them, so a worker's unread turn does not put a dot on the folded row.
    */
   coordinatorIds?: ReadonlySet<string>;
+  /** How hard each coordinator's project is; the hardest lead the Coordinators shelf. */
+  coordinatorRank?: ReadonlyMap<string, number>;
 }
 
 interface ResolvedSort {
@@ -140,6 +143,7 @@ interface ResolvedSort {
   captainIds: ReadonlySet<string>;
   automationIds: ReadonlySet<string>;
   coordinatorIds: ReadonlySet<string>;
+  coordinatorRank: ReadonlyMap<string, number>;
 }
 
 /**
@@ -324,7 +328,7 @@ function familyShelf(node: InboxThreadNode): InboxShelf {
   return working ? "waiting" : "nextAction";
 }
 
-function familyComparator() {
+function familyComparator(coordinatorRank: ReadonlyMap<string, number>) {
   const shelfOrder: Record<InboxShelf, number> = {
     pinned: 0,
     captains: 1,
@@ -344,6 +348,16 @@ function familyComparator() {
     if (a.shelf === "pinned") {
       const askDelta = Number(asksUser(b.statusThread)) - Number(asksUser(a.statusThread));
       if (askDelta !== 0) return askDelta;
+    }
+    if (a.shelf === "captains") {
+      // The hardest coordinator first; one not yet measured follows them.
+      const rankA = coordinatorRank.get(a.thread.id);
+      const rankB = coordinatorRank.get(b.thread.id);
+      if (rankA !== undefined || rankB !== undefined) {
+        if (rankA === undefined) return 1;
+        if (rankB === undefined) return -1;
+        if (rankA !== rankB) return rankB - rankA;
+      }
     }
     if (a.shelf === "pinned" || a.shelf === "captains") {
       const pinDelta = comparePinOrderKeys(a.pinOrderKey, b.pinOrderKey);
@@ -376,6 +390,7 @@ export function buildInboxTree(
     captainIds: sort.captainIds ?? NO_CAPTAINS,
     automationIds: sort.automationIds ?? NO_AUTOMATIONS,
     coordinatorIds: sort.coordinatorIds ?? NO_AUTOMATIONS,
+    coordinatorRank: sort.coordinatorRank ?? NO_RANK,
   };
   const nodes = new Map(
     threads.map((thread) => [thread.id, createInboxNode(thread, lifecycleFor, resolved)]),
@@ -389,7 +404,7 @@ export function buildInboxTree(
   }
   aggregateFamilies(roots, resolved.coordinatorIds);
   for (const root of roots) root.shelf = rootShelf(root, resolved.automationIds);
-  return roots.sort(familyComparator());
+  return roots.sort(familyComparator(resolved.coordinatorRank));
 }
 
 type PendingInboxRow = Omit<VisibleInboxRow, "expanded" | "statusThread" | "isUnread"> & {

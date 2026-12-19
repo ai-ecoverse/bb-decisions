@@ -742,8 +742,14 @@ button.gtd-nested-disclosure svg {
 .gtd-thread-row[data-hover-actions="1"] {
   --gtd-hover-actions-width: 24px;
 }
+.gtd-thread-row[data-hover-actions="2"] {
+  --gtd-hover-actions-width: 52px;
+}
 .gtd-thread-row[data-hover-actions="3"] {
   --gtd-hover-actions-width: 80px;
+}
+.gtd-thread-row[data-hover-actions="4"] {
+  --gtd-hover-actions-width: 108px;
 }
 .gtd-trailing-actions {
   position: absolute;

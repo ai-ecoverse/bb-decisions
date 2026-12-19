@@ -239,7 +239,9 @@ const ThreadCardBody = memo(function ThreadCardBody({
       lastChild={lastChild}
       toggleThread={toggleThread}
       command={command}
-      actionCount={isCompactViewport ? 0 : showActions ? 3 : 1}
+      actionCount={
+        isCompactViewport ? 0 : (showActions ? 3 : 1) + (thread.parentThreadId === null ? 1 : 0)
+      }
       className={rowClassName}
       anchorClassName={isCompactViewport ? "rounded-xl" : "rounded-lg"}
       onSplitPointerDown={onSplitPointerDown}
@@ -296,6 +298,7 @@ const ThreadCardBody = memo(function ThreadCardBody({
             activity={thread.activity}
             needsYou={needsYou}
             statusId={statusId}
+            isCoordinator={isCoordinator}
           />
         )}
       </div>
@@ -427,6 +430,7 @@ function DesktopThreadSummary({
   activity,
   needsYou,
   statusId,
+  isCoordinator,
 }: {
   title: ReactNode;
   /** Other plugins' row badges, drawn after the title. */
@@ -444,6 +448,7 @@ function DesktopThreadSummary({
   needsYou: number;
   /** The slot's id, which the row's link names as its description. */
   statusId: string;
+  isCoordinator: boolean;
 }) {
   const pullRequest = useRowPullRequest(
     showActions && canPark ? (target.environment?.id ?? null) : null,
@@ -466,6 +471,19 @@ function DesktopThreadSummary({
           icon={target.isPinned ? "PinOff" : "Pin"}
           onActivate={() => command({ kind: "toggle-pin", threadId: target.id })}
         />
+        {target.parentThreadId === null ? (
+          <ParkButton
+            label={isCoordinator ? "Not a coordinator" : "Make coordinator"}
+            icon="Hierarchy"
+            onActivate={() =>
+              command({
+                kind: "toggle-coordinator",
+                threadId: target.id,
+                makeCoordinator: !isCoordinator,
+              })
+            }
+          />
+        ) : null}
         {showActions ? (
           <>
             <ParkButton

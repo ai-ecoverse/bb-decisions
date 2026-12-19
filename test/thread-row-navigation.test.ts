@@ -1722,12 +1722,18 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         Array.from(card(id).querySelectorAll(".gtd-trailing-actions button"), (button) =>
           button.getAttribute("aria-label"),
         );
-      assert.deepEqual(hoverActions("crew"), ["Pin", "Snooze until tomorrow", "Settle"]);
-      assert.equal(card("crew").getAttribute("data-action-count"), "3");
+      // Root threads also offer Make coordinator; nested crew rows do not.
+      assert.deepEqual(hoverActions("crew"), [
+        "Pin",
+        "Make coordinator",
+        "Snooze until tomorrow",
+        "Settle",
+      ]);
+      assert.equal(card("crew").getAttribute("data-action-count"), "4");
       assert.deepEqual(hoverActions("captain-crew"), ["Pin", "Snooze until tomorrow", "Settle"]);
       assert.equal(card("captain-crew").getAttribute("data-action-count"), "3");
-      assert.deepEqual(hoverActions("captain"), ["Pin"]);
-      assert.equal(card("captain").getAttribute("data-action-count"), "1");
+      assert.deepEqual(hoverActions("captain"), ["Pin", "Make coordinator"]);
+      assert.equal(card("captain").getAttribute("data-action-count"), "2");
     });
 
     it("lists a Captain's Settle and Snooze in its menu, disabled with the reason, while Captain-origin crew keeps them enabled", async () => {

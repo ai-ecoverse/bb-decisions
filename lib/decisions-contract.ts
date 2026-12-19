@@ -6,6 +6,18 @@ import { cardItemSchema, coordinatorMetricsSchema } from "./decisions.ts";
 export const DECISION_TAGS = {
   decisions: "decisions",
   coordinators: "coordinators",
+  setCoordinator: {
+    experimental_description:
+      "Make a root thread a coordinator (on), take it off (off), or leave it to the classifier (auto).",
+    input: z
+      .object({ threadId: z.string().trim().min(1), value: z.enum(["on", "off", "auto"]) })
+      .strict(),
+    output: z.object({
+      ok: z.boolean(),
+      isCoordinator: z.boolean(),
+      reason: z.string().optional(),
+    }),
+  },
 } as const;
 
 const threadId = z.string().trim().min(1);
@@ -70,6 +82,8 @@ export const coordinatorRowSchema = z.object({
   headlineAt: z.number().nullable(),
   /** Open (unarchived) threads in the project, the coordinator excluded. */
   openThreads: z.number(),
+  /** Open questions on its decision card, plus one for a pending question card. */
+  openQuestions: z.number(),
   metrics: coordinatorMetricsSchema.nullable(),
 });
 export type CoordinatorRow = z.output<typeof coordinatorRowSchema>;
@@ -141,5 +155,17 @@ export const decisionsContractEntries = {
     input: z.object({}).strict(),
     output: z.object({ coordinators: z.array(coordinatorRowSchema) }),
     tags: () => [DECISION_TAGS.coordinators],
+  },
+  setCoordinator: {
+    experimental_description:
+      "Make a root thread a coordinator (on), take it off (off), or leave it to the classifier (auto).",
+    input: z
+      .object({ threadId: z.string().trim().min(1), value: z.enum(["on", "off", "auto"]) })
+      .strict(),
+    output: z.object({
+      ok: z.boolean(),
+      isCoordinator: z.boolean(),
+      reason: z.string().optional(),
+    }),
   },
 } as const;
