@@ -80,11 +80,23 @@ export const coordinatorRowSchema = z.object({
   projectId: z.string(),
   headline: z.string().nullable(),
   headlineAt: z.number().nullable(),
-  /** Open (unarchived) threads in the project, the coordinator excluded. */
+  /** Open threads in scope, excluding coordinators. */
   openThreads: z.number(),
-  /** Open questions on its decision card, plus one for a pending question card. */
+  /** Unanswered questions, including the Personal coordinator's active threads. */
   openQuestions: z.number(),
+  /** Unique PRs linked to threads archived in Personal's scope in the last 14 days. */
+  archivedPulls: z
+    .object({ open: z.number(), draft: z.number(), merged: z.number(), closed: z.number() })
+    .optional(),
   metrics: coordinatorMetricsSchema.nullable(),
+  /** Personal covers projects without their own coordinator. Other non-GitHub rows use direct workers. */
+  threadStats: z
+    .object({
+      scope: z.enum(["personal", "workers"]),
+      resolved: z.number(),
+      mttr: z.array(z.number().nullable()),
+    })
+    .optional(),
 });
 export type CoordinatorRow = z.output<typeof coordinatorRowSchema>;
 

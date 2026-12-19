@@ -55,7 +55,11 @@ Under **Settings → Plugins → Decisions**. The ones Decisions adds to GTD Sid
 | Decisions: idle minutes (`decisionIdleMinutes`)       | 30      | How long an unread turn without a card waits before it joins the Decisions list.                                                                                                                                       |
 | Coordinator status lines (`coordinatorStatusModel`)   | `off`   | `claude-haiku` rewrites a coordinator's last message into its status line with Claude Code's smallest model on the bb server's machine (no tools, settings or saved session). `off` uses the message's first sentence. |
 
-Coordinator rows read GitHub through the `gh` CLI on the bb server, once an hour.
+Coordinator rows read GitHub through the `gh` CLI on the bb server once an hour. A **Personal** coordinator covers Personal and every project without its own coordinator. Its open count and 14-day sparkline include both top-level threads and subthreads. Each thread counts toward its own project, whoever started it. Assigning a coordinator to a project removes that project's entire history from the Personal row.
+
+The Personal row groups distinct PRs linked to threads archived in the last 14 days by their current GitHub state (open, draft, merged or closed without merging). Hover over the badges for the total. Decisions checks GitHub PR links in each thread's last report and PRs opened on its saved branch during the thread's lifetime. A link can refer to a PR someone else opened. The yellow `? N` counts unanswered questions on the coordinator and open threads in its scope, including individual questions in a group.
+
+Other projects without a GitHub repository show the coordinator's direct workers across projects. Both kinds of thread sparkline show the daily median time from creation to archive. Pinned coordinators keep their details in **Pinned**.
 
 ## Develop
 

@@ -5,7 +5,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../../vendor/ui/src/too
 import { useCoordinatorRow } from "../../hooks/use-coordinators";
 import { GithubCount } from "./github-counts";
 import { MttrSparkline } from "./mttr-sparkline";
-import type { CoordinatorMetrics } from "../../lib/decisions";
+import { MTTR_DAYS, type CoordinatorMetrics } from "../../lib/decisions";
+import type { CoordinatorRow } from "../../lib/decisions-contract";
 
 export const CoordinatorLine = memo(function CoordinatorLine({
   threadId,
@@ -24,34 +25,76 @@ export const CoordinatorLine = memo(function CoordinatorLine({
 function CoordinatorDetails({ threadId }: { threadId: string }) {
   const row = useCoordinatorRow(threadId);
   if (row === undefined) return null;
-  const metrics = row.metrics;
-  const asked = row.openQuestions;
-  if (row.headline === null && metrics === null && asked === 0) return null;
+  const { metrics, threadStats, openQuestions: asked } = row;
+  const series = metrics?.mttr ?? threadStats?.mttr;
   return (
     <div className="gtd-coordinator-line pointer-events-none relative flex min-w-0 flex-col gap-0.5 pb-1.5 pr-1 text-[11.5px] leading-4">
-      {metrics || asked > 0 ? (
+      {series || asked > 0 ? (
         <div className="flex min-w-0 items-center gap-2">
           {asked > 0 ? <OpenQuestions count={asked} /> : null}
-          {metrics ? (
+          {metrics ? <ProjectCounts metrics={metrics} /> : null}
+          {row.archivedPulls ? <ArchivedPulls counts={row.archivedPulls} /> : null}
+          {threadStats?.scope === "workers" ? <WorkerCount count={threadStats.resolved} /> : null}
+          {series ? (
             <>
-              {metrics.prOpen > 0 ? <GithubCount kind="open" count={metrics.prOpen} /> : null}
-              {metrics.prDraft > 0 ? <GithubCount kind="draft" count={metrics.prDraft} /> : null}
-              {metrics.prFailing > 0 ? (
-                <GithubCount kind="failing" count={metrics.prFailing} />
-              ) : null}
-              <IssuesCount metrics={metrics} />
               <span className="flex-1" />
-              <MttrSparkline series={metrics.mttr} />
+              <MttrSparkline series={series} />
             </>
           ) : null}
         </div>
       ) : null}
-      {row.headline ? (
-        <span className="truncate text-muted-foreground" title={row.headline}>
-          {row.headline}
-        </span>
-      ) : null}
+      <span className="truncate text-muted-foreground" title={row.headline ?? undefined}>
+        {row.headline || "No status yet"}
+      </span>
     </div>
+  );
+}
+
+function ProjectCounts({ metrics }: { metrics: CoordinatorMetrics }) {
+  return (
+    <>
+      {metrics.prOpen > 0 ? <GithubCount kind="open" count={metrics.prOpen} /> : null}
+      {metrics.prDraft > 0 ? <GithubCount kind="draft" count={metrics.prDraft} /> : null}
+      {metrics.prFailing > 0 ? <GithubCount kind="failing" count={metrics.prFailing} /> : null}
+      <IssuesCount metrics={metrics} />
+    </>
+  );
+}
+
+function ArchivedPulls({ counts }: { counts: NonNullable<CoordinatorRow["archivedPulls"]> }) {
+  const total = counts.open + counts.draft + counts.merged + counts.closed;
+  if (total === 0) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="pointer-events-auto inline-flex cursor-default items-center gap-1.5">
+          {(["open", "draft", "merged", "closed"] as const).map((kind) =>
+            counts[kind] > 0 ? <GithubCount key={kind} kind={kind} count={counts[kind]} /> : null,
+          )}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="flex-col items-start gap-0 leading-4">
+        <div className="font-medium">
+          {total} linked PR{total === 1 ? "" : "s"} · Last {MTTR_DAYS} days of archives
+        </div>
+        <div>
+          {counts.open} open · {counts.draft} draft · {counts.merged} merged · {counts.closed}{" "}
+          closed
+        </div>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function WorkerCount({ count }: { count: number }) {
+  const label = `${count} ${count === 1 ? "worker" : "workers"} archived`;
+  return (
+    <span
+      className="truncate text-muted-foreground tabular-nums"
+      aria-label={`${label} in ${MTTR_DAYS} days`}
+    >
+      {label}
+    </span>
   );
 }
 

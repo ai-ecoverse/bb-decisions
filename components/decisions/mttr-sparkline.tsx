@@ -94,14 +94,23 @@ export const MttrSparkline = memo(function MttrSparkline({
         strokeWidth={1.2}
         strokeLinejoin="round"
       />
-      {last === null ? null : (
-        <circle
-          cx={1 + lastIndex * step}
-          cy={y(last)}
-          r={1.5}
-          style={{ fill: last > SLOW_HOURS ? toneFor(last) : "var(--foreground)" }}
-        />
-      )}
+      {/* An isolated day is only a move command in the path. Mark it without
+          drawing a line across days when nothing resolved. */}
+      {series.map((hours, index) => {
+        const latest = index === lastIndex;
+        if (hours === null) return null;
+        if (!latest && (series[index - 1] != null || series[index + 1] != null)) return null;
+        const x = 1 + index * step;
+        return (
+          <circle
+            key={x}
+            cx={x}
+            cy={y(hours)}
+            r={latest ? 1.5 : 1}
+            style={{ fill: latest && hours <= SLOW_HOURS ? "var(--foreground)" : toneFor(hours) }}
+          />
+        );
+      })}
     </svg>
   );
 });

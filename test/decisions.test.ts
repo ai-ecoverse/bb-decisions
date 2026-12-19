@@ -333,6 +333,13 @@ describe("coordinator difficulty", () => {
     expect(slow).toBeGreaterThan(quick);
     expect(quick).toBeGreaterThan(empty);
     expect(empty).toBe(0);
+    expect(
+      coordinatorDifficulty({
+        openThreads: 20,
+        metrics: null,
+        threadStats: { mttr: [30, 40, 50] },
+      }),
+    ).toBeCloseTo(slow);
     // Only the last seven days count.
     expect(coordinatorDifficulty(row(5, [500, 500, 500, 1, 1, 1, 1, 1, 1, 1]))).toBeCloseTo(
       coordinatorDifficulty(row(5, [1, 1, 1, 1, 1, 1, 1])),

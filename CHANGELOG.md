@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Personal coordinators now show open questions and distinct PRs linked to
+  threads archived in the last 14 days, grouped by PR state. They cover roots
+  and children in Personal and projects without their own coordinator. Their
+  sparkline shows time to archive. Other coordinators without a GitHub repository
+  show their archived workers. Isolated days appear as dots. A coordinator
+  without a report shows **No status yet**.
 - Coordinators that snooze themselves fold into the shelved group, now called
   **More Coordinators**, unless they have an open question.
 - Root thread rows and thread menus offer **Make coordinator** / **Not a

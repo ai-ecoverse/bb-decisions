@@ -44,6 +44,17 @@ import {
   scoreCoordinator,
   type StoredVerdict,
 } from "./lib/coordinator-classifier.ts";
+import {
+  createCoordinatorHistory,
+  coordinatorThreadTotals,
+  listOpenThreads,
+  type ThreadScope,
+} from "./lib/coordinator-threads.ts";
+import {
+  createArchivedPullCounts,
+  reportPullLinks,
+  resolveArchivedPulls,
+} from "./lib/archived-pulls.ts";
 import { z } from "zod";
 
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
@@ -158,18 +169,20 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     return output;
   };
 
+  const readMetadata = async function* (threadIds: readonly string[]) {
+    for (let index = 0; index < threadIds.length; index += 200) {
+      const { threads } = await bb.sdk.threads.experimental_listPluginMetadata({
+        threadIds: threadIds.slice(index, index + 200),
+      });
+      yield* threads;
+    }
+  };
+
   const readCards = async (threadIds: readonly string[]) => {
     const cards = new Map<string, StoredCard>();
-    for (let index = 0; index < threadIds.length; index += 200) {
-      const chunk = threadIds.slice(index, index + 200);
-      if (chunk.length === 0) continue;
-      const { threads } = await bb.sdk.threads.experimental_listPluginMetadata({
-        threadIds: chunk,
-      });
-      for (const { threadId, metadata } of threads) {
-        const parsed = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]);
-        if (parsed.success) cards.set(threadId, parsed.data);
-      }
+    for await (const { threadId, metadata } of readMetadata(threadIds)) {
+      const parsed = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]);
+      if (parsed.success) cards.set(threadId, parsed.data);
     }
     return cards;
   };
@@ -357,8 +370,8 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const readVerdicts = async () =>
     (verdicts ??= verdictsSchema.safeParse(await bb.storage.kv.get(VERDICTS_KEY)).data ?? {});
 
-  const rootCandidates = async (): Promise<Thread[]> =>
-    (await bb.sdk.threads.list({ archived: false, hasParent: false, limit: 500 })).filter(
+  const rootCandidates = (open: Thread[]) =>
+    open.filter(
       (thread) =>
         thread.parentThreadId === null &&
         thread.visibility === "visible" &&
@@ -446,21 +459,16 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
 
   const readOverrides = async (threads: readonly Thread[]) => {
     const next = new Map<string, "on" | "off">();
-    for (let index = 0; index < threads.length; index += 200) {
-      const { threads: rows } = await bb.sdk.threads.experimental_listPluginMetadata({
-        threadIds: threads.slice(index, index + 200).map((thread) => thread.id),
-      });
-      for (const { threadId, metadata } of rows) {
-        const value = metadata[COORDINATOR_OVERRIDE_KEY];
-        if (value === "on" || value === "off") next.set(threadId, value);
-      }
+    for await (const { threadId, metadata } of readMetadata(threads.map((thread) => thread.id))) {
+      const value = metadata[COORDINATOR_OVERRIDE_KEY];
+      if (value === "on" || value === "off") next.set(threadId, value);
     }
     overrides = next;
   };
 
   /** Coordinators now: cached scores at once, with stale ones rescored in the background. */
-  const coordinatorThreads = async (): Promise<Thread[]> => {
-    const threads = await rootCandidates();
+  const coordinatorThreads = async (open?: Thread[]): Promise<Thread[]> => {
+    const threads = rootCandidates(open ?? (await listOpenThreads(bb, deps.signal)));
     const [store] = await Promise.all([readVerdicts(), readOverrides(threads)]);
     const decided = decide(threads, store, Date.now());
     coordinatorIdSet = new Set(decided.map((thread) => thread.id));
@@ -516,6 +524,8 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const readMetrics = async () =>
     metricsStoreSchema.safeParse(await bb.storage.kv.get(METRICS_KEY)).data ?? {};
 
+  const threadHistory = createCoordinatorHistory(bb, deps.signal, invalidateCoordinators);
+
   // ── Status lines from a small model ───────────────────────────────────────
   const labeler = createStatusLabeler(deps.signal, (message) => bb.log.warn(message));
   const labelQueue = new Map<string, { at: number; message: string }>();
@@ -540,42 +550,103 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     }
   };
 
+  const coordinatorMetrics = async (threads: Thread[]) => {
+    const metrics = await readMetrics();
+    const missing = threads.filter((thread) => !metrics[thread.projectId]);
+    const scopes = new Map<string, ThreadScope>();
+    if (missing.length === 0) return { metrics, scopes };
+    try {
+      const byProject = await projects(missing.map((thread) => thread.projectId));
+      for (const { projectId } of missing) {
+        const project = byProject.get(projectId);
+        if (project?.kind === "personal") scopes.set(projectId, "personal");
+        else if (githubRepoFromRemote(project?.remote) === null) scopes.set(projectId, "workers");
+      }
+      // Only a missing repository measurement needs a GitHub catch-up.
+      if (missing.some((thread) => !scopes.has(thread.projectId))) scheduleCatchUp();
+    } catch (error) {
+      bb.log.warn(`decisions: coordinator projects failed: ${String(error)}`);
+    }
+    return { metrics, scopes };
+  };
+
+  const archivedPullCounts = createArchivedPullCounts(
+    async (entries) => {
+      const byProject = await projects();
+      const sources = await mapLimit(entries, 6, async (entry) => {
+        deps.signal.throwIfAborted();
+        const output = await bb.sdk.threads.output({ threadId: entry.id }).catch(() => null);
+        return {
+          entry,
+          links: reportPullLinks(output?.output ?? null),
+          repo: githubRepoFromRemote(byProject.get(entry.projectId)?.remote),
+        };
+      });
+      return resolveArchivedPulls(sources, deps.gh, deps.signal);
+    },
+    invalidateCoordinators,
+    deps.signal,
+    (error) => bb.log.warn(`decisions: archived PRs failed: ${String(error)}`),
+  );
+
+  const coordinatorDetails = async (threads: Thread[], personalOpen: Thread[]) => {
+    const targets = [...threads, ...personalOpen];
+    const statuses = new Map<string, z.output<typeof storedStatusSchema>>();
+    const asked = new Map<string, number>();
+    for await (const { threadId, metadata } of readMetadata(targets.map((thread) => thread.id))) {
+      const status = storedStatusSchema.safeParse(metadata[COORDINATOR_STATUS_KEY]);
+      if (status.success) statuses.set(threadId, status.data);
+      const card = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]);
+      if (card.success) {
+        asked.set(
+          threadId,
+          card.data.items.filter((item) => item.kind === "question" && item.state === "open")
+            .length,
+        );
+      }
+    }
+    await mapLimit(
+      targets.filter((thread) => thread.hasPendingInteraction),
+      6,
+      async ({ id }) => {
+        try {
+          const pending = await bb.sdk.threads.interactions.list({ threadId: id });
+          for (const interaction of pending) {
+            if (interaction.status !== "pending") continue;
+            const count = parseQuestions(interaction)?.questions.length ?? 0;
+            asked.set(id, (asked.get(id) ?? 0) + count);
+          }
+        } catch (error) {
+          bb.log.warn(`decisions: interactions for ${id} failed: ${String(error)}`);
+        }
+      },
+    );
+    const personalQuestions = personalOpen.reduce(
+      (sum, thread) => sum + (asked.get(thread.id) ?? 0),
+      0,
+    );
+    return { statuses, asked, personalQuestions };
+  };
+
   const listCoordinators = async (): Promise<{ coordinators: CoordinatorRow[] }> => {
-    const threads = await coordinatorThreads();
-    const [metrics, statusRows, labelsRaw, openRows, { statusModel }] = await Promise.all([
-      readMetrics(),
-      threads.length === 0
-        ? Promise.resolve({ threads: [] })
-        : bb.sdk.threads.experimental_listPluginMetadata({
-            threadIds: threads.map((t) => t.id).slice(0, 200),
-          }),
+    const open = await listOpenThreads(bb, deps.signal);
+    const threads = await coordinatorThreads(open);
+    const [{ metrics, scopes }, labelsRaw, { statusModel }] = await Promise.all([
+      coordinatorMetrics(threads),
       bb.storage.kv.get(LABELS_KEY),
-      bb.sdk.threads.list({ archived: false, limit: 500 }),
       deps.settings(),
     ]);
     const labels = labelsSchema.safeParse(labelsRaw).data ?? {};
-    const coordinatorIds = new Set(threads.map((thread) => thread.id));
-    const openThreads = new Map<string, number>();
-    for (const thread of openRows) {
-      if (coordinatorIds.has(thread.id) || thread.visibility !== "visible") continue;
-      openThreads.set(thread.projectId, (openThreads.get(thread.projectId) ?? 0) + 1);
-    }
-    const statuses = new Map(
-      statusRows.threads.flatMap(({ threadId, metadata }) => {
-        const parsed = storedStatusSchema.safeParse(metadata[COORDINATOR_STATUS_KEY]);
-        return parsed.success ? [[threadId, parsed.data] as const] : [];
-      }),
+    const archive = scopes.size > 0 ? await threadHistory.read() : undefined;
+    const { totalsFor, personalOpen, personalArchive } = coordinatorThreadTotals(
+      threads,
+      scopes,
+      open,
+      archive,
+      Date.now(),
     );
-    const openQuestions = new Map(
-      statusRows.threads.map(({ threadId, metadata }) => {
-        const card = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]);
-        const asked = card.success
-          ? card.data.items.filter((item) => item.kind === "question" && item.state === "open")
-              .length
-          : 0;
-        return [threadId, asked] as const;
-      }),
-    );
+    const archivedPulls = personalArchive && archivedPullCounts(personalArchive);
+    const { statuses, asked, personalQuestions } = await coordinatorDetails(threads, personalOpen);
     const coordinators = await mapLimit(threads, 6, async (thread): Promise<CoordinatorRow> => {
       const status = statuses.get(thread.id);
       // A status older than the last turn is stale; the last message wins then.
@@ -599,21 +670,19 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
           }
         }
       }
+      const personal = scopes.get(thread.projectId) === "personal";
       return {
         threadId: thread.id,
         projectId: thread.projectId,
         headline,
         headlineAt,
-        openThreads: openThreads.get(thread.projectId) ?? 0,
-        // A pending question card counts as one more open question.
-        openQuestions: (openQuestions.get(thread.id) ?? 0) + (thread.hasPendingInteraction ? 1 : 0),
+        ...totalsFor(thread),
+        openQuestions: (asked.get(thread.id) ?? 0) + (personal ? personalQuestions : 0),
+        ...(personal && archivedPulls && { archivedPulls }),
         metrics: metrics[thread.projectId] ?? null,
       };
     });
     if (labelQueue.size > 0) void drainLabels();
-    // A coordinator that appeared since the last hourly pass gets its
-    // numbers now rather than at the next hour.
-    if (coordinators.some((row) => row.metrics === null)) scheduleCatchUp();
     return { coordinators };
   };
 
@@ -665,7 +734,10 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     return refreshing;
   };
 
-  bb.background.schedule("coordinator-metrics", "23 * * * *", () => refreshMetrics());
+  bb.background.schedule("coordinator-metrics", "23 * * * *", () => {
+    threadHistory.reset();
+    return refreshMetrics();
+  });
   // First install: fill the sidebar without waiting for the hour.
   const firstFill = setTimeout(() => {
     void readMetrics().then((metrics) =>
@@ -686,7 +758,10 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       const unsubscribe = bb.sdk.subscribe({
         event: "thread:changed",
         callback: (event) => {
-          if (event.changes.includes("interactions-changed")) invalidateDecisions();
+          if (event.changes.includes("interactions-changed")) {
+            invalidateDecisions();
+            invalidateCoordinators();
+          }
           // A rename or a new parent can make or unmake a coordinator; the
           // sidebar's refetch rescores the thread.
           if (event.changes.includes("title-changed") || event.changes.includes("parent-changed")) {

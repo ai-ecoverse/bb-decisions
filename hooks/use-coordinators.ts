@@ -47,7 +47,7 @@ export function useCoordinatorRank(): ReadonlyMap<string, number> {
   const joined = useMemo(
     () =>
       [...rows.values()]
-        .filter((row) => row.metrics !== null || row.openThreads > 0)
+        .filter((row) => row.metrics !== null || row.threadStats?.resolved || row.openThreads > 0)
         .map((row) => `${row.threadId}:${Math.round(coordinatorDifficulty(row) * 10)}`)
         .sort()
         .join(","),

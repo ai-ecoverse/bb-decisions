@@ -6,15 +6,22 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
+import type { CoordinatorRow } from "../lib/decisions-contract.ts";
+import { cardFromInput, DECISION_CARD_KEY } from "../lib/decisions.ts";
 
 const DAY = 86_400_000;
 
-async function loadSidebar(agentDecisionCards: boolean) {
+async function loadSidebar(
+  agentDecisionCards: boolean,
+  archived: ReturnType<typeof makeThreadResponse>[] = [],
+  extraOpen: ReturnType<typeof makeThreadResponse>[] = [],
+) {
   const now = Date.now();
   const threads = [
     // Behaves like a coordinator: old, dispatches, woken by automations.
     makeThreadResponse({
       id: "coord",
+      projectId: "owned",
       title: "slicc-bios",
       parentThreadId: null,
       status: "idle",
@@ -26,11 +33,14 @@ async function loadSidebar(agentDecisionCards: boolean) {
     makeThreadResponse({
       id: "task",
       title: "Fix the flaky test Coordinator",
+      projectId: "proj_personal",
+      pinnedAt: now - DAY,
       parentThreadId: null,
       status: "active",
       createdAt: now - DAY,
       latestAttentionAt: now - DAY,
     }),
+    ...extraOpen,
   ];
   const history: Record<string, Array<{ id: string; createdAt: number; input: unknown[] }>> = {
     coord: Array.from({ length: 8 }, (_, index) => ({
@@ -40,6 +50,7 @@ async function loadSidebar(agentDecisionCards: boolean) {
     })),
   };
   const metadata = new Map<string, Record<string, unknown>>();
+  const interactions = new Map<string, unknown[]>();
   const sent: unknown[] = [];
   const { bb, harness } = createFakePluginHost({
     pluginId: "decisions",
@@ -47,7 +58,13 @@ async function loadSidebar(agentDecisionCards: boolean) {
     agentSkillIds: ["configure-gtd-naming"],
     sdk: {
       subscribe: () => () => {},
-      projects: { list: async () => [] },
+      projects: {
+        list: async () =>
+          [
+            { id: "proj_personal", name: "Personal", kind: "personal", gitRemoteUrl: null },
+            { id: "owned", name: "Owned", kind: "standard", gitRemoteUrl: null },
+          ] as never,
+      },
       files: {
         read: async ({ path }) => {
           if (path !== "/work/a.png") throw new Error("ENOENT");
@@ -58,8 +75,23 @@ async function loadSidebar(agentDecisionCards: boolean) {
         },
       },
       threads: {
+        interactions: {
+          list: async ({ threadId }) => (interactions.get(threadId) ?? []) as never,
+        },
         get: async ({ threadId }) => threads.find((thread) => thread.id === threadId)!,
-        list: async (args) => (args?.archived ? [] : threads),
+        list: async (args) => {
+          const offset = args.offset ?? 0;
+          return (args.archived ? archived : threads)
+            .filter(
+              (thread) =>
+                (!args.threadIds || args.threadIds.includes(thread.id)) &&
+                (!args.parentThreadId || args.parentThreadId === thread.parentThreadId) &&
+                (args.hasParent === undefined ||
+                  args.hasParent === (thread.parentThreadId !== null)) &&
+                (!args.projectId || args.projectId === thread.projectId),
+            )
+            .slice(offset, offset + args.limit);
+        },
         count: async (args) => ({ total: args?.parentThreadId === "coord" ? 25 : 0 }),
         promptHistory: async ({ threadId }) => (history[threadId] ?? []) as never,
         output: async () => ({ output: "Nothing needs you. Main is green." }),
@@ -85,7 +117,7 @@ async function loadSidebar(agentDecisionCards: boolean) {
   });
   await plugin(bb);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  return { harness, metadata, sent };
+  return { harness, metadata, interactions, sent };
 }
 
 type Listed = {
@@ -94,6 +126,177 @@ type Listed = {
 };
 
 describe("decision tools", () => {
+  it("counts unanswered questions on the Personal coordinator and live threads in its scope", async () => {
+    const now = Date.now();
+    const extra = ["owned", "unowned"].map((projectId) =>
+      Object.assign(
+        makeThreadResponse({
+          id: projectId,
+          projectId,
+          parentThreadId: "task",
+          createdAt: now,
+        }),
+        { hasPendingInteraction: true },
+      ),
+    );
+    const archived = [makeThreadResponse({ id: "past", projectId: "unowned", archivedAt: now })];
+    const { harness, metadata, interactions } = await loadSidebar(true, archived, extra);
+    try {
+      for (const id of ["task", "owned", "unowned", "past"]) {
+        const card = cardFromInput(
+          {
+            summary: "Pick a target",
+            questions: [{ question: "Which version?" }, { question: "Which platform?" }],
+            nextSteps: ["Run the release"],
+          },
+          now,
+        );
+        card.items[1]!.state = "answered";
+        metadata.set(id, { [DECISION_CARD_KEY]: card });
+      }
+      const payload = {
+        kind: "user_question",
+        questions: [
+          { id: "a", prompt: "A?" },
+          { id: "b", prompt: "B?" },
+        ],
+      };
+      interactions.set("unowned", [
+        { status: "pending", payload },
+        { status: "pending", payload: { kind: "approval" } },
+        { status: "resolved", payload },
+      ]);
+      const asked = async () => {
+        const { coordinators } = (await harness.behavior.callRpc("listCoordinators", {})) as {
+          coordinators: CoordinatorRow[];
+        };
+        return coordinators.find((row) => row.threadId === "task")?.openQuestions;
+      };
+      await harness.behavior.callRpc("setCoordinator", { threadId: "coord", value: "on" });
+      await harness.behavior.callRpc("setCoordinator", { threadId: "task", value: "on" });
+      assert.equal(await asked(), 4);
+      await harness.behavior.callRpc("setCoordinator", { threadId: "coord", value: "off" });
+      assert.equal(await asked(), 5);
+      interactions.clear();
+      assert.equal(await asked(), 3);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("gives Personal roots and children in every project without its own coordinator", async () => {
+    const now = Date.now();
+    const archivedThread = (
+      id: string,
+      projectId: string,
+      hours: number,
+      parentThreadId: string | null = null,
+    ) =>
+      makeThreadResponse({
+        id,
+        projectId,
+        parentThreadId,
+        createdAt: now - 60_000 - hours * 3_600_000,
+        archivedAt: now - 60_000,
+      });
+    const archived = [
+      // The eligible threads begin on page two. The PM even dispatched one
+      // worker inside the coordinated project, which belongs to that project.
+      ...Array.from({ length: 500 }, (_, i) =>
+        archivedThread(`owned-${i}`, "owned", 20, i === 0 ? "task" : null),
+      ),
+      archivedThread("personal", "proj_personal", 1),
+      archivedThread("unowned-root", "unowned", 3),
+      archivedThread("unowned-child", "unowned", 5, "unowned-root"),
+      {
+        ...archivedThread("old", "unowned", 10),
+        createdAt: now - 16 * DAY,
+        archivedAt: now - 15 * DAY,
+      },
+    ];
+    const extra = ["owned", "unowned", "proj_personal"].map((projectId) =>
+      makeThreadResponse({
+        id: `open-${projectId}`,
+        projectId,
+        parentThreadId: null,
+        createdAt: now,
+      }),
+    );
+    const { harness } = await loadSidebar(true, archived, extra);
+    try {
+      const row = async (id = "task") => {
+        const { coordinators } = (await harness.behavior.callRpc("listCoordinators", {})) as {
+          coordinators: CoordinatorRow[];
+        };
+        return coordinators.find((item) => item.threadId === id);
+      };
+      const set = (threadId: string, value: "on" | "off") =>
+        harness.behavior.callRpc("setCoordinator", { threadId, value });
+      await set("coord", "on");
+      assert.equal(await row(), undefined);
+      assert.deepEqual(await set("task", "on"), { ok: true, isCoordinator: true });
+      const current = await row();
+      assert.equal(current?.headline, "Main is green");
+      assert.equal(current.metrics, null);
+      assert.equal(current.openThreads, 2);
+      assert.deepEqual(current.threadStats, {
+        scope: "personal",
+        resolved: 3,
+        mttr: [...Array(13).fill(null), 3],
+      });
+      assert.equal((await row("coord"))?.openThreads, 1);
+      // Ownership changes must also reassign past work, without waiting an hour.
+      await set("coord", "off");
+      assert.equal((await row())?.threadStats?.resolved, 503);
+      assert.equal((await row())?.openThreads, 4);
+      await set("coord", "on");
+      const latest = archivedThread("new", "unowned", 7);
+      archived.unshift(latest);
+      await harness.behavior.emitThreadEvent("thread.archived", { thread: latest });
+      assert.deepEqual((await row())?.threadStats, {
+        scope: "personal",
+        resolved: 4,
+        mttr: [...Array(13).fill(null), 4],
+      });
+      archived.shift();
+      await harness.behavior.emitThreadEvent("thread.unarchived", {
+        thread: { ...latest, archivedAt: null },
+      });
+      assert.equal((await row())?.threadStats?.resolved, 3);
+      assert.deepEqual(await set("task", "off"), { ok: true, isCoordinator: false });
+      assert.equal(await row(), undefined);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("keeps a standard coordinator without a repository scoped to its dispatched workers", async () => {
+    const now = Date.now();
+    const archived = [null, "coord", "other"].map((parentThreadId, i) =>
+      makeThreadResponse({
+        id: `thread-${i}`,
+        parentThreadId,
+        projectId: "other",
+        createdAt: now - 3_600_000,
+        archivedAt: now,
+      }),
+    );
+    const { harness } = await loadSidebar(true, archived);
+    try {
+      await harness.behavior.callRpc("setCoordinator", { threadId: "coord", value: "on" });
+      const { coordinators } = (await harness.behavior.callRpc("listCoordinators", {})) as {
+        coordinators: CoordinatorRow[];
+      };
+      assert.deepEqual(coordinators[0]?.threadStats, {
+        scope: "workers",
+        resolved: 1,
+        mttr: [...Array(13).fill(null), 1],
+      });
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
   it("are offered only with the setting on; the status tool only to threads that behave like coordinators", async () => {
     for (const enabled of [false, true]) {
       const { harness } = await loadSidebar(enabled);

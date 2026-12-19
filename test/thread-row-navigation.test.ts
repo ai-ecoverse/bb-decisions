@@ -1736,6 +1736,71 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       assert.equal(card("captain").getAttribute("data-action-count"), "2");
     });
 
+    it("Make coordinator adds the status and Personal sparkline in place on Pinned", async () => {
+      const pm = thread("pm", { isPinned: true, pinnedAt: 1, title: "Project Manager" });
+      const changes: unknown[] = [];
+      const details = {
+        threadId: pm.id,
+        projectId: pm.projectId,
+        headline: "Workers finished the rollout",
+        headlineAt: 1,
+        openThreads: 0,
+        openQuestions: 2,
+        archivedPulls: { open: 1, draft: 0, merged: 4, closed: 2 },
+        metrics: null,
+        threadStats: { scope: "personal", resolved: 3, mttr: [1, null, 2, 3] },
+      };
+      const { slot } = mount(hostState([pm]), {}, "", {
+        rpc: {
+          listCoordinators: () => ({ coordinators: changes.length ? [details] : [] }),
+          setCoordinator: (input: unknown) => {
+            changes.push(input);
+            return { ok: true, isCoordinator: true };
+          },
+        },
+      });
+      await act(async () => {});
+      const button = rowButton(slot, pm.id, "Make coordinator");
+      fireEvent.pointerDown(button, { button: 0 });
+      fireEvent.click(button, { detail: 1 });
+      await waitFor(() => assert.deepEqual(changes, [{ threadId: "pm", value: "on" }]));
+      await slot.behavior.experimental_invalidateRpc(["coordinators"]);
+      const pinned = within(slot.getByRole("region", { name: "Pinned" }));
+      await pinned.findByText(details.headline);
+      assert.equal(pinned.queryByText("3 threads archived"), null);
+      assert.ok(pinned.getByLabelText("2 open questions"));
+      assert.ok(pinned.getByLabelText("1 open pull request"));
+      assert.ok(pinned.getByLabelText("4 merged pull requests"));
+      assert.ok(pinned.getByLabelText("2 closed unmerged pull requests"));
+      assert.equal(pinned.queryByLabelText(/draft pull requests/), null);
+      const svg = pinned.getByLabelText(/Median time to resolution: 3h/);
+      assert.equal(svg.querySelectorAll("circle").length, 2);
+      assert.equal(pinned.queryByLabelText(/open issues/), null);
+      assert.ok(rowButton(slot, pm.id, "Not a coordinator"));
+    });
+
+    it("keeps a coordinator visible while it has no status or metrics", async () => {
+      const pm = thread("pm", { isPinned: true, pinnedAt: 1 });
+      const { slot } = mount(hostState([pm]), {}, "", {
+        rpc: {
+          listCoordinators: () => ({
+            coordinators: [
+              {
+                threadId: pm.id,
+                projectId: pm.projectId,
+                headline: null,
+                headlineAt: null,
+                openThreads: 0,
+                openQuestions: 0,
+                metrics: null,
+              },
+            ],
+          }),
+        },
+      });
+      await slot.findByText("No status yet");
+    });
+
     it("lists a Captain's Settle and Snooze in its menu, disabled with the reason, while Captain-origin crew keeps them enabled", async () => {
       const view = mount(
         hostState([

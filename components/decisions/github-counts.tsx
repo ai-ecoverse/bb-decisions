@@ -3,6 +3,7 @@
 import {
   Cancel01Icon,
   GitMergeIcon,
+  GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
   RecordIcon,
@@ -10,7 +11,7 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { cn } from "../../vendor/ui/src/utils.ts";
 
-export type GithubCountKind = "open" | "draft" | "failing" | "issues" | "merged";
+export type GithubCountKind = "open" | "draft" | "failing" | "issues" | "merged" | "closed";
 
 const KINDS: Record<GithubCountKind, { icon: IconSvgElement; className: string; label: string }> = {
   open: { icon: GitPullRequestIcon, className: "text-success", label: "open pull requests" },
@@ -25,7 +26,16 @@ const KINDS: Record<GithubCountKind, { icon: IconSvgElement; className: string; 
     label: "pull requests with failing checks",
   },
   issues: { icon: RecordIcon, className: "text-success", label: "open issues" },
-  merged: { icon: GitMergeIcon, className: "text-[color:var(--pr-merged)]", label: "merged" },
+  merged: {
+    icon: GitMergeIcon,
+    className: "text-[color:var(--pr-merged)]",
+    label: "merged pull requests",
+  },
+  closed: {
+    icon: GitPullRequestClosedIcon,
+    className: "text-destructive-text",
+    label: "closed unmerged pull requests",
+  },
 };
 
 export function GithubCount({
@@ -45,7 +55,7 @@ export function GithubCount({
         tone,
         className,
       )}
-      aria-label={`${count} ${label}`}
+      aria-label={`${count} ${Number(count) === 1 ? label.replace(/(request|issue)s\b/, "$1") : label}`}
     >
       <HugeiconsIcon icon={icon} className="size-3" strokeWidth={2} aria-hidden />
       {count}

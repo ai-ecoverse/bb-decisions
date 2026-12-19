@@ -400,6 +400,7 @@ export function coordinatorLoad(row: {
 export function coordinatorDifficulty(row: {
   openThreads: number;
   openQuestions?: number;
+  threadStats?: { mttr: ReadonlyArray<number | null> } | undefined;
   metrics: {
     issuesOpen: number;
     prOpen: number;
@@ -408,7 +409,7 @@ export function coordinatorDifficulty(row: {
   } | null;
 }): number {
   const backlog = coordinatorLoad(row);
-  const recent = (row.metrics?.mttr ?? [])
+  const recent = (row.metrics?.mttr ?? row.threadStats?.mttr ?? [])
     .slice(-7)
     .filter((hours): hours is number => hours !== null);
   const mttr = median(recent) ?? 0;
