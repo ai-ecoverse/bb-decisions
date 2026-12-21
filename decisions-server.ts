@@ -1016,6 +1016,8 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     handlers,
     registerTools,
     toolsFor,
+    /** Whether a thread is a coordinator, as last decided. */
+    isCoordinator: (threadId: string) => coordinatorIdSet.has(threadId),
     refreshMetrics,
     explainCoordinator,
     setCoordinatorOverride,

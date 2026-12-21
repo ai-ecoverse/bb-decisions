@@ -466,6 +466,7 @@ export default async function plugin(bb: BbPluginApi) {
   decisions.registerTools(agentText);
   const { renameCommand } = registerThreadNaming(bb, {
     settings: pluginSettings,
+    isCoordinator: (threadId) => decisions.isCoordinator(threadId),
     agentTools: (session) => {
       const tools = (decisionToolsEnabled ? decisions.toolsFor(session) : []).map((name) => ({
         name,

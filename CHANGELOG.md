@@ -16,6 +16,10 @@
 - The Coordinators shelf sorts hardest first: open issues, PRs and threads
   blended with the last week's median time to resolution.
 - The README has screenshots.
+- With **Let agents name threads**, a coordinator keeps its own title and may
+  rename the other threads in its project with
+  `bb decisions rename <threadId> --title "<title>"`. It cannot rename itself
+  or threads in other projects.
 
 ## 0.1.0
 

@@ -21,12 +21,16 @@ export function selectProjectTitleRules(projectInstructions: string): string {
 }
 
 /**
- * The thread instructions that let an agent rename its own thread in one call.
+ * The thread instructions that let an agent rename its own thread in one call,
+ * or, for a coordinator, the other threads in its project.
  * `projectRules` is `undefined` when they were not loaded in time.
  */
-export function renderAgentRenameInstructions(projectRules: string | undefined): string {
+export function renderAgentRenameInstructions(
+  projectRules: string | undefined,
+  options: { coordinator?: boolean } = {},
+): string {
   const selected = projectRules === undefined ? undefined : selectProjectTitleRules(projectRules);
-  return files.read("agent-rename", {
+  return files.read(options.coordinator ? "coordinator-rename" : "agent-rename", {
     titleRules: files.read("thread-title-format"),
     projectRules:
       selected === undefined

@@ -12,7 +12,8 @@ interface NamingSettings {
  * Thread naming end to end: the thread's agent titles it on the first request
  * and renames it when the work changes direction, through
  * `bb decisions rename --title`, guided by instructions this registers for
- * root threads.
+ * root threads. A coordinator keeps its own title and renames the other
+ * threads in its project instead.
  */
 export function registerThreadNaming(
   bb: BbPluginApi,
@@ -21,9 +22,15 @@ export function registerThreadNaming(
     agentTools?: (session: {
       thread: { id: string; title: string | null; parentThreadId: string | null };
     }) => ReadonlyArray<{ name: string; instructions?: string }>;
+    /**
+     * Whether a thread is a coordinator. A coordinator keeps its own title and
+     * may rename the other threads in its project.
+     */
+    isCoordinator?: (threadId: string) => boolean;
   },
 ): { renameCommand: ReturnType<typeof cliCommand> } {
   const { settings } = options;
+  const isCoordinator = (threadId: string) => options.isCoordinator?.(threadId) ?? false;
   const projectTitleRules = createProjectTitleRulesCache(
     (environmentId) => loadProjectTitleInstructions(bb, environmentId),
     { onError: (error) => bb.log.warn(`could not read project title rules: ${String(error)}`) },
@@ -64,7 +71,10 @@ export function registerThreadNaming(
       const rules = projectTitleRules.peek(session.project.id, session.environment?.id ?? null);
       return {
         ...agentSelection,
-        instructions: [toolInstructions, renderAgentRenameInstructions(rules)]
+        instructions: [
+          toolInstructions,
+          renderAgentRenameInstructions(rules, { coordinator: isCoordinator(session.thread.id) }),
+        ]
           .filter(Boolean)
           .join("\n\n"),
       };
@@ -125,12 +135,26 @@ export function registerThreadNaming(
         });
       }
 
+      // A coordinator's title is its role: it renames the threads in its
+      // project, never itself.
+      const callerIsCoordinator = context.threadId !== undefined && isCoordinator(context.threadId);
+      if (callerIsCoordinator && threadId === context.threadId) {
+        return {
+          exitCode: 0,
+          stdout: "Not renamed: a coordinator thread keeps its own title.\n",
+        };
+      }
+      const projectId =
+        callerIsCoordinator && context.threadId !== undefined
+          ? (await bb.sdk.threads.get({ threadId: context.threadId })).projectId
+          : undefined;
+
       // An agent titling its own thread. So is a background agent in the same
       // provider process, such as Codex memory consolidation.
       const slot = threadId === context.threadId ? await agentRenames.claim(threadId) : null;
       if (slot?.claimed === false) return { exitCode: 0, stdout: `${slot.reason}\n` };
 
-      const renamed = await threadNamer.renameThread(threadId, title);
+      const renamed = await threadNamer.renameThread(threadId, title, { projectId });
       if (!renamed.ok) {
         // A rejected title leaves the slot open, so the agent can fix it.
         slot?.release();

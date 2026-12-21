@@ -15,13 +15,20 @@ export type ThreadRenameResult =
   | { ok: false; error: string };
 
 export interface ThreadNamer {
-  /** Sets a title the thread's agent chose. */
-  renameThread(threadId: string, title: string): Promise<ThreadRenameResult>;
+  /**
+   * Sets a title the thread's agent chose. With `projectId`, refuses a thread
+   * outside that project.
+   */
+  renameThread(
+    threadId: string,
+    title: string,
+    options?: { projectId?: string },
+  ): Promise<ThreadRenameResult>;
 }
 
 export function createThreadNamer(bb: BbPluginApi): ThreadNamer {
   return {
-    async renameThread(threadId, requested) {
+    async renameThread(threadId, requested, options = {}) {
       const title = sanitizeGeneratedTitle(requested);
       if (title === null) {
         return {
@@ -31,6 +38,12 @@ export function createThreadNamer(bb: BbPluginApi): ThreadNamer {
       }
       try {
         const thread = await bb.sdk.threads.get({ threadId });
+        if (options.projectId !== undefined && thread.projectId !== options.projectId) {
+          return {
+            ok: false,
+            error: `${threadId} is in another project; a coordinator renames only threads in its own project.`,
+          };
+        }
         const previousTitle = thread.title;
         if (title !== previousTitle) await bb.sdk.threads.update({ threadId, title });
         return {

@@ -12,7 +12,14 @@ import { registerThreadNaming } from "../thread-naming-server.ts";
 const THREAD_ID = "thr_target";
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function setup(options: { enabled?: boolean; projectRules?: string; title?: string } = {}) {
+function setup(
+  options: {
+    enabled?: boolean;
+    projectRules?: string;
+    title?: string;
+    coordinators?: readonly string[];
+  } = {},
+) {
   const updates: { threadId: string; title: string }[] = [];
   let fileReads = 0;
   // The thread's latest user request, as bb records it.
@@ -49,7 +56,17 @@ function setup(options: { enabled?: boolean; projectRules?: string; title?: stri
         },
       },
       threads: {
-        get: async () => thread,
+        get: async (args) => {
+          const { threadId } = args as { threadId: string };
+          if (threadId === THREAD_ID) return thread;
+          return makeThreadResponse({
+            id: threadId,
+            projectId: threadId.startsWith("thr_other") ? "proj_2" : "proj_1",
+            environmentId: "env_1",
+            title: "Worker",
+            status: "idle",
+          });
+        },
         events: {
           list: async (args) => {
             const { order } = args as { order?: string };
@@ -78,6 +95,7 @@ function setup(options: { enabled?: boolean; projectRules?: string; title?: stri
   });
   const { renameCommand } = registerThreadNaming(host.bb, {
     settings,
+    isCoordinator: (threadId) => options.coordinators?.includes(threadId) ?? false,
   });
   host.bb.cli.register(
     defineCli({ name: "decisions", summary: "test", commands: { rename: renameCommand } }),
@@ -278,6 +296,43 @@ describe("agent rename guard", () => {
     const missingTitle = await host.harness.runCli(["rename"], { threadId: THREAD_ID } as never);
     assert.equal(missingTitle.exitCode, 2);
     assert.match(missingTitle.stderr, /Pass the new title with --title/u);
+  });
+});
+
+describe("coordinator renames", () => {
+  test("tell a coordinator to keep its title and rename threads in its project", async () => {
+    const { configure } = setup({ coordinators: [THREAD_ID] });
+    await flush();
+    await configure();
+    await flush();
+    const result = await configure();
+    assert.match(result.instructions ?? "", /coordinator thread/u);
+    assert.match(result.instructions ?? "", /bb decisions rename <threadId> --title "<title>"/u);
+    assert.doesNotMatch(result.instructions ?? "", /Name this thread/u);
+  });
+
+  test("refuses a coordinator renaming itself, by default or by id", async () => {
+    const { updates, rename } = setup({ coordinators: [THREAD_ID] });
+    for (const result of [await rename("Coordinate CSV work"), await rename("Again", THREAD_ID)]) {
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.match(result.stdout, /coordinator thread keeps its own title/u);
+    }
+    assert.deepEqual(updates, []);
+  });
+
+  test("lets a coordinator rename threads in its project, not in another", async () => {
+    const { updates, rename } = setup({ coordinators: [THREAD_ID] });
+    const worker = await rename("Add CSV export", "thr_worker");
+    assert.equal(worker.exitCode, 0, worker.stderr);
+    const second = await rename("Add CSV import", "thr_worker2");
+    assert.equal(second.exitCode, 0, second.stderr);
+    const other = await rename("Add CSV export", "thr_other");
+    assert.notEqual(other.exitCode, 0);
+    assert.match(other.stderr, /another project/u);
+    assert.deepEqual(updates, [
+      { threadId: "thr_worker", title: "Add CSV export" },
+      { threadId: "thr_worker2", title: "Add CSV import" },
+    ]);
   });
 });
 

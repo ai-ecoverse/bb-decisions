@@ -208,6 +208,12 @@ as Codex memory consolidation, cannot retitle it. Sessions already
 running pick up the instructions when bb next starts them. GTD makes no model
 call of its own to name a thread.
 
+A coordinator thread keeps its own title: its instructions tell it to leave
+the title alone, and `rename` run from a coordinator for that coordinator exits
+0 with a note instead. It may rename the other threads in its project, such as
+its workers, with `bb decisions rename <threadId> --title "<title>"`; a thread
+in another project is refused.
+
 bb also titles a new thread through **Settings → AI services → Thread titles**,
 and that title names a new worktree's branch. The thread's agent then replaces
 it with one that follows your project rules. Setting bb's thread
