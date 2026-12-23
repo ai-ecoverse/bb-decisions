@@ -24,8 +24,13 @@ async function loadSidebar(agentSelfSnooze: boolean, automaticallyNameThreads = 
       subscribe: () => () => {},
       threads: {
         get: async ({ threadId }) => threads.find((thread) => thread.id === threadId)!,
+        // Without a `parentThreadId` the host lists every thread, which the
+        // CLI's snoozed tally reads; with one it lists that thread's children.
         list: async (args) =>
-          threads.filter((thread) => thread.parentThreadId === args?.parentThreadId),
+          threads.filter(
+            (thread) =>
+              args?.parentThreadId === undefined || thread.parentThreadId === args.parentThreadId,
+          ),
       },
     },
   });
@@ -154,6 +159,8 @@ describe("agent self-snooze", () => {
       const result = await harness.behavior.runCli(["snooze", "--minutes", "10"], inThread);
       assert.equal(result.exitCode, 0);
       assert.match(result.stdout, /^Snoozed until /u);
+      // The tally the inbox's Snoozed section shows: the family counts once.
+      assert.match(result.stdout, / · 1 thread snoozed\n$/u);
       for (const row of await rows(harness)) {
         assert.ok(row.snoozedUntil! >= before + 10 * 60_000);
       }

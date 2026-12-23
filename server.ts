@@ -434,11 +434,16 @@ export default async function plugin(bb: BbPluginApi) {
   bb.onDispose(() => shutdownForDecisions.abort());
   let decisionsGhPath: string | null | undefined;
   const decisions = registerDecisions(bb, {
-    snoozedUntil: (threadId) => {
+    // Both times, because the Snoozed roll-up needs `snoozedAt` to tell a live
+    // snooze from one that later activity already woke. The columns stay
+    // nullable because migrations are append-only, so a row an older build
+    // left with one time missing reads as not snoozed, as `readAll` has it.
+    snoozeRow: (threadId) => {
       const row = db
-        .prepare(`SELECT snoozed_until FROM thread_lifecycle WHERE thread_id = ?`)
-        .get(threadId) as { snoozed_until: number | null } | undefined;
-      return row?.snoozed_until ?? null;
+        .prepare(`SELECT snoozed_until, snoozed_at FROM thread_lifecycle WHERE thread_id = ?`)
+        .get(threadId) as { snoozed_until: number | null; snoozed_at: number | null } | undefined;
+      if (row == null || row.snoozed_until === null || row.snoozed_at === null) return undefined;
+      return { threadId, snoozedUntil: row.snoozed_until, snoozedAt: row.snoozed_at };
     },
     agentSnoozedIds: async () => {
       const stored = agentWakesSchema.safeParse(await bb.storage.kv.get(AGENT_WAKES_KEY));
@@ -2299,7 +2304,12 @@ export default async function plugin(bb: BbPluginApi) {
                 : (await bb.sdk.threads.get({ threadId })).projectId;
             const result = await snoozeOwnThread(threadId, projectId, parsed.data);
             if (!result.ok) throw new PluginCliError(result.error, { code: "snooze_refused" });
-            return { exitCode: 0, stdout: `${result.text}\n` };
+            // The same roll-up the inbox's Snoozed section counts, so the CLI
+            // and the homepage can never disagree. `result.text` is the agent
+            // tool's own wording and stays untouched.
+            const parked = await decisions.countSnoozed();
+            const tally = `${parked} thread${parked === 1 ? "" : "s"} snoozed`;
+            return { exitCode: 0, stdout: `${result.text} · ${tally}\n` };
           },
         }),
       },
