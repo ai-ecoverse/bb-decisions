@@ -83,7 +83,7 @@
     "@radix-ui/react-label": "2.1.21",
     "@radix-ui/react-slot": "1.5.0",
     "@tanstack/react-virtual": "3.14.13",
-    "motion": "14.9.0",
+    "motion": "14.14.0",
     "radix-ui": "1.8.1",
     "zod": "^4.3.6",
     "zustand": "^5.0.16",
