@@ -123,6 +123,7 @@ async function loadSidebar(
 type Listed = {
   cards: Array<{ threadId: string; items: Array<{ id: string; state: string }> }>;
   fyi: Array<{ threadId: string }>;
+  snoozed: Array<{ threadId: string; title: string; snoozedUntil: number }>;
 };
 
 describe("decision tools", () => {
@@ -324,6 +325,39 @@ describe("decision tools", () => {
       } finally {
         await harness.lifecycle.dispose();
       }
+    }
+  });
+
+  // The count is context, so it has to survive an inbox with nothing in it;
+  // a family snooze still has to read as one thread.
+  it("lists the snoozed threads alongside the decisions, one per family", async () => {
+    const now = Date.now();
+    const worker = makeThreadResponse({
+      id: "worker",
+      projectId: "proj_personal",
+      parentThreadId: "task",
+      createdAt: now - DAY,
+      latestAttentionAt: now - DAY,
+    });
+    const { harness } = await loadSidebar(true, [], [worker]);
+    try {
+      const before = (await harness.behavior.callRpc("listDecisions", {
+        projectId: null,
+      })) as Listed;
+      assert.deepEqual(before.snoozed, []);
+      const wakeAt = now + 3_600_000;
+      await harness.behavior.callRpc("snooze", { threadId: "task", snoozedUntil: wakeAt });
+      const listed = (await harness.behavior.callRpc("listDecisions", {
+        projectId: null,
+      })) as Listed;
+      assert.deepEqual(
+        listed.snoozed.map((row) => row.threadId),
+        ["task"],
+      );
+      assert.equal(listed.snoozed[0]!.snoozedUntil, wakeAt);
+      assert.equal(listed.snoozed[0]!.title, "Fix the flaky test Coordinator");
+    } finally {
+      await harness.lifecycle.dispose();
     }
   });
 

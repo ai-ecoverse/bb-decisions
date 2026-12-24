@@ -85,6 +85,54 @@ export function resolveShelf(
   return wokeOnTimer || wokeOnActivity ? "active" : "snoozed";
 }
 
+/** A thread as the snoozed roll-up reads it, on the server and in the CLI. */
+export interface SnoozeRosterThread {
+  id: string;
+  parentThreadId: string | null;
+  signals: ThreadActivitySignals;
+}
+
+/**
+ * The snoozed threads to count, one per family, in the roster's own order.
+ *
+ * A family snooze writes a row per member, and the sidebar folds those members
+ * into the one row it draws on Snoozed, so a thread whose parent is snoozed
+ * too is left out: counting rows instead would read "6 threads" for two
+ * families.
+ *
+ * Only the shelf decides membership, through {@link resolveShelf}, so an
+ * elapsed timer, a thread woken by later activity, a raised hand and live work
+ * all drop out the same way they do in the sidebar.
+ */
+export function snoozedFamilyIds(
+  threads: readonly SnoozeRosterThread[],
+  rowFor: (threadId: string) => ThreadLifecycleRow | undefined,
+  now: number,
+): string[] {
+  const snoozed = new Set<string>();
+  for (const thread of threads) {
+    if (resolveShelf(rowFor(thread.id), thread.signals, now) === "snoozed") snoozed.add(thread.id);
+  }
+  return threads
+    .filter(
+      (thread) =>
+        snoozed.has(thread.id) &&
+        !(thread.parentThreadId !== null && snoozed.has(thread.parentThreadId)),
+    )
+    .map((thread) => thread.id);
+}
+
+/**
+ * The soonest wake among snoozed threads, or null when there are none.
+ *
+ * Its own pass over the list, because the Snoozed roll-up is ordered by when
+ * each snooze began and the wake times run in no particular order: the first
+ * row is the newest snooze, which is rarely the next one to wake.
+ */
+export function soonestWake(snoozedUntilValues: readonly number[]): number | null {
+  return snoozedUntilValues.length === 0 ? null : Math.min(...snoozedUntilValues);
+}
+
 /**
  * A snooze or wake this window made, as it draws before the backend's read
  * confirms it. `snooze` null is a wake.
