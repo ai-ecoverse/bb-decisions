@@ -368,6 +368,111 @@ describe("decision tools", () => {
     }
   });
 
+  describe("a loose end the user checked off", () => {
+    const git = "Open Seven and click Update for git";
+    const long = `${git} (security fix for CVE-2026-1234)`;
+
+    /** A thread whose user has just checked off `git`. */
+    async function checkedOff() {
+      const { harness, metadata, sent } = await loadSidebar(true);
+      const post = async (input: Record<string, unknown>) =>
+        JSON.stringify(
+          await harness.behavior.callAgentTool(
+            "post_decision_card",
+            { summary: "Seven has updates.", ...input },
+            { threadId: "coord", projectId: "project" },
+          ),
+        );
+      const act = (itemId: string, action: string) =>
+        harness.behavior.callRpc("actOnCard", { threadId: "coord", itemId, action });
+      const states = () =>
+        (
+          metadata.get("coord")?.[DECISION_CARD_KEY] as ReturnType<typeof cardFromInput> | undefined
+        )?.items.map((item) => item.state);
+      const first = await post({ looseEnds: [git] });
+      assert.doesNotMatch(first, /checked off/);
+      assert.deepEqual(await act("l0", "done"), { ok: true });
+      assert.equal(sent.length, 0);
+      return { harness, post, act, states };
+    }
+
+    it("stays off when posted again, and the reply says so once", async () => {
+      const { harness, post, states } = await checkedOff();
+      try {
+        const again = await post({ looseEnds: [git, "Open Seven and click Update for node"] });
+        assert.deepEqual(states(), ["done", "open"]);
+        assert.match(again, /on the user's homepage/);
+        assert.match(again, /already checked off: “Open Seven and click Update for git”\./);
+        assert.match(again, /Kept checked off.*“.*git” matches “.*git”/);
+        assert.doesNotMatch(again, /node/);
+        const unrelated = await post({ looseEnds: ["Sign the CLA"] });
+        assert.deepEqual(states(), ["open"]);
+        assert.doesNotMatch(unrelated, /checked off/);
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+
+    it("stays off when reworded, across a replaced and a cleared card", async () => {
+      const { harness, post, states } = await checkedOff();
+      try {
+        await post({ looseEnds: ["Sign the CLA"] });
+        const cleared = await post({});
+        assert.match(cleared, /Cleared/);
+        assert.equal(states(), undefined);
+        for (const wording of [long, "In Seven, click Update for git"]) {
+          const reply = await post({ looseEnds: [wording] });
+          assert.deepEqual(states(), ["done"]);
+          assert.ok(reply.includes(`“${wording}” matches “${git}”`), reply);
+          assert.match(reply, /not on the user's homepage/);
+        }
+        const listed = (await harness.behavior.callRpc("listDecisions", {
+          projectId: null,
+        })) as Listed;
+        assert.equal(listed.cards.length, 0);
+        await harness.behavior.callRpc("clearCard", { threadId: "coord" });
+        await post({ looseEnds: [long] });
+        assert.deepEqual(states(), ["done"]);
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+
+    it("is named when the next post only clears the card", async () => {
+      const { harness, post } = await checkedOff();
+      try {
+        assert.match(await post({}), /Cleared.*already checked off: “.*git”/);
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+
+    it("comes back when the agent relists it, and stays back", async () => {
+      const { harness, post, states } = await checkedOff();
+      try {
+        const reply = await post({ relistLooseEnds: [`${git} (again: 2.53 is out)`] });
+        assert.deepEqual(states(), ["open"]);
+        assert.doesNotMatch(reply, /checked off/);
+        await post({ looseEnds: [git] });
+        assert.deepEqual(states(), ["open"]);
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+
+    it("comes back after the user reopens it, whatever its wording", async () => {
+      const { harness, post, act, states } = await checkedOff();
+      try {
+        await post({ looseEnds: [long] });
+        assert.deepEqual(await act("l0", "reopen"), { ok: true });
+        await post({ looseEnds: [git] });
+        assert.deepEqual(states(), ["open"]);
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+  });
+
   it("a gallery question serves only the images its card lists", async () => {
     const { harness } = await loadSidebar(true);
     try {

@@ -7,7 +7,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
   applyCardAction,
   backlogEstimate,
-  cardFromInput,
+  CHECKED_OFF_KEY,
   COORDINATOR_STATUS_KEY,
   coordinatorMetricsSchema,
   coordinatorStatusInputSchema,
@@ -16,18 +16,24 @@ import {
   endsMidTask,
   excerpt,
   firstSentence,
+  forgetCheckedOff,
   githubRepoFromRemote,
   MTTR_DAYS,
   mttrSeries,
   openItemCount,
   POST_DECISION_CARD_TOOL,
+  postCard,
+  readCheckedOff,
+  rememberCheckedOff,
   saysNothingForUser,
   SET_COORDINATOR_STATUS_TOOL,
   storedCardSchema,
   storedStatusSchema,
   workerConcurrency,
   type CardAction,
+  type CheckedOffItem,
   type CoordinatorMetrics,
+  type PostedCard,
   type Resolution,
   type StoredCard,
   imageTypeOf,
@@ -55,6 +61,7 @@ import {
   reportPullLinks,
   resolveArchivedPulls,
 } from "./lib/archived-pulls.ts";
+import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
 import { z } from "zod";
 
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
@@ -87,6 +94,8 @@ const FAILED_WINDOW_MS = 3 * 86_400_000;
 const ARCHIVED_FAILED_WINDOW_MS = 2 * 86_400_000;
 const MAX_UNREAD_LOOKUPS = 60;
 const DAY_MS = 86_400_000;
+/** Checked-off items named in one tool reply. */
+const MAX_NEWS = 10;
 const MAX_IMAGE_BYTES = 8 * 1_048_576;
 
 const dismissedSchema = z.record(z.string(), z.number());
@@ -190,12 +199,30 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const readCard = async (threadId: string): Promise<StoredCard | null> =>
     (await readCards([threadId])).get(threadId) ?? null;
 
-  const writeCard = async (threadId: string, card: StoredCard | null) => {
-    await bb.sdk.threads.updatePluginMetadata(
-      card === null
-        ? { threadId, remove: [DECISION_CARD_KEY] }
-        : { threadId, set: { [DECISION_CARD_KEY]: card } },
-    );
+  /** A thread's card and the loose ends its user checked off, on this card or earlier. */
+  const readCardState = async (threadId: string) => {
+    let card: StoredCard | null = null;
+    let stored: unknown;
+    for await (const { metadata } of readMetadata([threadId])) {
+      card = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]).data ?? null;
+      stored = metadata[CHECKED_OFF_KEY];
+    }
+    return { card, checkedOff: readCheckedOff(stored, card, Date.now()) };
+  };
+
+  const writeCard = async (
+    threadId: string,
+    card: StoredCard | null,
+    checkedOff?: CheckedOffItem[],
+  ) => {
+    await bb.sdk.threads.updatePluginMetadata({
+      threadId,
+      set: {
+        ...(card === null ? {} : { [DECISION_CARD_KEY]: card }),
+        ...(checkedOff === undefined ? {} : { [CHECKED_OFF_KEY]: checkedOff }),
+      },
+      ...(card === null ? { remove: [DECISION_CARD_KEY] } : {}),
+    });
     invalidateDecisions();
     // A coordinator row shows its card's open questions.
     invalidateCoordinators();
@@ -829,7 +856,32 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   });
 
   // ── Agent tools ───────────────────────────────────────────────────────────
-  const registerTools = (text: { tool(name: string): { description: string } }) => {
+  const registerTools = (text: Pick<InstructionFiles, "tool" | "read">) => {
+    const postReply = ({ card, news, matches }: PostedCard): string => {
+      const quoted = (ends: readonly string[]) => ends.map((end) => `“${end}”`).join("; ");
+      const shown = news.slice(0, MAX_NEWS);
+      const more = news.length > shown.length ? ` (and ${news.length - shown.length} more)` : "";
+      const lines: string[] = [];
+      if (card.items.length === 0) {
+        lines.push(
+          "Cleared this thread's decision card: it lists nothing for the user, so it is not on their homepage.",
+        );
+      } else if (openItemCount(card) === 0) {
+        lines.push(text.read("decision-card-nothing-open"));
+      } else {
+        lines.push(
+          "Posted. The card is on the user's homepage Decisions list; each answer, step or hand-back arrives here as a new message.",
+        );
+      }
+      if (shown.length > 0) {
+        lines.push(text.read("decision-card-checked-off", { items: quoted(shown) + more }));
+      }
+      if (matches.length > 0) {
+        const pairs = matches.map(({ posted, checked }) => `“${posted}” matches “${checked}”`);
+        lines.push(text.read("decision-card-matched", { matches: pairs.join("; ") }));
+      }
+      return lines.join("\n\n");
+    };
     bb.agents.registerTool({
       name: POST_DECISION_CARD_TOOL,
       description: text.tool(POST_DECISION_CARD_TOOL).description,
@@ -839,8 +891,6 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       },
       parameters: decisionCardInputSchema,
       async execute(input, ctx) {
-        const empty =
-          !input.questions?.length && !input.nextSteps?.length && !input.looseEnds?.length;
         // Every image file must be readable now, so a typo fails here rather
         // than as a broken tile on the user's homepage.
         const files = (input.questions ?? []).flatMap((question) =>
@@ -862,10 +912,14 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
             isError: true,
           };
         }
-        await writeCard(ctx.threadId, empty ? null : cardFromInput(input, Date.now()));
-        return empty
-          ? "Cleared this thread's decision card: it lists nothing for the user, so it is not on their homepage."
-          : "Posted. The card is on the user's homepage Decisions list; each answer, step or hand-back arrives here as a new message.";
+        const { checkedOff } = await readCardState(ctx.threadId);
+        const posted = postCard(input, checkedOff, Date.now());
+        await writeCard(
+          ctx.threadId,
+          posted.card.items.length === 0 ? null : posted.card,
+          posted.checkedOff,
+        );
+        return postReply(posted);
       },
     });
     bb.agents.registerTool({
@@ -947,7 +1001,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       action: CardAction["kind"];
       answer?: string;
     }) {
-      const card = await readCard(input.threadId);
+      const { card, checkedOff } = await readCardState(input.threadId);
       if (card === null) return { ok: false, reason: "This card is gone." };
       const action: CardAction =
         input.action === "answer"
@@ -957,7 +1011,14 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         return { ok: false, reason: "Empty answer." };
       const result = applyCardAction(card, input.itemId, action);
       if (result === null) return { ok: false, reason: "That item cannot do this." };
-      await writeCard(input.threadId, result.card);
+      const text = card.items.find((item) => item.id === input.itemId)?.text ?? "";
+      let nextCheckedOff: CheckedOffItem[] | undefined;
+      if (action.kind === "done") {
+        nextCheckedOff = rememberCheckedOff(checkedOff, text, Date.now());
+      } else if (action.kind === "reopen") {
+        nextCheckedOff = forgetCheckedOff(checkedOff, text);
+      }
+      await writeCard(input.threadId, result.card, nextCheckedOff);
       if (result.message !== null) {
         try {
           await sendToThread(input.threadId, result.message);
@@ -970,7 +1031,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       return { ok: true };
     },
     async clearCard({ threadId }: { threadId: string }) {
-      await writeCard(threadId, null);
+      await writeCard(threadId, null, (await readCardState(threadId)).checkedOff);
       return { ok: true };
     },
     async dismissFailure({ threadId }: { threadId: string }) {

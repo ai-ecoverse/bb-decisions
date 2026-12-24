@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A loose end you checked off stays off when the agent posts it again, reworded
+  or not, for 30 days. The reply to `post_decision_card` tells the agent what
+  you checked off and which new items matched. An agent can list one again on
+  purpose with `relistLooseEnds`, and unchecking an item forgets it.
 - Personal coordinators now show open questions and distinct PRs linked to
   threads archived in the last 14 days, grouped by PR state. They cover roots
   and children in Personal and projects without their own coordinator. Their
