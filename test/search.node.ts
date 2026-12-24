@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -30,7 +30,10 @@ const thread = (id: string, extra: Record<string, unknown>) =>
   } as never);
 
 async function withSearch(
-  run: (app: ReturnType<typeof createFakePluginHost>["harness"]) => Promise<void>,
+  run: (
+    app: ReturnType<typeof createFakePluginHost>["harness"],
+    asked: () => Promise<string>,
+  ) => Promise<void>,
 ) {
   const folder = await mkdtemp(join(tmpdir(), "fake-gh-"));
   const nodes = [
@@ -38,8 +41,12 @@ async function withSearch(
     node("PullRequest", 9, "Prune the roses"),
     node("Issue", 4, "Roses wilt"),
   ];
-  const reply = JSON.stringify({ data: { s0: { issueCount: 3, nodes } } });
-  await writeFile(join(folder, "gh"), `#!/bin/sh\ncat <<'END'\n${reply}\nEND\n`, { mode: 0o755 });
+  const reply = JSON.stringify({ data: { found: { issueCount: 3, nodes } } });
+  await writeFile(
+    join(folder, "gh"),
+    `#!/bin/sh\necho "$@" | tr '\\n' ' ' >> "${folder}/asked"\necho >> "${folder}/asked"\ncat <<'END'\n${reply}\nEND\n`,
+    { mode: 0o755 },
+  );
   const path = process.env.PATH;
   process.env.PATH = `${folder}:${path}`;
   const open = [
@@ -63,6 +70,12 @@ async function withSearch(
               kind: "standard",
               gitRemoteUrl: "git@github.com:example/garden.git",
             },
+            {
+              id: "proj_shed",
+              name: "Shed",
+              kind: "standard",
+              gitRemoteUrl: "https://github.com/example/shed",
+            },
           ] as never,
       },
       threads: {
@@ -82,7 +95,7 @@ async function withSearch(
       );
     index.run("env_a", 12, "https://github.com/example/garden/pull/12");
     index.run("env_b", 9, "https://github.com/example/garden/pull/9");
-    await run(harness);
+    await run(harness, () => readFile(join(folder, "asked"), "utf8"));
   } finally {
     await harness.lifecycle.dispose();
     process.env.PATH = path;
@@ -91,7 +104,7 @@ async function withSearch(
 
 describe("searching pull requests and issues", () => {
   it("names the thread that works on each, an open one first", async () => {
-    await withSearch(async ({ behavior }) => {
+    await withSearch(async ({ behavior }, asked) => {
       const answer = (await behavior.callRpc("searchWork", { query: "roses" })) as WorkSearch;
       assert.equal(answer.failure, null);
       assert.deepEqual(
@@ -102,6 +115,10 @@ describe("searching pull requests and issues", () => {
           ["issue", 4, "thr_issue"],
         ],
       );
+      // The one without an open thread doesn't hold up the other.
+      const searches = (await asked()).split("\n").filter((line) => line.includes("repo:"));
+      assert.equal(searches.length, 2);
+      assert.ok(searches.every((search) => search.split("repo:").length === 2));
     });
   });
 

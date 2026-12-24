@@ -8,21 +8,46 @@ import { isGraphqlRateLimited } from "./pr-watch.ts";
 
 export type FoundItem = Omit<WorkItem, "threadId">;
 
-/** GitHub allows 30 searches a minute; the rest is for whoever else asks. */
-export const SEARCHES_PER_MINUTE = 20;
+/**
+ * GitHub's 30 searches a minute are for its REST API: GraphQL searches don't
+ * count there, but cost a point of 5,000 an hour each. The last few are kept for
+ * the repositories in use.
+ */
+export const SEARCHES_PER_MINUTE = 60;
+const SEARCHES_FOR_ALL = 45;
 export const SEARCH_TIMEOUT_MS = 6_000;
+/** How long the repositories in use wait for the others. */
+export const SEARCH_AIM_MS = 2_000;
 const MINUTE_MS = 60_000;
 const ANSWER_FRESH_MS = MINUTE_MS;
 const MAX_ANSWERS = 50;
 const MAX_REMEMBERED = 2_000;
+/** GitHub takes its time for each result rather than for each repository. */
+const RESULTS_PER_SEARCH = 10;
 const REPOS_PER_SEARCH = 50;
+/** Nearly every repository has a low number, and each is a result. */
+const REPOS_PER_NUMBER_SEARCH = 10;
+/** The repositories that are asked first, and the only ones for a number. */
+export const REPOS_IN_USE = 50;
 
 export const SEARCH_FAILURES = {
   noGh: "The GitHub command line tool isn't set up on the machine bb runs on.",
   often: "GitHub was asked too often. Try again in a minute.",
   slow: "GitHub didn't answer in time.",
   unreachable: "GitHub couldn't be reached.",
+  refused: "GitHub refused a part of the search.",
 } as const;
+
+const partly = (reason: string) => `Not all repositories were searched. ${reason}`;
+export const NUMBER_ONLY_IN_USE =
+  "A number is only looked for in the repositories with open threads.";
+
+/** Repositories by how likely the person means them. */
+export interface RankedRepos {
+  /** Those with open threads, the latest first. */
+  inUse: string[];
+  others: string[];
+}
 
 const OPERATORS = new Set(["and", "or", "not"]);
 
@@ -108,78 +133,66 @@ function inBatches<T>(items: readonly T[], size: number): T[][] {
   );
 }
 
-/** One request for all of it: a search for the words, and each repository's own number. */
+/**
+ * One search of some repositories. GitHub looks for a number everywhere but in the
+ * title, and has the pull request or issue of that number first.
+ */
 export function searchDocument(
   repos: readonly string[],
   words: readonly string[],
   number: number | null,
-  limit: number,
 ): string {
-  const searches = inBatches(repos, REPOS_PER_SEARCH).map((batch, index) => {
-    const query = [
-      ...words,
-      "in:title",
-      "sort:updated-desc",
-      ...batch.map((repo) => `repo:${repo}`),
-    ].join(" ");
-    return `s${index}: search(type: ISSUE, first: ${limit}, query: ${JSON.stringify(query)}) {
-      issueCount nodes { ${FIELDS} } }`;
-  });
-  const numbers =
-    number === null
-      ? []
-      : repos.map((repo, index) => {
-          const [owner, name] = repo.split("/");
-          return `n${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
-            issueOrPullRequest(number: ${number}) { ${FIELDS} } }`;
-        });
-  return `query { ${[...searches, ...numbers].join("\n")} }`;
+  const query = [
+    ...(number === null ? [...words, "in:title", "sort:updated-desc"] : [String(number)]),
+    ...repos.map((repo) => `repo:${repo}`),
+  ].join(" ");
+  return `query { found: search(type: ISSUE, first: ${RESULTS_PER_SEARCH}, query: ${JSON.stringify(query)}) {
+    issueCount nodes { ${FIELDS} } } }`;
 }
 
-const searchSchema = z.object({ issueCount: z.number(), nodes: z.array(z.unknown()) });
+const answerSchema = z.object({
+  data: z.object({ found: z.object({ issueCount: z.number(), nodes: z.array(z.unknown()) }) }),
+});
 
 /** Null when GitHub gave no search result at all, as for a query it refused. */
 export function parseSearch(raw: unknown): { items: FoundItem[]; total: number } | null {
-  const data = (raw as { data?: Record<string, unknown> | null } | null)?.data;
-  if (!data) return null;
-  const items: FoundItem[] = [];
-  let total = 0;
-  let isAnswered = false;
-  for (const [alias, value] of Object.entries(data)) {
-    if (alias.startsWith("n")) {
-      const found = parseFound(
-        (value as { issueOrPullRequest?: unknown } | null)?.issueOrPullRequest,
-      );
-      if (found !== null) items.push(found);
-      continue;
-    }
-    const search = searchSchema.safeParse(value);
-    if (!search.success) continue;
-    isAnswered = true;
-    total += search.data.issueCount;
-    for (const node of search.data.nodes) {
-      const found = parseFound(node);
-      if (found !== null) items.push(found);
-    }
-  }
-  return isAnswered ? { items, total } : null;
+  const answer = answerSchema.safeParse(raw);
+  if (!answer.success) return null;
+  const { issueCount, nodes } = answer.data.data.found;
+  return {
+    items: nodes.map(parseFound).filter((item) => item !== null),
+    total: issueCount,
+  };
+}
+
+function wasRefused(errors: unknown): boolean {
+  return (
+    Array.isArray(errors) &&
+    errors.some(
+      (error) => (error as { type?: unknown } | null)?.type === "RESOURCE_LIMITS_EXCEEDED",
+    )
+  );
 }
 
 type Asked = { items: FoundItem[]; total: number; failure: string | null };
 
 /**
- * Asks GitHub at most `SEARCHES_PER_MINUTE` times a minute and for as long as
- * `SEARCH_TIMEOUT_MS`. Without an answer it still finds what it has seen before.
+ * Asks GitHub for the repositories in use and for the others at the same time, and
+ * answers without the others if they take longer than `SEARCH_AIM_MS`. Their
+ * answer is there for the next one who asks. Without any answer it still finds
+ * what it has seen before.
  */
 export function createWorkSearch(deps: {
   gh(): Promise<GhRunner | null>;
-  repos(): Promise<string[]>;
+  repos(): Promise<RankedRepos>;
   /** Pull requests known without asking GitHub. */
   known(): FoundItem[];
   threadIds(items: readonly FoundItem[]): Promise<ReadonlyMap<string, string>>;
   now?: () => number;
+  wait?: (ms: number) => Promise<void>;
 }) {
   const now = deps.now ?? Date.now;
+  const wait = deps.wait ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
   const seen = new Map<string, FoundItem>();
   const answers = new Map<string, { at: number; asked: Promise<Asked> }>();
   let asks: number[] = [];
@@ -198,23 +211,23 @@ export function createWorkSearch(deps: {
 
   const failed = (failure: string): Asked => ({ items: [], total: 0, failure });
 
-  const ask = async (document: string): Promise<Asked> => {
+  const ask = async (document: string, searches: number): Promise<Asked> => {
     const gh = await deps.gh();
     if (gh === null) return failed(SEARCH_FAILURES.noGh);
     const startedAt = now();
     asks = asks.filter((at) => startedAt - at < MINUTE_MS);
-    if (startedAt < pausedUntil || asks.length >= SEARCHES_PER_MINUTE) {
+    if (startedAt < pausedUntil || asks.length >= searches) {
       return failed(SEARCH_FAILURES.often);
     }
     asks.push(startedAt);
     const response = await githubGraphql(gh, document, SEARCH_TIMEOUT_MS);
-    // A number that one repository doesn't have is an error next to the rest.
+    const errors = (response.raw as { errors?: unknown } | null)?.errors;
     const found = parseSearch(response.raw);
     if (found !== null) {
       remember(found.items);
-      return { ...found, failure: null };
+      return { ...found, failure: wasRefused(errors) ? SEARCH_FAILURES.refused : null };
     }
-    const errors = (response.raw as { errors?: unknown } | null)?.errors;
+    if (wasRefused(errors)) return failed(SEARCH_FAILURES.refused);
     if (isRateLimited(response) || isGraphqlRateLimited(errors ?? null, response.stderr)) {
       pausedUntil = now() + MINUTE_MS;
       return failed(SEARCH_FAILURES.often);
@@ -223,10 +236,10 @@ export function createWorkSearch(deps: {
     return failed(isSlow ? SEARCH_FAILURES.slow : SEARCH_FAILURES.unreachable);
   };
 
-  const askOnce = (document: string): Promise<Asked> => {
+  const askOnce = (document: string, searches: number): Promise<Asked> => {
     const last = answers.get(document);
     if (last !== undefined && now() - last.at < ANSWER_FRESH_MS) return last.asked;
-    const asked = ask(document);
+    const asked = ask(document, searches);
     answers.delete(document);
     answers.set(document, { at: now(), asked });
     const forget = () => {
@@ -239,33 +252,81 @@ export function createWorkSearch(deps: {
     return asked;
   };
 
+  /** What there is once all have answered, or those in use have and it's time. */
+  const gather = async (first: Promise<Asked>[], rest: Promise<Asked>[]): Promise<Asked[]> => {
+    const late = failed(SEARCH_FAILURES.slow);
+    const answered = [...first, ...rest].map(() => late);
+    const settled = [...first, ...rest].map(async (asked, index) => {
+      answered[index] = await asked.catch(() => failed(SEARCH_FAILURES.unreachable));
+    });
+    const inUse = Promise.all([...settled.slice(0, first.length), wait(SEARCH_AIM_MS)]);
+    await Promise.race([Promise.all(settled), inUse]);
+    return answered;
+  };
+
   return async ({ query, limit }: { query: string; limit: number }): Promise<WorkSearch> => {
-    const repos = await deps.repos();
+    const { inUse, others } = await deps.repos();
+    const ranked = [...inUse, ...others];
     const words = searchWords(query);
     const number = searchNumber(query);
-    if (repos.length === 0 || words.length === 0) {
+    if (ranked.length === 0 || words.length === 0) {
       return { results: [], capped: false, failure: null };
     }
-    const asked = await askOnce(searchDocument(repos, words, number, limit));
-    const inScope = new Set(repos.map((repo) => repo.toLowerCase()));
-    const found = new Map(asked.items.map((item) => [item.url, item]));
+    // The order within a search changes nothing, and the same search has one answer.
+    const searches = (repos: readonly string[], size: number, allowed: number) =>
+      inBatches(repos, size).map((batch) =>
+        askOnce(searchDocument([...batch].sort(), words, number), allowed),
+      );
+    // Without open threads, the latest ones will do.
+    const firstCount = Math.min(inUse.length || REPOS_IN_USE, REPOS_IN_USE);
+    const first = searches(
+      ranked.slice(0, firstCount),
+      number === null ? REPOS_PER_SEARCH : REPOS_PER_NUMBER_SEARCH,
+      SEARCHES_PER_MINUTE,
+    );
+    const rest =
+      number === null ? searches(ranked.slice(firstCount), REPOS_PER_SEARCH, SEARCHES_FOR_ALL) : [];
+    const parts = await gather(first, rest);
+
+    const places = new Map(ranked.map((repo, index) => [repo.toLowerCase(), index]));
+    const isMeant = (item: FoundItem) => number === null || matchesWords(item, words, number);
+    const found = new Map(
+      parts.flatMap((part) => part.items.filter(isMeant)).map((item) => [item.url, item]),
+    );
     for (const item of [...seen.values(), ...deps.known()]) {
-      if (found.has(item.url) || !inScope.has(item.repo.toLowerCase())) continue;
+      if (found.has(item.url) || !places.has(item.repo.toLowerCase())) continue;
       if (matchesWords(item, words, number)) found.set(item.url, item);
     }
     const isNumber = (item: FoundItem) => (item.number === number ? 1 : 0);
+    const placeOf = (item: FoundItem) =>
+      number === null ? 0 : (places.get(item.repo.toLowerCase()) ?? ranked.length);
     const items = [...found.values()].sort(
-      (a, b) => isNumber(b) - isNumber(a) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
+      (a, b) =>
+        isNumber(b) - isNumber(a) ||
+        placeOf(a) - placeOf(b) ||
+        (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
     );
     const shown = items.slice(0, limit);
     const threadIds = await deps.threadIds(shown);
     const results = shown.map((item) =>
       Object.assign({}, item, { threadId: threadIds.get(item.url) ?? null }),
     );
+    const failures = parts.flatMap(({ failure }) => (failure === null ? [] : [failure]));
+    const isPartial = failures.length < parts.length || failures[0] === SEARCH_FAILURES.refused;
+    const failure =
+      failures.length > 0
+        ? isPartial
+          ? partly(failures[0]!)
+          : failures[0]!
+        : number !== null && results.length === 0 && ranked.length > firstCount
+          ? NUMBER_ONLY_IN_USE
+          : null;
     return {
       results,
-      capped: items.length > limit || asked.total > asked.items.length,
-      failure: asked.failure,
+      capped:
+        items.length > limit ||
+        (number === null && parts.some((part) => part.total > part.items.length)),
+      failure,
     };
   };
 }
