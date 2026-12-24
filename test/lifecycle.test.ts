@@ -6,6 +6,8 @@ import {
   nextWakeDelayMs,
   predictLifecycleRows,
   resolveShelf,
+  snoozedFamilyIds,
+  soonestWake,
   snoozeUntilTomorrow,
   snoozeWakeLabel,
   MAX_TIMEOUT_MS,
@@ -85,6 +87,135 @@ describe("resolveShelf", () => {
       ),
       "snoozed",
     );
+  });
+});
+
+describe("snoozedFamilyIds", () => {
+  const roster = (
+    threads: ReadonlyArray<{
+      id: string;
+      parentThreadId?: string | null;
+      signals?: Partial<ThreadActivitySignals>;
+    }>,
+  ) =>
+    threads.map((thread) => ({
+      id: thread.id,
+      parentThreadId: thread.parentThreadId ?? null,
+      signals: { ...quiet, ...thread.signals },
+    }));
+
+  const rows = (...ids: string[]) => {
+    const stored = new Map(
+      ids.map((id) => [id, row({ threadId: id, snoozedUntil: 5_000, snoozedAt: 500 })]),
+    );
+    return (threadId: string) => stored.get(threadId);
+  };
+
+  it("counts a snoozed thread once", () => {
+    assert.deepEqual(snoozedFamilyIds(roster([{ id: "a" }]), rows("a"), 1_000), ["a"]);
+  });
+
+  it("leaves out a thread that is not snoozed", () => {
+    assert.deepEqual(snoozedFamilyIds(roster([{ id: "a" }, { id: "b" }]), rows("b"), 1_000), ["b"]);
+  });
+
+  // A family snooze writes a row per member; the sidebar draws the family as
+  // one row, so counting rows would read two threads for one snooze.
+  it("counts a snoozed family once, by its parent", () => {
+    assert.deepEqual(
+      snoozedFamilyIds(
+        roster([{ id: "parent" }, { id: "child", parentThreadId: "parent" }]),
+        rows("parent", "child"),
+        1_000,
+      ),
+      ["parent"],
+    );
+  });
+
+  it("counts a snoozed subthread whose parent is awake", () => {
+    assert.deepEqual(
+      snoozedFamilyIds(
+        roster([{ id: "parent" }, { id: "child", parentThreadId: "parent" }]),
+        rows("child"),
+        1_000,
+      ),
+      ["child"],
+    );
+  });
+
+  it("counts a grandchild once when the whole family is snoozed", () => {
+    assert.deepEqual(
+      snoozedFamilyIds(
+        roster([
+          { id: "parent" },
+          { id: "child", parentThreadId: "parent" },
+          { id: "grandchild", parentThreadId: "child" },
+        ]),
+        rows("parent", "child", "grandchild"),
+        1_000,
+      ),
+      ["parent"],
+    );
+  });
+
+  it("leaves out a snooze whose timer has elapsed", () => {
+    const stored = row({ threadId: "a", snoozedUntil: 900, snoozedAt: 500 });
+    assert.deepEqual(
+      snoozedFamilyIds(roster([{ id: "a" }]), () => stored, 1_000),
+      [],
+    );
+  });
+
+  // The three ways the sidebar takes a thread off Snoozed early: all of them
+  // have to take it out of the count too, or the count outruns the shelf.
+  it("leaves out a thread woken early by activity, a question or live work", () => {
+    assert.deepEqual(
+      snoozedFamilyIds(
+        roster([{ id: "a", signals: { latestAttentionAt: 800 } }]),
+        rows("a"),
+        1_000,
+      ),
+      [],
+    );
+    assert.deepEqual(
+      snoozedFamilyIds(
+        roster([{ id: "a", signals: { hasPendingInteraction: true } }]),
+        rows("a"),
+        1_000,
+      ),
+      [],
+    );
+    assert.deepEqual(
+      snoozedFamilyIds(roster([{ id: "a", signals: { isWorking: true } }]), rows("a"), 1_000),
+      [],
+    );
+  });
+
+  // A woken parent must not swallow its child's own live snooze.
+  it("counts a snoozed child whose parent woke early", () => {
+    assert.deepEqual(
+      snoozedFamilyIds(
+        roster([
+          { id: "parent", signals: { hasPendingInteraction: true } },
+          { id: "child", parentThreadId: "parent" },
+        ]),
+        rows("parent", "child"),
+        1_000,
+      ),
+      ["child"],
+    );
+  });
+});
+
+describe("soonestWake", () => {
+  it("has nothing to wake with no snoozes", () => {
+    assert.equal(soonestWake([]), null);
+  });
+
+  // The roll-up is ordered by when each snooze began, so the next wake is
+  // rarely the first row's.
+  it("takes the earliest wake, not the first", () => {
+    assert.equal(soonestWake([9_000, 2_000, 5_000]), 2_000);
   });
 });
 

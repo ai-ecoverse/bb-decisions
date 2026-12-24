@@ -27,6 +27,7 @@ import { toast } from "sonner";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
 import type { Decisions } from "../../lib/decisions-contract";
 import { relativeTimeLabel } from "../../lib/relative-time";
+import { snoozeWakeLabel, soonestWake } from "../../lib/lifecycle";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { CardItems } from "./card-items";
 import { ActionButton, IconAction, Icon, ReplyBox } from "./decision-ui";
@@ -154,6 +155,7 @@ function DecisionList({ focusProjectId }: { focusProjectId: string | null }) {
           </Group>
         ) : null}
         {data.fyi.length > 0 ? <FyiLine fyi={data.fyi} /> : null}
+        {data.snoozed.length > 0 ? <SnoozedSection snoozed={data.snoozed} /> : null}
       </div>
     </TooltipProvider>
   );
@@ -594,6 +596,32 @@ function UnreadRow({ row }: { row: Decisions["unread"][number] }) {
     >
       {row.excerpt ? <Context>{row.excerpt}</Context> : null}
     </Row>
+  );
+}
+
+/**
+ * The parked threads, counted at the foot of the list and outside the
+ * per-project split: a snoozed thread is not work waiting on the user, so it
+ * gets a count and a next wake rather than a row with actions. It draws even
+ * when nothing else does, so "Nothing needs you." says where the rest went
+ * instead of implying there is nothing else.
+ */
+function SnoozedSection({ snoozed }: { snoozed: Decisions["snoozed"] }) {
+  const now = useMinuteClock();
+  const names = snoozed.map((row) => row.title);
+  const shown = names.slice(0, 6).join(", ");
+  const nextWake = soonestWake(snoozed.map((row) => row.snoozedUntil));
+  return (
+    <InfoSection label="Snoozed" count={snoozed.length}>
+      <p
+        className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+        title={names.join("\n")}
+      >
+        {nextWake === null ? null : `Next wakes in ${snoozeWakeLabel(nextWake, now)} · `}
+        {shown}
+        {names.length > 6 ? `, and ${names.length - 6} more` : ""}
+      </p>
+    </InfoSection>
   );
 }
 

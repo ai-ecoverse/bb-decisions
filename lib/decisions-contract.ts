@@ -70,6 +70,12 @@ export const decisionsSchema = z.object({
   stalled: z.array(z.object({ ...base, excerpt: z.string() })),
   unread: z.array(z.object({ ...base, excerpt: z.string() })),
   fyi: z.array(z.object({ threadId: z.string(), title: z.string() })),
+  /**
+   * Threads parked on the Snoozed shelf: context, not work waiting on the
+   * user. One entry per snoozed family, newest snooze first, `at` the snooze's
+   * start so the shared sort applies.
+   */
+  snoozed: z.array(z.object({ ...base, snoozedUntil: z.number() })),
   idleMinutes: z.number(),
   generatedAt: z.number(),
 });
@@ -105,7 +111,7 @@ const ok = z.object({ ok: z.boolean(), reason: z.string().optional() });
 export const decisionsContractEntries = {
   listDecisions: {
     experimental_description:
-      "Threads that need the user: failures, open questions, decision cards, and unread turns.",
+      "Threads that need the user: failures, open questions, decision cards, and unread turns, with the snoozed threads alongside as context.",
     input: z.object({ projectId: z.string().nullable() }).strict(),
     output: decisionsSchema,
     tags: () => [DECISION_TAGS.decisions, "lifecycle"],

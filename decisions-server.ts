@@ -34,6 +34,11 @@ import {
   isImageUrl,
 } from "./lib/decisions.ts";
 import { DECISION_TAGS, type CoordinatorRow, type Decisions } from "./lib/decisions-contract.ts";
+import {
+  snoozedFamilyIds,
+  type ThreadActivitySignals,
+  type ThreadLifecycleRow,
+} from "./lib/lifecycle.ts";
 import { githubGraphql, type GhRunner } from "./lib/gh-cli.ts";
 import { createStatusLabeler, type StatusModel } from "./lib/status-labeler.ts";
 import {
@@ -63,8 +68,8 @@ type Interaction = Awaited<
 >[number];
 
 export interface DecisionDeps {
-  /** The plugin's own snooze for a thread, or null. */
-  snoozedUntil(threadId: string): number | null;
+  /** The plugin's own snooze row for a thread, or undefined when it is not snoozed. */
+  snoozeRow(threadId: string): ThreadLifecycleRow | undefined;
   /** Threads whose current snooze the agent asked for itself. */
   agentSnoozedIds(): Promise<ReadonlySet<string>>;
   /** Wake a snoozed thread, then send it a message. */
@@ -108,6 +113,70 @@ const isUnread = (thread: Thread) => thread.latestAttentionAt > (thread.lastRead
 const isFailed = (thread: Thread) =>
   thread.status === "error" || thread.runtime.displayStatus === "error";
 const titleOf = (thread: Thread) => thread.title ?? thread.titleFallback ?? "Untitled thread";
+
+/**
+ * The parking signals for one thread, the server's counterpart to the
+ * sidebar's `isThreadWorking`.
+ *
+ * The sidebar reads live work from a richer picture than the server has: it
+ * rolls up hidden worker subthreads and stops counting background commands
+ * that have outlived their wait. Reproducing either here would cost a read per
+ * thread, so the snoozed count can disagree with the Snoozed shelf by a thread
+ * that is both snoozed and running something — a thread the shelves already
+ * show under Waiting, never one that vanishes from both.
+ */
+const parkingSignals = (thread: Thread): ThreadActivitySignals => ({
+  hasPendingInteraction: thread.hasPendingInteraction,
+  isWorking: hasLiveWork(thread.activity),
+  latestAttentionAt: thread.latestAttentionAt,
+});
+
+/**
+ * Any live work on a thread. The parameter is optional because a host that
+ * predates the field, and the SDK's own thread double, leave it off; a thread
+ * with no counts to read is taken as quiet, the same as all-zero counts.
+ */
+function hasLiveWork(activity: Thread["activity"] | undefined): boolean {
+  return (
+    (activity?.activeWorkflowCount ?? 0) > 0 ||
+    (activity?.activeBackgroundAgentCount ?? 0) > 0 ||
+    (activity?.activeBackgroundCommandCount ?? 0) > 0 ||
+    (activity?.activePlanModeCount ?? 0) > 0
+  );
+}
+
+/**
+ * The threads on the Snoozed shelf, one per family, newest snooze first.
+ * Shared by the inbox read and the CLI's count so the two cannot disagree.
+ */
+export function parkedThreads(
+  threads: readonly Thread[],
+  snoozeRow: (threadId: string) => ThreadLifecycleRow | undefined,
+  now: number,
+): Array<{ thread: Thread; snoozedUntil: number; snoozedAt: number }> {
+  const live = threads.filter(
+    (thread) =>
+      thread.archivedAt === null && thread.visibility === "visible" && thread.deletedAt === null,
+  );
+  const byId = new Map(live.map((thread) => [thread.id, thread]));
+  return snoozedFamilyIds(
+    live.map((thread) => ({
+      id: thread.id,
+      parentThreadId: thread.parentThreadId,
+      signals: parkingSignals(thread),
+    })),
+    snoozeRow,
+    now,
+  )
+    .flatMap((threadId) => {
+      const thread = byId.get(threadId);
+      const row = snoozeRow(threadId);
+      return thread === undefined || row === undefined
+        ? []
+        : [{ thread, snoozedUntil: row.snoozedUntil, snoozedAt: row.snoozedAt }];
+    })
+    .sort((a, b) => b.snoozedAt - a.snoozedAt);
+}
 
 async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>) {
   const results: R[] = Array.from({ length: items.length });
@@ -228,7 +297,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       (thread) => thread.visibility === "visible" && thread.deletedAt === null,
     );
     const byId = new Map([...visible, ...archived].map((thread) => [thread.id, thread]));
-    const snoozed = (thread: Thread) => (deps.snoozedUntil(thread.id) ?? 0) > now;
+    const snoozed = (thread: Thread) => (deps.snoozeRow(thread.id)?.snoozedUntil ?? 0) > now;
     const userSnoozed = (thread: Thread) => snoozed(thread) && !agentSnoozed.has(thread.id);
     const base = (thread: Thread, at: number) => ({
       threadId: thread.id,
@@ -344,6 +413,16 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       }
     });
 
+    // Context rather than work: the parked threads, so an inbox that has
+    // nothing for the user still accounts for where the rest of them went.
+    const snoozedRows: Decisions["snoozed"] = [];
+    for (const parked of parkedThreads(visible, (threadId) => deps.snoozeRow(threadId), now)) {
+      snoozedRows.push({
+        ...base(parked.thread, parked.snoozedAt),
+        snoozedUntil: parked.snoozedUntil,
+      });
+    }
+
     const newest = <T extends { at: number }>(rows: T[]) => rows.sort((a, b) => b.at - a.at);
     return {
       failed: newest(failed),
@@ -353,6 +432,8 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       stalled: newest(stalled),
       unread: newest(unread),
       fyi,
+      // Already newest snooze first, from `parkedThreads`.
+      snoozed: snoozedRows,
       idleMinutes,
       generatedAt: now,
     };
@@ -1018,6 +1099,13 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     toolsFor,
     /** Whether a thread is a coordinator, as last decided. */
     isCoordinator: (threadId: string) => coordinatorIdSet.has(threadId),
+    /** How many threads are on the Snoozed shelf right now, for the CLI. */
+    countSnoozed: async (): Promise<number> =>
+      parkedThreads(
+        await bb.sdk.threads.list({ archived: false, limit: 500 }),
+        (threadId) => deps.snoozeRow(threadId),
+        Date.now(),
+      ).length,
     refreshMetrics,
     explainCoordinator,
     setCoordinatorOverride,
