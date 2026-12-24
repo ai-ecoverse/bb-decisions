@@ -6,7 +6,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
   applyCardAction,
-  backlogEstimate,
   cardFromInput,
   COORDINATOR_STATUS_KEY,
   coordinatorMetricsSchema,
@@ -17,18 +16,14 @@ import {
   excerpt,
   firstSentence,
   githubRepoFromRemote,
-  MTTR_DAYS,
-  mttrSeries,
   openItemCount,
   POST_DECISION_CARD_TOOL,
   saysNothingForUser,
   SET_COORDINATOR_STATUS_TOOL,
   storedCardSchema,
   storedStatusSchema,
-  workerConcurrency,
   type CardAction,
   type CoordinatorMetrics,
-  type Resolution,
   type StoredCard,
   imageTypeOf,
   isImageUrl,
@@ -57,7 +52,28 @@ import {
   type ThreadActivitySignals,
   type ThreadLifecycleRow,
 } from "./lib/lifecycle.ts";
-import { githubGraphql, type GhRunner } from "./lib/gh-cli.ts";
+import type { GhRunner } from "./lib/gh-cli.ts";
+import {
+  combineMetrics,
+  projectWorkersSchema,
+  repoMeasurementSchema,
+  type ProjectWorkers,
+} from "./lib/repo-metrics.ts";
+import {
+  createReadings,
+  measureRepo,
+  readProjectWorkers,
+  stopOnRateLimit,
+} from "./lib/repo-readings.ts";
+import {
+  COORDINATOR_PROJECTS_KEY,
+  describeProjects,
+  groupProjects,
+  parseProjectList,
+  repoKey,
+  rollUp,
+  storedProjectsSchema,
+} from "./lib/coordinator-projects.ts";
 import { createStatusLabeler, type StatusModel } from "./lib/status-labeler.ts";
 import {
   holdsCoordinator,
@@ -103,6 +119,9 @@ export interface DecisionDeps {
 
 const DISMISSED_KEY = "decisions:dismissed-failures";
 const METRICS_KEY = "decisions:coordinator-metrics:v1";
+/** Per-repository and per-project readings, kept only for coordinators with a project list. */
+const REPO_READINGS_PREFIX = "decisions:repo-metrics:v1:";
+const WORKER_READINGS_PREFIX = "decisions:project-workers:v1:";
 const LABELS_KEY = "decisions:status-labels:v1";
 const VERDICTS_KEY = "decisions:coordinator-verdicts:v1";
 /** Thread metadata: "on" or "off" overrides the classifier for that thread. */
@@ -588,11 +607,15 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
 
   const readOverrides = async (threads: readonly Thread[]) => {
     const next = new Map<string, "on" | "off">();
+    const lists = new Map<string, string[]>();
     for await (const { threadId, metadata } of readMetadata(threads.map((thread) => thread.id))) {
       const value = metadata[COORDINATOR_OVERRIDE_KEY];
       if (value === "on" || value === "off") next.set(threadId, value);
+      const list = storedProjectsSchema.safeParse(metadata[COORDINATOR_PROJECTS_KEY]);
+      if (list.success) lists.set(threadId, list.data);
     }
     overrides = next;
+    projectLists = lists;
   };
 
   /** Coordinators now: cached scores at once, with stale ones rescored in the background. */
@@ -648,6 +671,99 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         : { threadId, set: { [COORDINATOR_OVERRIDE_KEY]: value } },
     );
     return explainCoordinator(threadId);
+  };
+
+  /**
+   * The projects a coordinator looks after instead of its own, by thread id.
+   * Thread metadata like the override, so it goes when the thread does.
+   */
+  let projectLists: ReadonlyMap<string, string[]> = new Map();
+  const repoReadings = createReadings(bb.storage.kv, REPO_READINGS_PREFIX, repoMeasurementSchema);
+  const workerReadings = createReadings(
+    bb.storage.kv,
+    WORKER_READINGS_PREFIX,
+    projectWorkersSchema,
+  );
+
+  /** A list's groups, from what is known about each repository so far. */
+  const groupsFor = async (entries: readonly string[]) => {
+    const byProject = await projects();
+    const remotes = [...byProject.values()].flatMap(
+      ({ remote }) => githubRepoFromRemote(remote) ?? [],
+    );
+    const named = entries.filter((entry) => entry.includes("/"));
+    const repos = await repoReadings.read([...remotes, ...named].map(repoKey));
+    return { groups: groupProjects(entries, byProject, repos), repos };
+  };
+
+  const rollUpList = async (entries: readonly string[]) => {
+    const { groups, repos } = await groupsFor(entries);
+    const projectIds = groups.flatMap((group) => group.projectIds);
+    const workers = await workerReadings.read(projectIds);
+    return {
+      ...rollUp(groups, repos, workers, Date.now()),
+      projectIds,
+      // A failed read waits for the hour; only one never tried is worth a catch-up.
+      unread:
+        groups.some((group) => group.repos.some((repo) => !repos.has(repoKey(repo)))) ||
+        projectIds.some((id) => !workers.has(id)),
+    };
+  };
+  type RollUp = Awaited<ReturnType<typeof rollUpList>>;
+
+  const rollUpCoordinators = async (threads: readonly Thread[]) => {
+    const rollUps = new Map<string, RollUp>();
+    for (const thread of threads) {
+      const entries = projectLists.get(thread.id);
+      if (entries === undefined) continue;
+      try {
+        rollUps.set(thread.id, await rollUpList(entries));
+      } catch (error) {
+        bb.log.warn(`decisions: projects of ${thread.id} failed: ${String(error)}`);
+        rollUps.set(thread.id, { metrics: null, projects: [], projectIds: [], unread: false });
+      }
+    }
+    if ([...rollUps.values()].some(({ unread }) => unread)) catchUpUnread();
+    return rollUps;
+  };
+  // A refresh under way may have started before the list was set. It
+  // invalidates the rows when it ends, and that read asks again.
+  const catchUpUnread = () => {
+    if (refreshing === null) scheduleCatchUp();
+  };
+
+  /** Resolve a list for the CLI against the projects as they are now. */
+  const parseCoordinatorProjects = async (text: string) => {
+    projectCache = null;
+    return parseProjectList(text, await projects());
+  };
+
+  const setCoordinatorProjects = async (threadId: string, entries: readonly string[] | null) => {
+    await bb.sdk.threads.updatePluginMetadata(
+      entries === null
+        ? { threadId, remove: [COORDINATOR_PROJECTS_KEY] }
+        : { threadId, set: { [COORDINATOR_PROJECTS_KEY]: [...entries] } },
+    );
+  };
+
+  /** What `bb decisions coordinator` says about a thread's list; nothing without one. */
+  const describeCoordinatorProjects = async (threadId: string): Promise<string[]> => {
+    let entries: string[] | undefined;
+    for await (const { metadata } of readMetadata([threadId])) {
+      entries = storedProjectsSchema.safeParse(metadata[COORDINATOR_PROJECTS_KEY]).data;
+    }
+    if (entries === undefined) return [];
+    const { projects: rows, projectIds, unread } = await rollUpList(entries);
+    const isCoordinator = coordinatorIdSet.has(threadId);
+    if (unread && isCoordinator) catchUpUnread();
+    const own = (await bb.sdk.threads.get({ threadId })).projectId;
+    const lines = describeProjects(rows);
+    if (!projectIds.includes(own)) {
+      const name = (await projects()).get(own)?.name ?? own;
+      lines.push(`  Its own project, ${name}, is not on the list and does not count.`);
+    }
+    if (!isCoordinator) lines.push("  The list takes effect once the thread is a coordinator.");
+    return lines;
   };
 
   const readMetrics = async () =>
@@ -760,8 +876,9 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const listCoordinators = async (): Promise<{ coordinators: CoordinatorRow[] }> => {
     const open = await listOpenThreads(bb, deps.signal);
     const threads = await coordinatorThreads(open);
+    const rollUps = await rollUpCoordinators(threads);
     const [{ metrics, scopes }, labelsRaw, { statusModel }] = await Promise.all([
-      coordinatorMetrics(threads),
+      coordinatorMetrics(threads.filter((thread) => !rollUps.has(thread.id))),
       bb.storage.kv.get(LABELS_KEY),
       deps.settings(),
     ]);
@@ -773,9 +890,21 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       open,
       archive,
       Date.now(),
+      new Map([...rollUps].map(([id, { projectIds }]) => [id, projectIds])),
     );
     const archivedPulls = personalArchive && archivedPullCounts(personalArchive);
     const { statuses, asked, personalQuestions } = await coordinatorDetails(threads, personalOpen);
+    /** The total over a coordinator's list, or its own project's numbers. */
+    const numbersFor = (thread: Thread) => {
+      const rolledUp = rollUps.get(thread.id);
+      if (rolledUp) {
+        return { personal: false, projects: rolledUp.projects, metrics: rolledUp.metrics };
+      }
+      return {
+        personal: scopes.get(thread.projectId) === "personal",
+        metrics: metrics[thread.projectId] ?? null,
+      };
+    };
     const coordinators = await mapLimit(threads, 6, async (thread): Promise<CoordinatorRow> => {
       const status = statuses.get(thread.id);
       // A status older than the last turn is stale; the last message wins then.
@@ -799,7 +928,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
           }
         }
       }
-      const personal = scopes.get(thread.projectId) === "personal";
+      const { personal, ...numbers } = numbersFor(thread);
       return {
         threadId: thread.id,
         projectId: thread.projectId,
@@ -808,7 +937,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         ...totalsFor(thread),
         openQuestions: (asked.get(thread.id) ?? 0) + (personal ? personalQuestions : 0),
         ...(personal && archivedPulls && { archivedPulls }),
-        metrics: metrics[thread.projectId] ?? null,
+        ...numbers,
       };
     });
     if (labelQueue.size > 0) void drainLabels();
@@ -825,40 +954,110 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   };
 
   let refreshing: Promise<void> | null = null;
+  /**
+   * Read GitHub and the worker threads for one refresh. However many rows ask
+   * for a repository or a project, it is read once.
+   */
+  const refreshReads = (gh: GhRunner) => {
+    const github = stopOnRateLimit(gh);
+    const repos = new Map<string, ReturnType<typeof measureRepo>>();
+    const workers = new Map<string, Promise<ProjectWorkers>>();
+    return {
+      repo(repo: string) {
+        const key = repoKey(repo);
+        const read = repos.get(key) ?? measureRepo(github, repo, deps.signal);
+        repos.set(key, read);
+        return read;
+      },
+      workers(projectId: string) {
+        const read = workers.get(projectId) ?? readProjectWorkers(bb, projectId);
+        workers.set(projectId, read);
+        return read;
+      },
+    };
+  };
+  type RefreshReads = ReturnType<typeof refreshReads>;
+
+  /** The rows without a list: one project, one repository each. */
+  const refreshOwnProjects = async (threads: readonly Thread[], reads: RefreshReads) => {
+    const byProject = await projects([...new Set(threads.map((thread) => thread.projectId))]);
+    const targets = [
+      ...new Map(
+        threads.flatMap((thread) => {
+          const repo = githubRepoFromRemote(byProject.get(thread.projectId)?.remote);
+          return repo === null ? [] : [[thread.projectId, repo] as const];
+        }),
+      ),
+    ];
+    const current = await readMetrics();
+    const next: Record<string, CoordinatorMetrics> = {};
+    await mapLimit(targets, 2, async ([projectId, repo]) => {
+      if (deps.signal.aborted) return;
+      try {
+        const read = await reads.repo(repo);
+        if (read !== null) {
+          const workers = await reads.workers(projectId);
+          next[projectId] = combineMetrics(repo, [read.measurement], [workers]);
+        } else if (current[projectId]) next[projectId] = current[projectId]!;
+      } catch (error) {
+        bb.log.warn(`decisions: metrics for ${repo} failed: ${String(error)}`);
+        if (current[projectId]) next[projectId] = current[projectId]!;
+      }
+    });
+    if (!deps.signal.aborted) await bb.storage.kv.set(METRICS_KEY, next);
+  };
+
+  /** The repositories and projects on coordinators' lists, each kept on its own. */
+  const refreshListed = async (threads: readonly Thread[], reads: RefreshReads) => {
+    const lists = threads.flatMap((thread) => projectLists.get(thread.id) ?? []);
+    const { groups } = await groupsFor(lists);
+    const repos = new Map(
+      groups.flatMap((group) => group.repos.map((repo) => [repoKey(repo), repo] as const)),
+    );
+    const projectIds = new Set(groups.flatMap((group) => group.projectIds));
+    const keep = async <T>(
+      store: ReturnType<typeof createReadings<T>>,
+      key: string,
+      read: () => Promise<T | null>,
+    ) => {
+      if (deps.signal.aborted) return;
+      const value = await read().catch(() => null);
+      if (deps.signal.aborted) return;
+      if (value !== null) return store.write(key, { value });
+      bb.log.warn(`decisions: metrics for ${key} failed`);
+      const last = (await store.read([key])).get(key)?.value;
+      await store.write(key, { value: last, failedAt: Date.now() });
+    };
+    await mapLimit([...repos], 2, ([key, repo]) =>
+      keep(repoReadings, key, async () => {
+        const read = await reads.repo(repo);
+        // Half a measurement would leave closed issues out of a total unseen.
+        return read?.complete ? read.measurement : null;
+      }),
+    );
+    await mapLimit([...projectIds], 2, (id) => keep(workerReadings, id, () => reads.workers(id)));
+    if (deps.signal.aborted) return;
+    await repoReadings.keepOnly(new Set(repos.keys()));
+    await workerReadings.keepOnly(projectIds);
+  };
+
   const refreshMetrics = (): Promise<void> => {
     refreshing ??= (async () => {
       try {
         const gh = await deps.gh();
         if (gh === null) return;
         const threads = await coordinatorThreads();
-        const byProject = await projects([...new Set(threads.map((thread) => thread.projectId))]);
-        const targets = [
-          ...new Map(
-            threads.flatMap((thread) => {
-              const repo = githubRepoFromRemote(byProject.get(thread.projectId)?.remote);
-              return repo === null ? [] : [[thread.projectId, repo] as const];
-            }),
-          ),
-        ];
-        const current = await readMetrics();
-        const next: Record<string, CoordinatorMetrics> = {};
-        await mapLimit(targets, 2, async ([projectId, repo]) => {
-          if (deps.signal.aborted) return;
-          try {
-            const computed = await computeMetrics(bb, gh, projectId, repo, deps);
-            if (computed !== null) next[projectId] = computed;
-            else if (current[projectId]) next[projectId] = current[projectId]!;
-          } catch (error) {
-            bb.log.warn(`decisions: metrics for ${repo} failed: ${String(error)}`);
-            if (current[projectId]) next[projectId] = current[projectId]!;
-          }
-        });
-        if (deps.signal.aborted) return;
-        await bb.storage.kv.set(METRICS_KEY, next);
-        invalidateCoordinators();
+        const reads = refreshReads(gh);
+        const listed = threads.filter((thread) => projectLists.has(thread.id));
+        await refreshOwnProjects(
+          threads.filter((thread) => !projectLists.has(thread.id)),
+          reads,
+        );
+        await refreshListed(listed, reads);
       } finally {
         refreshing = null;
       }
+      if (!deps.signal.aborted) invalidateCoordinators();
     })();
     return refreshing;
   };
@@ -1207,6 +1406,9 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     refreshMetrics,
     explainCoordinator,
     setCoordinatorOverride,
+    parseCoordinatorProjects,
+    setCoordinatorProjects,
+    describeCoordinatorProjects,
   };
 }
 
@@ -1263,143 +1465,4 @@ function approvalDetail(interaction: Interaction): string | null {
   if (subject?.command) return subject.command;
   if (subject?.writeScope) return subject.writeScope;
   return subject?.toolName ?? null;
-}
-
-// ── GitHub metrics ──────────────────────────────────────────────────────────
-
-const searchPage = z.object({
-  issueCount: z.number(),
-  pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
-  nodes: z.array(
-    z
-      .object({
-        createdAt: z.string(),
-        mergedAt: z.string().nullable().optional(),
-        closedAt: z.string().nullable().optional(),
-      })
-      .partial(),
-  ),
-});
-
-async function searchAll(gh: GhRunner, query: string, maxPages: number) {
-  const resolutions: Resolution[] = [];
-  let total = 0;
-  let cursor: string | null = null;
-  for (let page = 0; page < maxPages; page++) {
-    const after: string = cursor === null ? "" : `, after: ${JSON.stringify(cursor)}`;
-    const response = await githubGraphql(
-      gh,
-      `query { search(type: ISSUE, first: 100${after}, query: ${JSON.stringify(query)}) {
-        issueCount pageInfo { hasNextPage endCursor }
-        nodes { ... on PullRequest { createdAt mergedAt } ... on Issue { createdAt closedAt } }
-      } }`,
-    );
-    const parsed = searchPage.safeParse(
-      (response.raw as { data?: { search?: unknown } } | null)?.data?.search,
-    );
-    if (!parsed.success) break;
-    total = parsed.data.issueCount;
-    for (const node of parsed.data.nodes) {
-      const resolved = node.mergedAt ?? node.closedAt;
-      if (node.createdAt && resolved) {
-        resolutions.push({
-          openedAt: Date.parse(node.createdAt),
-          resolvedAt: Date.parse(resolved),
-        });
-      }
-    }
-    if (!parsed.data.pageInfo.hasNextPage) break;
-    cursor = parsed.data.pageInfo.endCursor;
-  }
-  return { total, resolutions };
-}
-
-const repoSchema = z.object({
-  pullRequests: z.object({
-    totalCount: z.number(),
-    nodes: z.array(
-      z.object({
-        isDraft: z.boolean(),
-        commits: z.object({
-          nodes: z.array(
-            z.object({
-              commit: z.object({ statusCheckRollup: z.object({ state: z.string() }).nullable() }),
-            }),
-          ),
-        }),
-      }),
-    ),
-  }),
-  issues: z.object({ totalCount: z.number() }),
-});
-
-async function computeMetrics(
-  bb: BbPluginApi,
-  gh: GhRunner,
-  projectId: string,
-  repo: string,
-  deps: DecisionDeps,
-): Promise<CoordinatorMetrics | null> {
-  const [owner, name] = repo.split("/");
-  const now = Date.now();
-  const since = new Date(now - MTTR_DAYS * DAY_MS).toISOString().slice(0, 10);
-  const response = await githubGraphql(
-    gh,
-    `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
-      pullRequests(states: OPEN, first: 100) { totalCount nodes { isDraft
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }
-      issues(states: OPEN) { totalCount }
-    } }`,
-  );
-  if (response.aborted) return null;
-  const parsed = repoSchema.safeParse(
-    (response.raw as { data?: { repository?: unknown } } | null)?.data?.repository,
-  );
-  if (!parsed.success) return null;
-  const pulls = parsed.data.pullRequests.nodes;
-  const failing = pulls.filter((pull) => {
-    const state = pull.commits.nodes[0]?.commit.statusCheckRollup?.state;
-    return state === "FAILURE" || state === "ERROR";
-  }).length;
-  const drafts = pulls.filter((pull) => pull.isDraft).length;
-
-  const [merged, closed] = await Promise.all([
-    searchAll(gh, `repo:${repo} is:pr is:merged merged:>=${since}`, 5),
-    searchAll(gh, `repo:${repo} is:issue is:closed closed:>=${since}`, 5),
-  ]);
-  if (deps.signal.aborted) return null;
-
-  // Worker threads: every non-root thread of the project in the window.
-  const threadRows = (
-    await Promise.all([
-      bb.sdk.threads.list({ projectId, archived: true, limit: 500 }),
-      bb.sdk.threads.list({ projectId, archived: false, limit: 500 }),
-    ])
-  ).flat();
-  const windowStart = now - MTTR_DAYS * DAY_MS;
-  const workers = threadRows.filter(
-    (thread) => thread.parentThreadId !== null && (thread.archivedAt ?? now) > windowStart,
-  );
-  const threadResolutions: Resolution[] = workers.flatMap((thread) =>
-    thread.archivedAt === null
-      ? []
-      : [{ openedAt: thread.createdAt, resolvedAt: thread.archivedAt }],
-  );
-  const concurrency = workerConcurrency(
-    workers.map((thread) => ({ startedAt: thread.createdAt, endedAt: thread.archivedAt })),
-    now,
-  );
-  const backlog = backlogEstimate(parsed.data.issues.totalCount, closed.total, concurrency);
-  return {
-    repo,
-    prOpen: parsed.data.pullRequests.totalCount - drafts,
-    prDraft: drafts,
-    prFailing: failing,
-    issuesOpen: parsed.data.issues.totalCount,
-    closedPerDay: backlog.closedPerDay,
-    drainDays: backlog.drainDays,
-    threadsForWeek: backlog.threadsForWeek,
-    mttr: mttrSeries([...merged.resolutions, ...closed.resolutions, ...threadResolutions], now),
-    computedAt: now,
-  };
 }

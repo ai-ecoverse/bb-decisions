@@ -1821,6 +1821,74 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       assert.ok(line.classList.contains("h-4"));
     });
 
+    it("adds up several projects on the same line and traces the total in its tooltip", async () => {
+      const pm = thread("pm", { isPinned: true, pinnedAt: 1 });
+      const project = (label: string, issuesOpen: number, prOpen: number) => ({
+        label,
+        repo: `example-org/${label.toLowerCase()}`,
+        state: "counted",
+        workersMissing: false,
+        readAt: 1,
+        note: null,
+        counts: { issuesOpen, issuesClosed: 7, prOpen, prDraft: 1, prFailing: 0 },
+      });
+      const { slot } = mount(hostState([pm]), {}, "", {
+        rpc: {
+          listCoordinators: () => ({
+            coordinators: [
+              {
+                threadId: pm.id,
+                projectId: pm.projectId,
+                headline: "Two rollouts under way",
+                headlineAt: 1,
+                openThreads: 0,
+                openQuestions: 0,
+                metrics: {
+                  repo: "example-org/alpha, example-org/beta",
+                  prOpen: 5,
+                  prDraft: 2,
+                  prFailing: 0,
+                  issuesOpen: 42,
+                  closedPerDay: 1,
+                  drainDays: 42,
+                  threadsForWeek: 6,
+                  mttr: [1, 2],
+                  computedAt: 1,
+                },
+                projects: [
+                  project("Alpha", 12, 2),
+                  project("Beta", 30, 3),
+                  {
+                    ...project("Gamma", 0, 0),
+                    state: "failed",
+                    note: "could not be read, not in the total",
+                    counts: null,
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      });
+      const line = (await slot.findByText("Two rollouts under way")).previousElementSibling!;
+      assert.ok(line.classList.contains("h-4"));
+      assert.ok(within(line as HTMLElement).getByLabelText("42 open issues"));
+      assert.ok(within(line as HTMLElement).getByLabelText("5 open pull requests"));
+      const mark = slot.getByLabelText("1 of 3 projects not in the total");
+      fireEvent.pointerMove(mark.parentElement!, { pointerType: "mouse" });
+      const [table] = await screen.findAllByRole("table");
+      const cells = Array.from(table!.querySelectorAll("tr"), (tr) =>
+        Array.from(tr.children, (cell) => cell.textContent),
+      );
+      assert.deepEqual(cells, [
+        ["Project", "Issues", "Closed 14d", "PRs", "Draft", "Failing"],
+        ["Alpha", "12", "7", "2", "1", "0"],
+        ["Beta", "30", "7", "3", "1", "0"],
+        ["Gamma", "could not be read, not in the total"],
+        ["Total", "42", "14", "5", "2", "0"],
+      ]);
+    });
+
     it("lists a Captain's Settle and Snooze in its menu, disabled with the reason, while Captain-origin crew keeps them enabled", async () => {
       const view = mount(
         hostState([

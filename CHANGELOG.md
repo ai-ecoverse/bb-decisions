@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A coordinator that looks after several projects shows them all in its row:
+  `bb decisions coordinator [<threadId>] --projects "Alpha,example-org/beta"`
+  takes bb project ids, project names and GitHub repositories, with or without a
+  bb project. Counts are added up, and the sparkline and drain estimate are
+  worked out over all the projects' work together. The tooltip lists each
+  project's numbers; a yellow `!` says a project is missing from the total. A
+  repository counts once, and is read once an hour however many rows list it.
+  `--projects auto` clears the list. Rows without one stay as they were.
 - A card that lists something you already finished is rejected, and the agent is
   told what you did and when. That covers loose ends you checked off, questions
   you answered, steps you ran and items you handed back, in the last 30 days and

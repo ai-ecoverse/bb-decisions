@@ -129,12 +129,16 @@ export function coordinatorThreadTotals(
   open: readonly Thread[],
   archive: readonly ArchiveEntry[] | undefined,
   now: number,
+  /** Projects each coordinator with a list looks after instead of its own. */
+  listed: ReadonlyMap<string, readonly string[]> = new Map(),
 ) {
   const ids = new Set(coordinators.map((thread) => thread.id));
   const owned = new Set(
-    coordinators
-      .filter((thread) => scopes.get(thread.projectId) !== "personal")
-      .map((thread) => thread.projectId),
+    coordinators.flatMap((thread) => {
+      const projectIds = listed.get(thread.id);
+      if (projectIds) return projectIds;
+      return scopes.get(thread.projectId) === "personal" ? [] : [thread.projectId];
+    }),
   );
   const openByProject = new Map<string, number>();
   const personalOpen: Thread[] = [];
@@ -152,6 +156,11 @@ export function coordinatorThreadTotals(
     ? recent?.filter((item) => !owned.has(item.projectId))
     : undefined;
   const totalsFor = (thread: Thread) => {
+    const projectIds = listed.get(thread.id);
+    if (projectIds) {
+      const open = [...new Set(projectIds)].map((id) => openByProject.get(id) ?? 0);
+      return { openThreads: open.reduce((sum, count) => sum + count, 0) };
+    }
     const scope = scopes.get(thread.projectId);
     const openThreads =
       scope === "personal" ? personalOpen.length : (openByProject.get(thread.projectId) ?? 0);
