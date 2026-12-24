@@ -49,7 +49,12 @@ bb decisions queue [--json]                       # everything that waits for yo
 bb decisions answer <entry> --value <option> [--text "<words>"] [--hold 5]
 bb decisions answer <entry> --action run|done|handBack|retry|continue|ask|allow|allowAlways|deny|decline
 bb decisions undo <answer>                        # while the answer is still held
+bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title or number
 ```
+
+## Finding PRs and issues
+
+`searchWork` finds pull requests and issues by the words in their title, or by number, in the GitHub repositories of your bb projects and nowhere else. Each comes with its state, its checks and the thread that works on it. It asks GitHub at most 20 times a minute, waits 6 seconds, and keeps an answer for a minute. If GitHub gives none, `failure` says why, and `results` has what the plugin has seen before. Queries are never logged.
 
 ## The queue
 

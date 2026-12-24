@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import plugin from "../server.ts";
+import type { WorkSearch } from "../lib/decisions-contract.ts";
+
+const node = (typename: string, number: number, title: string) => ({
+  __typename: typename,
+  number,
+  title,
+  url: `https://github.com/example/garden/${typename === "Issue" ? "issues" : "pull"}/${number}`,
+  state: "OPEN",
+  updatedAt: new Date(number * 1000).toISOString(),
+  isDraft: false,
+  repository: { nameWithOwner: "example/garden" },
+});
+
+const thread = (id: string, extra: Record<string, unknown>) =>
+  makeThreadResponse({
+    id,
+    projectId: "proj_garden",
+    title: id,
+    visibility: "visible",
+    archivedAt: null,
+    latestAttentionAt: 1,
+    ...extra,
+  } as never);
+
+async function withSearch(
+  run: (app: ReturnType<typeof createFakePluginHost>["harness"]) => Promise<void>,
+) {
+  const folder = await mkdtemp(join(tmpdir(), "fake-gh-"));
+  const nodes = [
+    node("PullRequest", 12, "Water the roses"),
+    node("PullRequest", 9, "Prune the roses"),
+    node("Issue", 4, "Roses wilt"),
+  ];
+  const reply = JSON.stringify({ data: { s0: { issueCount: 3, nodes } } });
+  await writeFile(join(folder, "gh"), `#!/bin/sh\ncat <<'END'\n${reply}\nEND\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${folder}:${path}`;
+  const open = [
+    thread("thr_old", { environmentId: "env_a", latestAttentionAt: 1 }),
+    thread("thr_new", { environmentId: "env_a", latestAttentionAt: 5 }),
+    thread("thr_hidden", { environmentId: "env_a", latestAttentionAt: 9, visibility: "hidden" }),
+    thread("thr_issue", { title: "Look into #4" }),
+  ];
+  const settled = [thread("thr_settled", { environmentId: "env_b", archivedAt: 7 })];
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "decisions",
+    agentSkillIds: ["configure-gtd-naming"],
+    sdk: {
+      subscribe: () => () => {},
+      projects: {
+        list: async () =>
+          [
+            {
+              id: "proj_garden",
+              name: "Garden",
+              kind: "standard",
+              gitRemoteUrl: "git@github.com:example/garden.git",
+            },
+          ] as never,
+      },
+      threads: {
+        list: async (args) =>
+          (args.archived ? settled : open).filter(
+            (row) => !args.environmentId || row.environmentId === args.environmentId,
+          ) as never,
+      },
+    },
+  });
+  try {
+    await plugin(bb);
+    const index = bb.storage
+      .database()
+      .prepare(
+        `INSERT INTO thread_pr_index VALUES (?, 'example', 'garden', ?, 'Roses', ?, 'open', 'none', 1)`,
+      );
+    index.run("env_a", 12, "https://github.com/example/garden/pull/12");
+    index.run("env_b", 9, "https://github.com/example/garden/pull/9");
+    await run(harness);
+  } finally {
+    await harness.lifecycle.dispose();
+    process.env.PATH = path;
+  }
+}
+
+describe("searching pull requests and issues", () => {
+  it("names the thread that works on each, an open one first", async () => {
+    await withSearch(async ({ behavior }) => {
+      const answer = (await behavior.callRpc("searchWork", { query: "roses" })) as WorkSearch;
+      assert.equal(answer.failure, null);
+      assert.deepEqual(
+        answer.results.map(({ kind, number, threadId }) => [kind, number, threadId]),
+        [
+          ["pull", 12, "thr_new"],
+          ["pull", 9, "thr_settled"],
+          ["issue", 4, "thr_issue"],
+        ],
+      );
+    });
+  });
+
+  it("prints them as a command", async () => {
+    await withSearch(async ({ behavior }) => {
+      const found = await behavior.runCli(["search", "roses", "--limit", "2"]);
+      assert.equal(found.exitCode, 0);
+      assert.match(found.stdout, /PR example\/garden#12 \(open\) Water the roses\n.*thr_new/);
+      assert.match(found.stdout, /There are more/);
+      assert.equal((await behavior.runCli(["search", "r"])).exitCode, 2);
+    });
+  });
+});
