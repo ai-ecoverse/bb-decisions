@@ -4,8 +4,9 @@
 
 - Find pull requests and issues of your projects' repositories by title or number,
   with their state, their checks and the thread that works on each:
-  `bb decisions search "<words>"`, or `searchWork` for an app. GitHub is asked at
-  most 20 times a minute; without an answer from it, what was seen before is found.
+  `bb decisions search "<words>"`, or `searchWork` for an app. Projects
+  with open threads are searched first, and the answer doesn't wait long for the
+  others: it says when a part is missing.
 - One queue for everything that waits for you, in the same order on every device:
   threads that failed or stand still, questions, secrets, approvals and plans,
   next steps to start, and things only you can do. An answer is held on the server

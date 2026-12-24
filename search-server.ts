@@ -8,7 +8,7 @@ import {
 import { githubRepoFromRemote } from "./lib/decisions.ts";
 import type { GhRunner } from "./lib/gh-cli.ts";
 import { parsePrRefFromTitle } from "./lib/github-repo.ts";
-import { createWorkSearch, type FoundItem } from "./lib/work-search.ts";
+import { createWorkSearch, type FoundItem, type RankedRepos } from "./lib/work-search.ts";
 
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
 type IndexedPull = {
@@ -28,6 +28,11 @@ export interface SearchDeps {
   gh(): Promise<GhRunner | null>;
   projects(): Promise<ReadonlyMap<string, { remote: string | null }>>;
 }
+
+/** How long the order of the repositories is good for. */
+const RANKED_FRESH_MS = 60_000;
+/** Settled threads that tell where somebody worked last. */
+const SETTLED_READ = 300;
 
 const pullKey = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`;
 
@@ -103,19 +108,58 @@ export function registerSearch(bb: BbPluginApi, deps: SearchDeps) {
     return new Map([...best].map(([url, thread]) => [url, thread.id]));
   };
 
+  const rank = async (): Promise<RankedRepos> => {
+    const [projects, open, settled] = await Promise.all([
+      deps.projects(),
+      listOpenThreads(bb, deps.signal),
+      bb.sdk.threads
+        .list({ archived: true, limit: SETTLED_READ, signal: deps.signal })
+        .catch((): Thread[] => []),
+    ]);
+    const latestOf = (threads: readonly Thread[]) => {
+      const latest = new Map<string, number>();
+      for (const { projectId, latestAttentionAt } of threads) {
+        latest.set(projectId, Math.max(latest.get(projectId) ?? 0, latestAttentionAt));
+      }
+      return latest;
+    };
+    const [inUse, before] = [latestOf(open), latestOf(settled)];
+    const ranked: RankedRepos = { inUse: [], others: [] };
+    const taken = new Set<string>();
+    const rows = [...projects].map(([id, { remote }]) => ({
+      repo: githubRepoFromRemote(remote),
+      inUseAt: inUse.get(id),
+      usedAt: inUse.get(id) ?? before.get(id) ?? 0,
+    }));
+    rows.sort(
+      (a, b) =>
+        Number(b.inUseAt !== undefined) - Number(a.inUseAt !== undefined) || b.usedAt - a.usedAt,
+    );
+    for (const { repo, inUseAt } of rows) {
+      if (repo === null || taken.has(repo.toLowerCase())) continue;
+      taken.add(repo.toLowerCase());
+      (inUseAt === undefined ? ranked.others : ranked.inUse).push(repo);
+    }
+    return ranked;
+  };
+
+  let ranked: { at: number; repos: Promise<RankedRepos> } | null = null;
+  const repos = () => {
+    if (ranked === null || Date.now() - ranked.at >= RANKED_FRESH_MS) {
+      const next = { at: Date.now(), repos: rank() };
+      next.repos.catch(() => {
+        if (ranked === next) ranked = null;
+      });
+      ranked = next;
+    }
+    return ranked.repos;
+  };
+
   const search = createWorkSearch({
     gh: deps.gh,
     known,
     threadIds,
-    async repos() {
-      const remotes = [...(await deps.projects()).values()].map(({ remote }) =>
-        githubRepoFromRemote(remote),
-      );
-      const repos = new Map(
-        remotes.flatMap((repo) => (repo === null ? [] : [[repo.toLowerCase(), repo] as const])),
-      );
-      return [...repos.values()].sort();
-    },
+    repos,
   });
   const searchWork = (input: SearchWorkInput) => search(input);
 
@@ -155,7 +199,7 @@ export function registerSearch(bb: BbPluginApi, deps: SearchDeps) {
           ...answer.results.map(describe),
           ...(answer.results.length === 0 ? ["Nothing found."] : []),
           ...(answer.capped ? ["There are more. Raise --limit or add a word."] : []),
-          ...(answer.failure === null ? [] : [`Only what was known before: ${answer.failure}`]),
+          ...(answer.failure === null ? [] : [answer.failure]),
         ];
         return { exitCode: 0, stdout: `${lines.join("\n")}\n` };
       },

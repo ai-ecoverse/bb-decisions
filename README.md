@@ -54,7 +54,7 @@ bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title
 
 ## Finding PRs and issues
 
-`searchWork` finds pull requests and issues by the words in their title, or by number, in the GitHub repositories of your bb projects and nowhere else. Each comes with its state, its checks and the thread that works on it. It asks GitHub at most 20 times a minute, waits 6 seconds, and keeps an answer for a minute. If GitHub gives none, `failure` says why, and `results` has what the plugin has seen before. Queries are never logged.
+`searchWork` finds pull requests and issues by the words in their title, or by number, in the GitHub repositories of your bb projects and nowhere else. Each comes with its state, its checks and the thread that works on it. The repositories of projects with open threads are searched first, up to 50 of them, and the others at the same time in searches of their own. The answer waits 2 seconds for the others, and 6 at most for the first ones. A number is only looked for in the first ones and in what the plugin knows already. If a part is missing, `failure` says so next to the results; ask again and the late ones are there. An answer is kept for a minute, and GitHub gets at most 60 searches a minute. Queries are never logged.
 
 ## The queue
 
