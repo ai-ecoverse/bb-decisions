@@ -2216,11 +2216,13 @@ export default async function plugin(bb: BbPluginApi) {
   bb.cli.register(
     defineCli({
       name: "decisions",
-      summary: "Answer what waits for you; snooze, shelve and rename threads; coordinators.",
+      summary:
+        "Answer what waits for you; find PRs and issues; snooze, shelve and rename threads; coordinators.",
       usageErrorExitCode: 2,
       commands: {
         rename: renameCommand,
         ...decisions.queue.commands,
+        ...decisions.search.commands,
         coordinator: cliCommand({
           summary:
             "Show whether a thread counts as a coordinator and why, and which projects it looks after. Override with --set on|off|auto; list its projects with --projects.",

@@ -95,6 +95,7 @@ import {
   resolveArchivedPulls,
 } from "./lib/archived-pulls.ts";
 import { registerQueue } from "./queue-server.ts";
+import { registerSearch } from "./search-server.ts";
 import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
 import { z } from "zod";
 
@@ -1496,9 +1497,17 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     dismiss: handlers.dismissFailure,
   });
 
+  const search = registerSearch(bb, {
+    signal: deps.signal,
+    database: deps.database,
+    gh: deps.gh,
+    projects,
+  });
+
   return {
-    handlers: { ...handlers, ...queue.handlers },
+    handlers: { ...handlers, ...queue.handlers, ...search.handlers },
     queue,
+    search,
     registerTools,
     toolsFor,
     /** Whether a thread is a coordinator, as last decided. */

@@ -178,6 +178,39 @@ export const queueSchema = z.object({
 });
 export type Queue = z.output<typeof queueSchema>;
 
+export const workItemSchema = z.object({
+  kind: z.enum(["pull", "issue"]),
+  /** owner/name as GitHub spells it. */
+  repo: z.string(),
+  number: z.number(),
+  title: z.string(),
+  state: z.enum(["open", "draft", "merged", "closed"]),
+  checks: z.enum(["passing", "failing", "pending"]).nullable(),
+  url: z.string(),
+  /** Null for one known only from a thread's branch while GitHub doesn't answer. */
+  updatedAt: z.number().nullable(),
+  /** The thread that works on it, an open one before a settled one. */
+  threadId: z.string().nullable(),
+});
+export type WorkItem = z.output<typeof workItemSchema>;
+
+export const workSearchSchema = z.object({
+  results: z.array(workItemSchema),
+  /** Whether there are more than these. */
+  capped: z.boolean(),
+  /** Why GitHub gave no answer. `results` then has what was known before. */
+  failure: z.string().nullable(),
+});
+export type WorkSearch = z.output<typeof workSearchSchema>;
+
+export const searchWorkInputSchema = z
+  .object({
+    query: z.string().trim().min(2).max(200),
+    limit: z.number().int().min(1).max(30).default(10),
+  })
+  .strict();
+export type SearchWorkInput = z.output<typeof searchWorkInputSchema>;
+
 const answersSchema = z.record(
   z.string(),
   z.object({
@@ -249,6 +282,12 @@ export const decisionsContractEntries = {
     experimental_description: "Take back a queue answer that is still held.",
     input: z.object({ answerId: z.string().trim().min(1) }).strict(),
     output: ok,
+  },
+  searchWork: {
+    experimental_description:
+      "Find pull requests and issues by title or number in the GitHub repositories of the user's projects.",
+    input: searchWorkInputSchema,
+    output: workSearchSchema,
   },
   actOnCard: {
     experimental_description: "Answer, run, check off, or hand back one item of a decision card.",
