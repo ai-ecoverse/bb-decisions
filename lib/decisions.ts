@@ -9,8 +9,6 @@ import { z } from "zod";
 
 /** Plugin metadata key holding a thread's decision card. */
 export const DECISION_CARD_KEY = "decisionCard";
-/** Plugin metadata key holding the loose ends the user checked off, across cards. */
-export const CHECKED_OFF_KEY = "checkedOffLooseEnds";
 /** Plugin metadata key holding a coordinator's status headline. */
 export const COORDINATOR_STATUS_KEY = "coordinatorStatus";
 export const POST_DECISION_CARD_TOOL = "post_decision_card";
@@ -114,6 +112,13 @@ export const decisionCardInputSchema = z.strictObject({
     .describe(
       "Loose ends the user already checked off that must really be done again. Each is listed as open; leave it out of `looseEnds`.",
     ),
+  notRepeats: z
+    .array(text(300))
+    .max(15)
+    .optional()
+    .describe(
+      "Only after a call was rejected for repeats: the items in this call that are different work or must be done again, each quoted exactly as you list it here.",
+    ),
 });
 export type DecisionCardInput = z.output<typeof decisionCardInputSchema>;
 
@@ -172,222 +177,6 @@ export function cardFromInput(input: DecisionCardInput, postedAt: number): Store
     items.push({ id: `l${index}`, kind: "loose", text: end, state: "open" }),
   );
   return { version: 1, postedAt, summary: input.summary, items };
-}
-
-// ── Checked-off loose ends ──────────────────────────────────────────────────
-// Kept apart from the card, so replacing or clearing the card does not forget
-// what the user already did.
-
-export const CHECKED_OFF_MAX_AGE_MS = 30 * 86_400_000;
-export const CHECKED_OFF_MAX_ITEMS = 40;
-
-const checkedOffItemSchema = z.object({
-  text: z.string(),
-  at: z.number(),
-  /** The agent has been told, in the reply to an earlier post. */
-  told: z.boolean(),
-});
-export type CheckedOffItem = z.output<typeof checkedOffItemSchema>;
-const checkedOffSchema = z.array(checkedOffItemSchema);
-
-const FILLER = new Set(["a", "an", "the", "please"]);
-/** With one of these, the same words in another order can mean something else. */
-const ORDERED =
-  /^(?:and|or|to|from|into|over|before|after|then|not|without|instead|than|with|on|by|if|but)$/;
-/** Added detail with one of these asks for more work, or for the same work again. */
-const MORE_WORK =
-  /^(?:again|new|newer|another|also|then|plus|second|additional|too|failed|reverted|back)$/;
-
-function wordsOf(value: string): string[] {
-  const words = value
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[‘’]/g, "'")
-    .match(/[\p{L}\p{N}]+(?:[.\-/_'][\p{L}\p{N}]+)*[+#]*/gu);
-  return (words ?? []).filter((word) => !FILLER.has(word));
-}
-
-interface Instruction {
-  /** The words of what to do, without the place and the detail. */
-  action: string[];
-  /** Where to click, from "Open X and click …" or "… in X". */
-  place: string;
-  clicks: boolean;
-  /** Explanation in parentheses, after a dash, or after "because" and the like. */
-  detail: string[];
-}
-
-function readInstruction(value: string): Instruction {
-  const detail: string[] = [];
-  // One word, as in "(staging)", names a target rather than explaining.
-  const setAside = (_match: string, part: string) => {
-    const words = wordsOf(part);
-    if (words.length < 2) return ` ${part} `;
-    detail.push(...words);
-    return " ";
-  };
-  const core = value
-    .replace(/\(([^()]*)(?:\)|$)/g, setAside)
-    .replace(/(?:\s[-–]{1,2}\s|\s*—\s*)(.+)$/s, setAside)
-    .replace(
-      /(?:[,;:.]\s+(?=(?:because|since|so|it|it's|this|which|still|security|to)\b)|\s(?=because\b))(.+)$/is,
-      setAside,
-    );
-  const placeOf = (part: string) =>
-    wordsOf(part)
-      .filter((word) => word !== "app")
-      .join(" ");
-  const opened =
-    /^\W*(?:please\s+)?(?:open|launch|go to|in)\s+(.+?)(?:\s*[,:]|,?\s+and|,?\s+then)\s+click\s+(.+)$/is.exec(
-      core,
-    );
-  if (opened !== null) {
-    return { action: wordsOf(opened[2]!), place: placeOf(opened[1]!), clicks: true, detail };
-  }
-  const clicks = /\bclick\b/i.test(core);
-  const action = core.replace(/\bclick\b/i, " ");
-  const inside = /^(.+)\sin\s+(\S+(?:\s+\S+){0,2})\s*$/is.exec(action);
-  return inside === null
-    ? { action: wordsOf(action), place: "", clicks, detail }
-    : { action: wordsOf(inside[1]!), place: placeOf(inside[2]!), clicks, detail };
-}
-
-const sameWording = (a: string, b: string) =>
-  a.trim() === b.trim() || (wordsOf(a).length > 0 && wordsOf(a).join(" ") === wordsOf(b).join(" "));
-
-function sameAction(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length === 0 || a.length !== b.length) return false;
-  if (a.join(" ") === b.join(" ")) return true;
-  return (
-    !a.some((word) => ORDERED.test(word)) && [...a].sort().join(" ") === [...b].sort().join(" ")
-  );
-}
-
-/** Two wordings of one instruction, whatever detail each adds. */
-function sameInstruction(a: Instruction, b: Instruction): boolean {
-  if (!sameAction(a.action, b.action)) return false;
-  if (a.place === b.place) return true;
-  // "Click Update for git" may leave out the app, but "Click Update" is too vague.
-  const placed = a.place === "" ? b : a;
-  return (a.place === "" || b.place === "") && placed.clicks && a.action.length > 1;
-}
-
-/** The PR and issue numbers a text names. */
-const refsOf = (value: string) =>
-  [
-    ...new Set(
-      Array.from(
-        value.matchAll(/#(\d+)|\b(?:pr|pull|issue)s?[\s/]+(\d+)/gi),
-        (match) => match[1] ?? match[2],
-      ),
-    ),
-  ]
-    .sort()
-    .join(" ");
-
-const hasDigit = (word: string) => /\d/.test(word);
-
-/** The posted detail explains the checked-off item; it does not change what to do. */
-function sameDetail(checked: readonly string[], posted: readonly string[]): boolean {
-  const added = posted.filter((word) => !checked.includes(word));
-  if (added.some((word) => MORE_WORK.test(word))) return false;
-  if (checked.length === 0 || added.length === 0) return true;
-  if (posted.length === 0) return true;
-  if (checked.some(hasDigit) && added.some(hasDigit)) return false;
-  // Both explain, in different words: only a shared id such as a CVE settles it.
-  return (
-    checked.every((word) => posted.includes(word)) ||
-    posted.some((word) => /^[a-z]+-\d/.test(word) && checked.includes(word))
-  );
-}
-
-/**
- * Whether a posted loose end is one the user already checked off, reworded.
- * When in doubt it is not: hiding real work is worse than repeating an item.
- */
-export function isCheckedOff(checked: string, posted: string): boolean {
-  if (sameWording(checked, posted)) return true;
-  if (refsOf(checked) !== refsOf(posted)) return false;
-  const before = readInstruction(checked);
-  const now = readInstruction(posted);
-  return sameInstruction(before, now) && sameDetail(before.detail, now.detail);
-}
-
-/** Newest first, without items that are too old or too many. */
-function trimCheckedOff(items: readonly CheckedOffItem[], now: number): CheckedOffItem[] {
-  return items
-    .filter((item) => item.at > now - CHECKED_OFF_MAX_AGE_MS)
-    .sort((a, b) => b.at - a.at)
-    .slice(0, CHECKED_OFF_MAX_ITEMS);
-}
-
-/** The stored memory; a thread without one starts from what its card has checked off. */
-export function readCheckedOff(
-  stored: unknown,
-  card: StoredCard | null,
-  now: number,
-): CheckedOffItem[] {
-  const parsed = checkedOffSchema.safeParse(stored);
-  if (parsed.success) return trimCheckedOff(parsed.data, now);
-  const done = card?.items.filter((item) => item.kind === "loose" && item.state === "done") ?? [];
-  return trimCheckedOff(
-    done.map((item) => ({ text: item.text, at: card!.postedAt, told: false })),
-    now,
-  );
-}
-
-export function rememberCheckedOff(
-  items: readonly CheckedOffItem[],
-  text: string,
-  now: number,
-): CheckedOffItem[] {
-  const others = items.filter((item) => !sameWording(item.text, text));
-  return trimCheckedOff([{ text, at: now, told: false }, ...others], now);
-}
-
-/** Drop every wording of an instruction, so none of them checks it off again. */
-export function forgetCheckedOff(items: readonly CheckedOffItem[], text: string): CheckedOffItem[] {
-  const target = readInstruction(text);
-  return items.filter(
-    (item) => !sameWording(item.text, text) && !sameInstruction(readInstruction(item.text), target),
-  );
-}
-
-export interface PostedCard {
-  card: StoredCard;
-  /** The memory to store with the card. */
-  checkedOff: CheckedOffItem[];
-  /** What the user checked off since the agent last posted. */
-  news: string[];
-  /** Posted loose ends that start checked off, with the item each one matched. */
-  matches: Array<{ posted: string; checked: string }>;
-}
-
-/** A new card, with the loose ends the user already checked off kept checked off. */
-export function postCard(
-  input: DecisionCardInput,
-  checkedOff: readonly CheckedOffItem[],
-  now: number,
-): PostedCard {
-  const relisted = input.relistLooseEnds ?? [];
-  const listed = input.looseEnds ?? [];
-  const added = relisted.filter((end) => !listed.some((other) => isCheckedOff(end, other)));
-  const card = cardFromInput({ ...input, looseEnds: [...listed, ...added] }, now);
-  const kept = relisted.reduce(forgetCheckedOff, [...checkedOff]);
-  const matches: PostedCard["matches"] = [];
-  for (const item of card.items) {
-    if (item.kind !== "loose" || added.includes(item.text)) continue;
-    const match = kept.find((candidate) => isCheckedOff(candidate.text, item.text));
-    if (match === undefined) continue;
-    item.state = "done";
-    matches.push({ posted: item.text, checked: match.text });
-  }
-  return {
-    card,
-    checkedOff: kept.map((item) => ({ ...item, told: true })),
-    news: kept.filter((item) => !item.told).map((item) => item.text),
-    matches,
-  };
 }
 
 export function openItemCount(card: StoredCard): number {

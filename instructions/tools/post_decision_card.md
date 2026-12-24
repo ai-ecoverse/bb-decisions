@@ -19,12 +19,13 @@ For every item, ask: if the user ignores it, does work stall, or does a risk sta
 - `nextSteps`: work you propose but will not start without the user's go-ahead, because it is costly, risky, irreversible, or outside what they asked for, such as merging, deploying, deleting, or a new piece of work. Write each as one action you will take when the user clicks Run.
 - `looseEnds`: things only the user can do, or must knowingly accept: a check that needs their device, account, or access; a risk they take on by moving on, such as a path nobody verified. Start each with what the user does, for example "Test Spaces sync on two devices" or "Accept shipping without a live Signal Desktop run".
 
-CHECKED-OFF LOOSE ENDS
+ITEMS THE USER FINISHED
 
-- A loose end the user checked off stays off, on later cards too. Do not list it again; rewording it does not bring it back.
-- The reply names what the user checked off since your last post, and which of your new loose ends it matched to a checked-off one.
-- If something new came up and the user really has to do it again, put it in `relistLooseEnds` instead of `looseEnds`, and say in the text what is new.
-- If the reply matched a loose end that is different work, post the card again with that item in `relistLooseEnds`.
+- An item is finished once the user answers it, runs it, checks it off, or hands it back to you. Do not list it again, in any wording.
+- A card with an item that looks like a finished one is rejected: nothing is posted, the previous card stays, and the error names each pair. Leave the repeats out and call again.
+- If a named item is different work, or must be done again, keep it in its list and quote it in `notRepeats`, exactly as you list it. Say in the item what is new. For a loose end, `relistLooseEnds` instead of `looseEnds` does the same.
+- Posting the same items again unchanged within an hour also goes through, with every item open. Use it only when `notRepeats` is not available to you.
+- Items still open on the current card are never repeats: list them again.
 
 NOT CARD ITEMS
 
@@ -38,4 +39,4 @@ INPUTS
 - With nothing left for the user, call it with only `summary`. That clears the card; then say "Nothing needs you" in your reply.
 
 RETURNS
-Each call replaces this thread's previous card, so list everything that is still open and nothing the user finished. Answers, "Run" on a next step, and hand-backs arrive here as new messages; treat each as the user's instruction. A checked-off loose end sends no message; the reply to your next post names it.
+Each call replaces this thread's previous card, so list everything that is still open and nothing the user finished. Answers, "Run" on a next step, and hand-backs arrive here as new messages; treat each as the user's instruction. A checked-off loose end sends no message; the reply to your next post names it. A rejected call changes nothing: fix the card and call again.

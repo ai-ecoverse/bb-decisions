@@ -2,10 +2,14 @@
 
 ## Unreleased
 
-- A loose end you checked off stays off when the agent posts it again, reworded
-  or not, for 30 days. The reply to `post_decision_card` tells the agent what
-  you checked off and which new items matched. An agent can list one again on
-  purpose with `relistLooseEnds`, and unchecking an item forgets it.
+- A card that lists something you already finished is rejected, and the agent is
+  told what you did and when. That covers loose ends you checked off, questions
+  you answered, steps you ran and items you handed back, in the last 30 days and
+  in similar words. The agent leaves the item out, or confirms with `notRepeats`
+  (or `relistLooseEnds`) that it is different or has to be done again; posting the
+  same items again unchanged also lists them. Nothing is checked off silently any
+  more, items that are still open are never rejected, and unchecking a loose end
+  forgets it. The comparison is by shared words, on your machine.
 - The Decisions list ends with a **Snoozed** count: how many threads are parked
   and when the next one wakes, alongside the decisions rather than among them.
   A snoozed family counts once. `bb decisions snooze` reports the same tally.

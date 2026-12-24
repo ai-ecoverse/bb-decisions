@@ -7,7 +7,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
   applyCardAction,
   backlogEstimate,
-  CHECKED_OFF_KEY,
+  cardFromInput,
   COORDINATOR_STATUS_KEY,
   coordinatorMetricsSchema,
   coordinatorStatusInputSchema,
@@ -16,29 +16,41 @@ import {
   endsMidTask,
   excerpt,
   firstSentence,
-  forgetCheckedOff,
   githubRepoFromRemote,
   MTTR_DAYS,
   mttrSeries,
   openItemCount,
   POST_DECISION_CARD_TOOL,
-  postCard,
-  readCheckedOff,
-  rememberCheckedOff,
   saysNothingForUser,
   SET_COORDINATOR_STATUS_TOOL,
   storedCardSchema,
   storedStatusSchema,
   workerConcurrency,
   type CardAction,
-  type CheckedOffItem,
   type CoordinatorMetrics,
-  type PostedCard,
   type Resolution,
   type StoredCard,
   imageTypeOf,
   isImageUrl,
 } from "./lib/decisions.ts";
+import {
+  CHECKED_OFF_KEY,
+  confirmedItems,
+  FINISHED_ITEMS_KEY,
+  findRepeats,
+  forgetFinished,
+  isUnchangedRepost,
+  markTold,
+  newlyCheckedOff,
+  readFinished,
+  REJECTED_CARD_KEY,
+  rejectedCard,
+  rememberFinished,
+  withRelisted,
+  type FinishedItem,
+  type FinishedState,
+  type Repeat,
+} from "./lib/finished-items.ts";
 import { DECISION_TAGS, type CoordinatorRow, type Decisions } from "./lib/decisions-contract.ts";
 import {
   snoozedFamilyIds,
@@ -101,6 +113,13 @@ const MAX_UNREAD_LOOKUPS = 60;
 const DAY_MS = 86_400_000;
 /** Checked-off items named in one tool reply. */
 const MAX_NEWS = 10;
+/** The instruction file that tells an agent how the user finished an item. */
+const REPEAT_TEXTS: Readonly<Record<FinishedState, string>> = {
+  answered: "decision-card-repeat-answered",
+  sent: "decision-card-repeat-sent",
+  done: "decision-card-repeat-done",
+  handedBack: "decision-card-repeat-handed-back",
+};
 const MAX_IMAGE_BYTES = 8 * 1_048_576;
 
 const dismissedSchema = z.record(z.string(), z.number());
@@ -268,29 +287,31 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const readCard = async (threadId: string): Promise<StoredCard | null> =>
     (await readCards([threadId])).get(threadId) ?? null;
 
-  /** A thread's card and the loose ends its user checked off, on this card or earlier. */
+  /** A thread's card, what its user finished on any card, and the last rejected post. */
   const readCardState = async (threadId: string) => {
-    let card: StoredCard | null = null;
-    let stored: unknown;
-    for await (const { metadata } of readMetadata([threadId])) {
-      card = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]).data ?? null;
-      stored = metadata[CHECKED_OFF_KEY];
-    }
-    return { card, checkedOff: readCheckedOff(stored, card, Date.now()) };
+    let stored: Readonly<Record<string, unknown>> = {};
+    for await (const { metadata } of readMetadata([threadId])) stored = metadata;
+    const card = storedCardSchema.safeParse(stored[DECISION_CARD_KEY]).data ?? null;
+    return {
+      card,
+      finished: readFinished(stored, card, Date.now()),
+      rejected: stored[REJECTED_CARD_KEY],
+    };
   };
 
   const writeCard = async (
     threadId: string,
     card: StoredCard | null,
-    checkedOff?: CheckedOffItem[],
+    finished: readonly FinishedItem[],
+    remove: readonly string[] = [],
   ) => {
     await bb.sdk.threads.updatePluginMetadata({
       threadId,
       set: {
         ...(card === null ? {} : { [DECISION_CARD_KEY]: card }),
-        ...(checkedOff === undefined ? {} : { [CHECKED_OFF_KEY]: checkedOff }),
+        [FINISHED_ITEMS_KEY]: [...finished],
       },
-      ...(card === null ? { remove: [DECISION_CARD_KEY] } : {}),
+      remove: [CHECKED_OFF_KEY, ...(card === null ? [DECISION_CARD_KEY] : []), ...remove],
     });
     invalidateDecisions();
     // A coordinator row shows its card's open questions.
@@ -938,31 +959,32 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
 
   // ── Agent tools ───────────────────────────────────────────────────────────
   const registerTools = (text: Pick<InstructionFiles, "tool" | "read">) => {
-    const postReply = ({ card, news, matches }: PostedCard): string => {
-      const quoted = (ends: readonly string[]) => ends.map((end) => `“${end}”`).join("; ");
-      const shown = news.slice(0, MAX_NEWS);
-      const more = news.length > shown.length ? ` (and ${news.length - shown.length} more)` : "";
-      const lines: string[] = [];
-      if (card.items.length === 0) {
-        lines.push(
-          "Cleared this thread's decision card: it lists nothing for the user, so it is not on their homepage.",
-        );
-      } else if (openItemCount(card) === 0) {
-        lines.push(text.read("decision-card-nothing-open"));
-      } else {
-        lines.push(
-          "Posted. The card is on the user's homepage Decisions list; each answer, step or hand-back arrives here as a new message.",
-        );
-      }
-      if (shown.length > 0) {
-        lines.push(text.read("decision-card-checked-off", { items: quoted(shown) + more }));
-      }
-      if (matches.length > 0) {
-        const pairs = matches.map(({ posted, checked }) => `“${posted}” matches “${checked}”`);
-        lines.push(text.read("decision-card-matched", { matches: pairs.join("; ") }));
+    const postReply = (card: StoredCard, news: readonly string[]): string => {
+      const lines = [
+        card.items.length === 0
+          ? "Cleared this thread's decision card: it lists nothing for the user, so it is not on their homepage."
+          : "Posted. The card is on the user's homepage Decisions list; each answer, step or hand-back arrives here as a new message.",
+      ];
+      if (news.length > 0) {
+        const shown = news.slice(0, MAX_NEWS).map((end) => `“${end}”`);
+        const more = news.length > shown.length ? ` (and ${news.length - shown.length} more)` : "";
+        lines.push(text.read("decision-card-checked-off", { items: shown.join("; ") + more }));
       }
       return lines.join("\n\n");
     };
+    const repeatsReply = (repeats: readonly Repeat[]): string =>
+      text.read("decision-card-repeats", {
+        repeats: repeats
+          .map(({ posted, finished }) =>
+            text.read(REPEAT_TEXTS[finished.state], {
+              posted: posted.text,
+              finished: finished.text,
+              date: `${new Date(finished.at).toISOString().slice(0, 16).replace("T", " ")} UTC`,
+              answer: finished.answer ?? "",
+            }),
+          )
+          .join("\n"),
+      });
     bb.agents.registerTool({
       name: POST_DECISION_CARD_TOOL,
       description: text.tool(POST_DECISION_CARD_TOOL).description,
@@ -993,14 +1015,29 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
             isError: true,
           };
         }
-        const { checkedOff } = await readCardState(ctx.threadId);
-        const posted = postCard(input, checkedOff, Date.now());
+        const now = Date.now();
+        const { card: current, finished, rejected } = await readCardState(ctx.threadId);
+        const card = cardFromInput(withRelisted(input), now);
+        const confirmed = confirmedItems(input);
+        const repeats = findRepeats(card, current, finished, confirmed);
+        if (repeats.length > 0 && !isUnchangedRepost(rejected, card, repeats, now)) {
+          const named = repeats.map((repeat) => repeat.finished);
+          await bb.sdk.threads.updatePluginMetadata({
+            threadId: ctx.threadId,
+            set: {
+              [FINISHED_ITEMS_KEY]: markTold(finished, named),
+              [REJECTED_CARD_KEY]: rejectedCard(card, repeats, now),
+            },
+          });
+          return { content: [{ type: "text", text: repeatsReply(repeats) }], isError: true };
+        }
         await writeCard(
           ctx.threadId,
-          posted.card.items.length === 0 ? null : posted.card,
-          posted.checkedOff,
+          card.items.length === 0 ? null : card,
+          markTold(finished, finished),
+          [REJECTED_CARD_KEY],
         );
-        return postReply(posted);
+        return postReply(card, newlyCheckedOff(finished, confirmed));
       },
     });
     bb.agents.registerTool({
@@ -1082,7 +1119,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       action: CardAction["kind"];
       answer?: string;
     }) {
-      const { card, checkedOff } = await readCardState(input.threadId);
+      const { card, finished } = await readCardState(input.threadId);
       if (card === null) return { ok: false, reason: "This card is gone." };
       const action: CardAction =
         input.action === "answer"
@@ -1092,27 +1129,27 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         return { ok: false, reason: "Empty answer." };
       const result = applyCardAction(card, input.itemId, action);
       if (result === null) return { ok: false, reason: "That item cannot do this." };
-      const text = card.items.find((item) => item.id === input.itemId)?.text ?? "";
-      let nextCheckedOff: CheckedOffItem[] | undefined;
-      if (action.kind === "done") {
-        nextCheckedOff = rememberCheckedOff(checkedOff, text, Date.now());
-      } else if (action.kind === "reopen") {
-        nextCheckedOff = forgetCheckedOff(checkedOff, text);
-      }
-      await writeCard(input.threadId, result.card, nextCheckedOff);
+      const item = result.card.items.find((candidate) => candidate.id === input.itemId)!;
+      await writeCard(
+        input.threadId,
+        result.card,
+        action.kind === "reopen"
+          ? forgetFinished(finished, item.text)
+          : rememberFinished(finished, item, Date.now()),
+      );
       if (result.message !== null) {
         try {
           await sendToThread(input.threadId, result.message);
           await bb.sdk.threads.markRead({ threadId: input.threadId }).catch(() => undefined);
         } catch (error) {
-          await writeCard(input.threadId, card);
+          await writeCard(input.threadId, card, finished);
           return { ok: false, reason: error instanceof Error ? error.message : String(error) };
         }
       }
       return { ok: true };
     },
     async clearCard({ threadId }: { threadId: string }) {
-      await writeCard(threadId, null, (await readCardState(threadId)).checkedOff);
+      await writeCard(threadId, null, (await readCardState(threadId)).finished);
       return { ok: true };
     },
     async dismissFailure({ threadId }: { threadId: string }) {
