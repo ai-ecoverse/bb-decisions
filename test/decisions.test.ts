@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
   applyCardAction,
+  CHECKED_OFF_MAX_AGE_MS,
+  CHECKED_OFF_MAX_ITEMS,
+  forgetCheckedOff,
+  isCheckedOff,
+  postCard,
+  readCheckedOff,
+  rememberCheckedOff,
+  type CheckedOffItem,
   backlogEstimate,
   decisionCardInputSchema,
   imageTypeOf,
@@ -81,6 +89,106 @@ describe("decision cards", () => {
     expect(applyCardAction(card, "q0", { kind: "run" })).toBeNull();
     expect(applyCardAction(card, "n0", { kind: "done" })).toBeNull();
     expect(applyCardAction(card, "zz", { kind: "run" })).toBeNull();
+  });
+});
+
+describe("checked-off loose ends", () => {
+  const git = "Open Seven and click Update for git";
+  const long = `${git} (security fix for CVE-2026-1234, still pending on this Mac)`;
+
+  test.each([
+    [git, "open seven and click “Update” for git."],
+    [git, long],
+    [long, git],
+    [git, "In Seven, click Update for git"],
+    [git, "Click Update for git in Seven"],
+    [git, "For git, click Update in the Seven app"],
+    [git, "Update for git"],
+    [git, `${git} — it closes CVE-2026-1234`],
+    [git, `${git}, because it closes CVE-2026-1234`],
+    [long, `${git} (closes CVE-2026-1234)`],
+    ["Merge PR #12", "Merge PR 12 (all checks are green)"],
+  ])("%p covers %p", (checked, posted) => {
+    expect(isCheckedOff(checked, posted)).toBe(true);
+  });
+
+  test.each([
+    [git, "Open Seven and click Update for node"],
+    ["Update for git", "Update for node"],
+    ["Update for git", "Update for git LFS"],
+    [git, "Open Xcode and click Update for git"],
+    [git, `${git}, then restart the Mac`],
+    [git, `${git} (again: a new version came out)`],
+    [`${git} (security fix for CVE-2026-1234)`, `${git} (security fix for CVE-2026-9999)`],
+    ["Merge PR #12", "Merge PR #13"],
+    ["Merge the PR", "Merge the PR (#13 is green now)"],
+    ["Approve the deploy (staging)", "Approve the deploy (production)"],
+    ["Approve the deploy", "Approve the deploy (production)"],
+    ["Approve the deploy (homescoop to staging)", "Approve the deploy (homescoop to production)"],
+    ["Test sync on iPhone", "Test sync on iPhone and Android"],
+    ["Test login", "Test login in Safari"],
+    ["Turn the flag off", "Turn the flag on"],
+    ["Cancel the production deploy", "Production deploy"],
+    ["Move data from A to B", "Move data from B to A"],
+    ["Merge alpha and close beta", "Merge beta and close alpha"],
+  ])("%p does not cover %p", (checked, posted) => {
+    expect(isCheckedOff(checked, posted)).toBe(false);
+  });
+
+  test("memory is newest first, one entry per wording, and bounded in age and count", () => {
+    let items: CheckedOffItem[] = [];
+    for (let index = 0; index < CHECKED_OFF_MAX_ITEMS + 5; index++) {
+      items = rememberCheckedOff(items, `Check item ${index}`, 1000 + index);
+    }
+    expect(items).toHaveLength(CHECKED_OFF_MAX_ITEMS);
+    expect(items[0]!.text).toBe(`Check item ${CHECKED_OFF_MAX_ITEMS + 4}`);
+    expect(items.at(-1)!.text).toBe("Check item 5");
+    expect(rememberCheckedOff(items, "check item 9", 9999)).toHaveLength(CHECKED_OFF_MAX_ITEMS);
+    expect(readCheckedOff(items, null, 1010 + CHECKED_OFF_MAX_AGE_MS)).toHaveLength(
+      CHECKED_OFF_MAX_ITEMS + 5 - 11,
+    );
+  });
+
+  test("a card from before the memory existed still counts", () => {
+    const { card } = postCard({ summary: "s", looseEnds: [git, "Sign the CLA"] }, [], 1);
+    const done = applyCardAction(card, "l0", { kind: "done" })!.card;
+    expect(readCheckedOff(undefined, done, 2)).toEqual([{ text: git, at: 1, told: false }]);
+    expect(readCheckedOff([], done, 2)).toEqual([]);
+  });
+
+  test("forgetting drops every wording of the instruction and nothing else", () => {
+    const items = [git, long, "Open Seven and click Update for node"].map((text) => ({
+      text,
+      at: 1,
+      told: true,
+    }));
+    expect(forgetCheckedOff(items, "Update for git").map((item) => item.text)).toEqual([
+      "Open Seven and click Update for node",
+    ]);
+  });
+
+  test("a relisted item is open and listed once; questions and steps are never matched", () => {
+    const checked = [{ text: git, at: 1, told: true }];
+    const posted = postCard(
+      {
+        summary: "s",
+        questions: [{ question: git }],
+        nextSteps: [git],
+        looseEnds: [long],
+        relistLooseEnds: [git],
+      },
+      checked,
+      2,
+    );
+    expect(posted.card.items.map(({ id, state }) => [id, state])).toEqual([
+      ["q0", "open"],
+      ["n0", "open"],
+      ["l0", "open"],
+    ]);
+    expect(posted.checkedOff).toEqual([]);
+    const kept = postCard({ summary: "s", nextSteps: [git] }, checked, 2);
+    expect(kept.matches).toEqual([]);
+    expect(openItemCount(kept.card)).toBe(1);
   });
 });
 

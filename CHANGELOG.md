@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A loose end you checked off stays off when the agent posts it again, reworded
+  or not, for 30 days. The reply to `post_decision_card` tells the agent what
+  you checked off and which new items matched. An agent can list one again on
+  purpose with `relistLooseEnds`, and unchecking an item forgets it.
 - The Decisions list ends with a **Snoozed** count: how many threads are parked
   and when the next one wakes, alongside the decisions rather than among them.
   A snoozed family counts once. `bb decisions snooze` reports the same tally.
