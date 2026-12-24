@@ -1,14 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   applyCardAction,
-  CHECKED_OFF_MAX_AGE_MS,
-  CHECKED_OFF_MAX_ITEMS,
-  forgetCheckedOff,
-  isCheckedOff,
-  postCard,
-  readCheckedOff,
-  rememberCheckedOff,
-  type CheckedOffItem,
   backlogEstimate,
   decisionCardInputSchema,
   imageTypeOf,
@@ -26,6 +18,24 @@ import {
   saysNothingForUser,
   workerConcurrency,
 } from "../lib/decisions";
+import {
+  confirmedItems,
+  findRepeats,
+  FINISHED_MAX_AGE_MS,
+  FINISHED_MAX_ITEMS,
+  forgetFinished,
+  isUnchangedRepost,
+  markTold,
+  newlyCheckedOff,
+  readFinished,
+  REJECTED_MAX_AGE_MS,
+  rejectedCard,
+  rememberFinished,
+  REPEAT_THRESHOLD,
+  similarity,
+  withRelisted,
+  type FinishedItem,
+} from "../lib/finished-items";
 import { parseQuestions } from "../decisions-server";
 import { cleanStatusLine, statusPrompt } from "../lib/status-labeler";
 import {
@@ -92,103 +102,201 @@ describe("decision cards", () => {
   });
 });
 
-describe("checked-off loose ends", () => {
+describe("finished items", () => {
   const git = "Open Seven and click Update for git";
   const long = `${git} (security fix for CVE-2026-1234, still pending on this Mac)`;
+  const node = "Open Seven and click Update for node";
+  const card = (input: Partial<Parameters<typeof cardFromInput>[0]>, at = 1) =>
+    cardFromInput({ summary: "s", ...input }, at);
+  /** The memory after the user finished the first item of a card. */
+  const finish = (
+    input: Partial<Parameters<typeof cardFromInput>[0]>,
+    action: Parameters<typeof applyCardAction>[2],
+    at = 1,
+  ): FinishedItem[] => {
+    const posted = card(input);
+    const id = posted.items[0]!.id;
+    const next = applyCardAction(posted, id, action)!.card;
+    return rememberFinished([], next.items[0]!, at);
+  };
 
   test.each([
     [git, "open seven and click “Update” for git."],
     [git, long],
     [long, git],
     [git, "In Seven, click Update for git"],
-    [git, "Click Update for git in Seven"],
     [git, "For git, click Update in the Seven app"],
     [git, "Update for git"],
-    [git, `${git} — it closes CVE-2026-1234`],
-    [git, `${git}, because it closes CVE-2026-1234`],
-    [long, `${git} (closes CVE-2026-1234)`],
+    [git, "Update for git (security fix for CVE-2026-1234)"],
+    [git, "Install the git security update in Seven"],
+    [git, `${git} — it closes CVE-2026-1234, which lets a hostile repository run commands on it`],
+    [`${git} (closes CVE-2026-1234)`, `${git}. The fix has been out since Monday, and 2.54 has it`],
     ["Merge PR #12", "Merge PR 12 (all checks are green)"],
-  ])("%p covers %p", (checked, posted) => {
-    expect(isCheckedOff(checked, posted)).toBe(true);
+    ["Try the dark theme on a real phone", "Check on your phone that the dark theme works"],
+    // Different work that reads alike: the agent decides.
+    [git, node],
+    ["Turn the flag off", "Turn the flag on"],
+  ])("%p may repeat %p", (finished, posted) => {
+    expect(similarity(finished, posted)).toBeGreaterThanOrEqual(REPEAT_THRESHOLD);
+    expect(similarity(posted, finished)).toBe(similarity(finished, posted));
   });
 
   test.each([
-    [git, "Open Seven and click Update for node"],
-    ["Update for git", "Update for node"],
-    ["Update for git", "Update for git LFS"],
-    [git, "Open Xcode and click Update for git"],
-    [git, `${git}, then restart the Mac`],
-    [git, `${git} (again: a new version came out)`],
-    [`${git} (security fix for CVE-2026-1234)`, `${git} (security fix for CVE-2026-9999)`],
+    [git, "Approve the deploy"],
+    [git, "Update the Notes app to 4.2 on your computers"],
     ["Merge PR #12", "Merge PR #13"],
-    ["Merge the PR", "Merge the PR (#13 is green now)"],
-    ["Approve the deploy (staging)", "Approve the deploy (production)"],
-    ["Approve the deploy", "Approve the deploy (production)"],
-    ["Approve the deploy (homescoop to staging)", "Approve the deploy (homescoop to production)"],
-    ["Test sync on iPhone", "Test sync on iPhone and Android"],
-    ["Test login", "Test login in Safari"],
-    ["Turn the flag off", "Turn the flag on"],
-    ["Cancel the production deploy", "Production deploy"],
-    ["Move data from A to B", "Move data from B to A"],
-    ["Merge alpha and close beta", "Merge beta and close alpha"],
-  ])("%p does not cover %p", (checked, posted) => {
-    expect(isCheckedOff(checked, posted)).toBe(false);
+    ["Merge #12 (faster startup)", "Merge #15 (faster startup, part two)"],
+    ["Sign the CLA", "Test login in Safari"],
+    ["…", "!"],
+  ])("%p is not %p", (finished, posted) => {
+    expect(similarity(finished, posted)).toBeLessThan(REPEAT_THRESHOLD);
   });
 
-  test("memory is newest first, one entry per wording, and bounded in age and count", () => {
-    let items: CheckedOffItem[] = [];
-    for (let index = 0; index < CHECKED_OFF_MAX_ITEMS + 5; index++) {
-      items = rememberCheckedOff(items, `Check item ${index}`, 1000 + index);
-    }
-    expect(items).toHaveLength(CHECKED_OFF_MAX_ITEMS);
-    expect(items[0]!.text).toBe(`Check item ${CHECKED_OFF_MAX_ITEMS + 4}`);
-    expect(items.at(-1)!.text).toBe("Check item 5");
-    expect(rememberCheckedOff(items, "check item 9", 9999)).toHaveLength(CHECKED_OFF_MAX_ITEMS);
-    expect(readCheckedOff(items, null, 1010 + CHECKED_OFF_MAX_AGE_MS)).toHaveLength(
-      CHECKED_OFF_MAX_ITEMS + 5 - 11,
-    );
+  test("only the same words score 1", () => {
+    expect(similarity(git, `“${git}”!`)).toBe(1);
+    expect(similarity("Nightly job: keep it?", "Nightly job: move it to noon?")).toBeLessThan(1);
   });
 
-  test("a card from before the memory existed still counts", () => {
-    const { card } = postCard({ summary: "s", looseEnds: [git, "Sign the CLA"] }, [], 1);
-    const done = applyCardAction(card, "l0", { kind: "done" })!.card;
-    expect(readCheckedOff(undefined, done, 2)).toEqual([{ text: git, at: 1, told: false }]);
-    expect(readCheckedOff([], done, 2)).toEqual([]);
-  });
-
-  test("forgetting drops every wording of the instruction and nothing else", () => {
-    const items = [git, long, "Open Seven and click Update for node"].map((text) => ({
-      text,
-      at: 1,
+  test("the memory records every way to finish an item, and the answer in short", () => {
+    const answer = "x".repeat(500);
+    expect(finish({ looseEnds: [git] }, { kind: "done" })).toEqual([
+      { kind: "loose", text: git, state: "done", at: 1, told: false },
+    ]);
+    expect(finish({ nextSteps: [git] }, { kind: "run" })[0]).toMatchObject({
+      kind: "next",
+      state: "sent",
       told: true,
-    }));
-    expect(forgetCheckedOff(items, "Update for git").map((item) => item.text)).toEqual([
-      "Open Seven and click Update for node",
+    });
+    expect(finish({ looseEnds: [git] }, { kind: "handBack" })[0]).toMatchObject({
+      kind: "loose",
+      state: "handedBack",
+    });
+    const [answered] = finish({ questions: [{ question: "Ship?" }] }, { kind: "answer", answer });
+    expect(answered).toMatchObject({ kind: "question", state: "answered" });
+    expect(answered!.answer!.length).toBeLessThanOrEqual(120);
+  });
+
+  test("the memory is newest first, one entry per wording, and bounded", () => {
+    const done = (text: string) => ({
+      ...card({ looseEnds: [text] }).items[0]!,
+      state: "done" as const,
+    });
+    let items: FinishedItem[] = [];
+    for (let index = 0; index < FINISHED_MAX_ITEMS + 5; index++) {
+      items = rememberFinished(items, done(`Check item ${index}`), 1000 + index);
+    }
+    expect(items).toHaveLength(FINISHED_MAX_ITEMS);
+    expect(items[0]!.text).toBe(`Check item ${FINISHED_MAX_ITEMS + 4}`);
+    expect(items.at(-1)!.text).toBe("Check item 5");
+    expect(rememberFinished(items, done("check item 9"), 9999)).toHaveLength(FINISHED_MAX_ITEMS);
+    const later = 1010 + FINISHED_MAX_AGE_MS;
+    expect(readFinished({ finishedItems: items }, null, later)).toHaveLength(
+      FINISHED_MAX_ITEMS + 5 - 11,
+    );
+    expect(rememberFinished([], done("y".repeat(5000)), 1)[0]!.text.length).toBe(300);
+    // An open item is not finished.
+    expect(rememberFinished([], card({ looseEnds: [git] }).items[0]!, 1)).toEqual([]);
+  });
+
+  test("a thread without the memory starts from the older one and from its card", () => {
+    const old = card({ looseEnds: [git, "Sign the CLA"], nextSteps: ["Run the release"] }, 5);
+    const done = applyCardAction(old, "l0", { kind: "done" })!.card;
+    const ran = applyCardAction(done, "n0", { kind: "run" })!.card;
+    const states = (metadata: Record<string, unknown>) =>
+      readFinished(metadata, ran, 10).map(({ text, state, at }) => [text, state, at]);
+    expect(states({})).toEqual([
+      ["Run the release", "sent", 5],
+      [git, "done", 5],
+    ]);
+    expect(states({ checkedOffLooseEnds: [{ text: git, at: 3, told: true }] })).toEqual([
+      ["Run the release", "sent", 5],
+      [git, "done", 3],
+    ]);
+    expect(states({ finishedItems: [] })).toEqual([]);
+  });
+
+  test("forgetting drops the reopened wording and nothing else", () => {
+    const items = [git, node].flatMap((end) => finish({ looseEnds: [end] }, { kind: "done" }));
+    expect(forgetFinished(items, `${git}.`).map((item) => item.text)).toEqual([node]);
+  });
+
+  test("the closest finished item is named, and unrelated items are left alone", () => {
+    const finished = [node, git].flatMap((end) => finish({ looseEnds: [end] }, { kind: "done" }));
+    const repeats = findRepeats(card({ looseEnds: ["Sign the CLA", long] }), null, finished, []);
+    expect(repeats.map(({ posted, finished: match }) => [posted.text, match.text])).toEqual([
+      [long, git],
     ]);
   });
 
-  test("a relisted item is open and listed once; questions and steps are never matched", () => {
-    const checked = [{ text: git, at: 1, told: true }];
-    const posted = postCard(
-      {
-        summary: "s",
-        questions: [{ question: git }],
-        nextSteps: [git],
-        looseEnds: [long],
-        relistLooseEnds: [git],
-      },
-      checked,
-      2,
-    );
-    expect(posted.card.items.map(({ id, state }) => [id, state])).toEqual([
-      ["q0", "open"],
-      ["n0", "open"],
-      ["l0", "open"],
-    ]);
-    expect(posted.checkedOff).toEqual([]);
-    const kept = postCard({ summary: "s", nextSteps: [git] }, checked, 2);
-    expect(kept.matches).toEqual([]);
-    expect(openItemCount(kept.card)).toBe(1);
+  test("across lists only the same words are a repeat", () => {
+    const finished = finish({ looseEnds: [git] }, { kind: "handBack" });
+    const count = (input: Parameters<typeof card>[0]) =>
+      findRepeats(card(input), null, finished, []).length;
+    expect(count({ nextSteps: [git] })).toBe(1);
+    expect(count({ nextSteps: [long] })).toBe(0);
+    expect(count({ looseEnds: [long] })).toBe(1);
+  });
+
+  test("an item that is still open is not a repeat, reworded or not", () => {
+    const finished = finish({ looseEnds: [git] }, { kind: "done" });
+    const count = (posted: string, open: string) =>
+      findRepeats(card({ looseEnds: [posted] }), card({ looseEnds: [open] }), finished, []).length;
+    expect(count(node, node)).toBe(0);
+    expect(count("In Seven, click Update for node", node)).toBe(0);
+    // Closer to the finished item than to the open one.
+    expect(count("In Seven, click Update for git", node)).toBe(1);
+    expect(count(git, node)).toBe(1);
+  });
+
+  test("an item the user finished on the current card is a repeat", () => {
+    const current = card({ questions: [{ question: "Ship the beta?" }], looseEnds: [git] });
+    const next = applyCardAction(current, "q0", { kind: "answer", answer: "Yes" })!.card;
+    const finished = rememberFinished([], next.items[0]!, 2);
+    const same = card({ questions: [{ question: "Ship the beta?" }], looseEnds: [git] });
+    expect(findRepeats(same, next, finished, []).map(({ posted }) => posted.id)).toEqual(["q0"]);
+  });
+
+  test("relisted items are open, listed once, and confirmed like notRepeats", () => {
+    const input = {
+      summary: "s",
+      looseEnds: [git],
+      relistLooseEnds: [`${git}.`, "Sign the CLA"],
+      notRepeats: [node],
+    };
+    expect(withRelisted(input).looseEnds).toEqual([git, "Sign the CLA"]);
+    expect(confirmedItems(input)).toEqual([node, `${git}.`, "Sign the CLA"]);
+    const finished = finish({ looseEnds: [git] }, { kind: "done" });
+    const posted = cardFromInput(withRelisted(input), 2);
+    expect(findRepeats(posted, null, finished, confirmedItems(input))).toEqual([]);
+    expect(findRepeats(posted, null, finished, [])).toHaveLength(1);
+  });
+
+  test("an unchanged repost passes for an hour; a changed card is checked again", () => {
+    const finished = finish({ looseEnds: [git] }, { kind: "done" });
+    const input = { questions: [{ question: "Ship the beta?" }], looseEnds: [long] };
+    const posted = card(input);
+    const repeats = findRepeats(posted, null, finished, []);
+    const rejected = JSON.parse(JSON.stringify(rejectedCard(posted, repeats, 10)));
+    const passes = (next: typeof input, at = 11, found = repeats) =>
+      isUnchangedRepost(rejected, card(next), found, at);
+    expect(passes(input)).toBe(true);
+    expect(passes(input, 10 + REJECTED_MAX_AGE_MS)).toBe(false);
+    expect(passes({ ...input, looseEnds: [git] })).toBe(false);
+    expect(passes({ ...input, looseEnds: [long, "Sign the CLA"] })).toBe(false);
+    expect(passes({ ...input, questions: [{ question: "Ship the release?" }] })).toBe(false);
+    expect(isUnchangedRepost(undefined, posted, repeats, 11)).toBe(false);
+    // The user answered the question after the rejection, which did not name it.
+    const answered = applyCardAction(posted, "q0", { kind: "answer", answer: "Yes" })!.card;
+    const more = rememberFinished(finished, answered.items[0]!, 11);
+    expect(passes(input, 12, findRepeats(posted, null, more, []))).toBe(false);
+  });
+
+  test("a check-off is news until the agent is told or lists it again on purpose", () => {
+    const finished = finish({ looseEnds: [git] }, { kind: "done" });
+    expect(newlyCheckedOff(finished, [])).toEqual([git]);
+    expect(newlyCheckedOff(finished, [long])).toEqual([]);
+    expect(newlyCheckedOff(markTold(finished, finished), [])).toEqual([]);
+    expect(newlyCheckedOff(finish({ nextSteps: [git] }, { kind: "run" }), [])).toEqual([]);
   });
 });
 
