@@ -187,6 +187,7 @@ export type CardAction =
   | { kind: "answer"; answer: string }
   | { kind: "run" }
   | { kind: "handBack" }
+  | { kind: "notNow" }
   | { kind: "done" }
   | { kind: "reopen" };
 
@@ -218,6 +219,11 @@ export function applyCardAction(
       if (item.kind === "question") return null;
       next = { ...item, state: "handedBack" };
       message = `Please take care of this: ${item.text}`;
+      break;
+    case "notNow":
+      if (item.kind !== "next") return null;
+      next = { ...item, state: "handedBack" };
+      message = `Not now, leave this until I ask for it: ${item.text}`;
       break;
     case "done":
       if (item.kind !== "loose") return null;

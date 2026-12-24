@@ -1,0 +1,711 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import plugin from "../server.ts";
+import { DECISION_TAGS, type Queue } from "../lib/decisions-contract.ts";
+import { cardFromInput, DECISION_CARD_KEY } from "../lib/decisions.ts";
+import { ALREADY_ANSWERED, ALREADY_OUT } from "../lib/held-answers.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const HOLD = 0.15;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const afterHold = () => pause(HOLD * 1000 + 100);
+
+type Outcome = { ok: boolean; reason?: string; answerId?: string; sendsAt?: number };
+type Pending = {
+  id: string;
+  status: string;
+  createdAt: number;
+  payload: unknown;
+  origin?: unknown;
+};
+
+const question = (id: string, createdAt: number, shortLabel = "First bed"): Pending => ({
+  id,
+  status: "pending",
+  createdAt,
+  origin: { kind: "plugin", pluginId: "ask-user-question", rendererId: "ask-user-question" },
+  payload: {
+    kind: "plugin",
+    title: "Question",
+    data: {
+      questions: [
+        {
+          id: "q0",
+          prompt: "Which bed do we dig first?",
+          shortLabel,
+          multiSelect: false,
+          allowFreeText: true,
+          options: [
+            { value: "roses", label: "Roses (Recommended)" },
+            { value: "herbs", label: "Herbs" },
+          ],
+        },
+      ],
+    },
+  },
+});
+const approval = (id: string, createdAt: number, subject: unknown): Pending => ({
+  id,
+  status: "pending",
+  createdAt,
+  payload: {
+    kind: "approval",
+    subject,
+    reason: null,
+    availableDecisions: ["allow_once", "allow_for_session", "deny"],
+  },
+});
+
+async function load({ automations }: { automations?: () => unknown } = {}) {
+  const now = Date.now();
+  const threads = new Map<string, ReturnType<typeof makeThreadResponse>>();
+  const interactions = new Map<string, Pending[]>();
+  const metadata = new Map<string, Record<string, unknown>>();
+  const outputs = new Map<string, string>();
+  const calls: Array<{ do: string; [key: string]: unknown }> = [];
+  const gate = { open: Promise.resolve() };
+  const add = (id: string, extra: Record<string, unknown> = {}) => {
+    const thread = makeThreadResponse({
+      id,
+      projectId: "proj_garden",
+      title: `Title of ${id}`,
+      parentThreadId: null,
+      status: "idle",
+      createdAt: now - 5 * HOUR,
+      latestAttentionAt: now - 2 * HOUR,
+      statusChangedAt: now - 2 * HOUR,
+      updatedAt: now - 2 * HOUR,
+      ...extra,
+    } as never);
+    threads.set(id, thread);
+    return thread;
+  };
+  const ask = (threadId: string, ...pending: Pending[]) => {
+    interactions.set(threadId, pending);
+    Object.assign(threads.get(threadId)!, { hasPendingInteraction: pending.length > 0 });
+  };
+  const settle = async (name: string, args: { threadId: string; interactionId: string }) => {
+    calls.push({ do: name, ...args });
+    await gate.open;
+    const open = interactions.get(args.threadId) ?? [];
+    if (!open.some(({ id }) => id === args.interactionId)) throw new Error("409: not pending");
+    ask(args.threadId, ...open.filter(({ id }) => id !== args.interactionId));
+    return {} as never;
+  };
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "decisions",
+    settings: { agentDecisionCards: true },
+    agentSkillIds: ["configure-gtd-naming"],
+    sdk: {
+      subscribe: () => () => {},
+      plugins: {
+        list: async () =>
+          ({
+            plugins: automations ? [{ id: "automations", enabled: true, status: "running" }] : [],
+          }) as never,
+        callRpc: async () => {
+          if (!automations) throw new Error("no such plugin");
+          return automations() as never;
+        },
+      },
+      projects: {
+        list: async () =>
+          [
+            { id: "proj_garden", name: "Garden", kind: "standard", gitRemoteUrl: null },
+            { id: "proj_kitchen", name: "Kitchen", kind: "standard", gitRemoteUrl: null },
+          ] as never,
+      },
+      threads: {
+        interactions: {
+          list: async ({ threadId }) => (interactions.get(threadId) ?? []) as never,
+          respond: async (args) => settle("respond", args as never),
+          resolve: async (args) => settle("resolve", args as never),
+          cancel: async (args) => settle("cancel", args as never),
+        },
+        events: {
+          list: async ({ types }) =>
+            (types?.includes("item/started")
+              ? [
+                  { data: { item: { id: "item_1", changes: [] } } },
+                  {
+                    data: { item: { id: "item_1", changes: [{ path: "/beds.md", kind: "add" }] } },
+                  },
+                ]
+              : [{ data: { message: "The model is overloaded" } }]) as never,
+        },
+        get: async ({ threadId }) => threads.get(threadId)!,
+        list: async (args) =>
+          (args.archived ? [] : [...threads.values()])
+            .filter(
+              (thread) =>
+                (!args.threadIds || args.threadIds.includes(thread.id)) &&
+                (!args.parentThreadId || args.parentThreadId === thread.parentThreadId) &&
+                (!args.projectId || args.projectId === thread.projectId),
+            )
+            .slice(args.offset ?? 0),
+        count: async () => ({ total: 0 }),
+        promptHistory: async () => [],
+        output: async ({ threadId }) => ({ output: outputs.get(threadId) ?? "All done." }),
+        send: async ({ threadId, input }) => {
+          calls.push({ do: "send", threadId, text: (input[0] as { text: string }).text });
+          return {} as never;
+        },
+        retry: async ({ threadId }) => {
+          calls.push({ do: "retry", threadId });
+          return {} as never;
+        },
+        markRead: async ({ threadId }) => threads.get(threadId)! as never,
+        experimental_listPluginMetadata: async ({ threadIds }) => ({
+          threads: threadIds.map((threadId) => ({
+            threadId,
+            metadata: (metadata.get(threadId) ?? {}) as never,
+          })),
+        }),
+        updatePluginMetadata: async ({ threadId, set, remove }) => {
+          const next = { ...metadata.get(threadId), ...set };
+          for (const key of remove ?? []) delete next[key];
+          metadata.set(threadId, next);
+          return { metadata: next } as never;
+        },
+      },
+    },
+  });
+  await plugin(bb);
+  const app = {
+    now,
+    calls,
+    gate,
+    outputs,
+    metadata,
+    interactions,
+    add,
+    ask,
+    harness,
+    card: (threadId: string, input: Parameters<typeof cardFromInput>[0], at: number) =>
+      metadata.set(threadId, { [DECISION_CARD_KEY]: cardFromInput(input, at) }),
+    queue: async () => (await app.harness.behavior.callRpc("listQueue", {})) as Queue,
+    answer: async (entryId: string, action: string, extra: Record<string, unknown> = {}) =>
+      (await app.harness.behavior.callRpc("answerQueue", {
+        entryId,
+        action,
+        holdSeconds: HOLD,
+        ...extra,
+      })) as Outcome,
+    undo: async (answerId: string) =>
+      (await app.harness.behavior.callRpc("undoAnswer", { answerId })) as Outcome,
+    restart: async () => {
+      const next = await app.harness.lifecycle.reload(plugin);
+      app.harness = next.harness as typeof harness;
+    },
+    resume: () => {
+      app.harness.behavior.runService("held-answers");
+    },
+    kinds: async () => (await app.queue()).entries.map(({ kind, threadId }) => [kind, threadId]),
+  };
+  return app;
+}
+type App = Awaited<ReturnType<typeof load>>;
+
+const withApp =
+  (run: (app: App) => Promise<void>, options?: Parameters<typeof load>[0]) => async () => {
+    const app = await load(options);
+    try {
+      await run(app);
+    } finally {
+      await app.harness.lifecycle.dispose();
+    }
+  };
+
+const asked = async (app: App) => {
+  app.add("asks");
+  app.ask("asks", question("int_1", app.now - HOUR));
+  const [entry] = (await app.queue()).entries;
+  return entry!;
+};
+
+describe("the queue", () => {
+  it(
+    "lists every kind in one order with its thread, project and coordinator",
+    withApp(async (app) => {
+      app.add("coord");
+      await app.harness.behavior.callRpc("setCoordinator", { threadId: "coord", value: "on" });
+      app.add("stands", { projectId: "proj_kitchen" });
+      app.outputs.set("stands", "The oven heats. I'll add the bread once it is hot.");
+      app.add("broke", { status: "error", parentThreadId: "coord" });
+      app.add("asks", { parentThreadId: "coord" });
+      app.ask(
+        "asks",
+        question("int_q", app.now - 50 * MINUTE),
+        approval("int_a", app.now - 40 * MINUTE, { kind: "command", command: "make test" }),
+        approval("int_p", app.now - 30 * MINUTE, { kind: "plan", plan: "# New beds\n\nDig." }),
+        {
+          id: "int_s",
+          status: "pending",
+          createdAt: app.now - 20 * MINUTE,
+          origin: { kind: "plugin", pluginId: "secrets", rendererId: "secret-request" },
+          payload: { kind: "plugin", title: "Secret", data: { purpose: "Weather", fields: [] } },
+        },
+      );
+      app.add("cards", { projectId: "proj_kitchen" });
+      app.card(
+        "cards",
+        { summary: "s", nextSteps: ["Order seeds"], looseEnds: ["Return the spade"] },
+        app.now - HOUR,
+      );
+      app.add("hidden", { visibility: "hidden", status: "error" });
+      const queue = await app.queue();
+      assert.deepEqual(
+        queue.entries.map(({ kind, threadId }) => [kind, threadId]),
+        [
+          ["failed", "broke"],
+          ["stuck", "stands"],
+          ["question", "asks"],
+          ["approval", "asks"],
+          ["plan", "asks"],
+          ["secret", "asks"],
+          ["ready", "cards"],
+          ["loose", "cards"],
+        ],
+      );
+      const [failed, stuck, first] = queue.entries;
+      assert.equal(failed!.detail, "The model is overloaded");
+      assert.equal(stuck!.text, "I'll add the bread once it is hot.");
+      assert.equal(first!.projectName, "Garden");
+      assert.equal(first!.short, "First bed");
+      assert.equal(first!.recommended, "roses");
+      assert.deepEqual(first!.coordinator, { threadId: "coord", title: "Title of coord" });
+      assert.equal(stuck!.coordinator, null);
+      assert.deepEqual(queue.coordinators, { total: 1, working: 0 });
+      assert.equal(queue.pulls, null);
+      assert.equal(queue.mergedLastHour, null);
+    }),
+  );
+
+  it(
+    "counts the workers left idle with work below the thread that asks",
+    withApp(async (app) => {
+      app.add("lead");
+      app.ask("lead", question("int_1", app.now));
+      app.add("other");
+      app.ask("other", question("int_2", app.now - HOUR));
+      app.add("held-up", { parentThreadId: "lead" });
+      app.outputs.set("held-up", "The draft is ready. Which colour do you want?");
+      app.add("deeper", { parentThreadId: "held-up" });
+      app.outputs.set("deeper", "I'll go on once the draft is agreed.");
+      app.add("finished", { parentThreadId: "lead" });
+      app.add("busy", { parentThreadId: "lead", status: "active" });
+      app.outputs.set("busy", "I'll go on once the draft is agreed.");
+      const { entries } = await app.queue();
+      assert.deepEqual(
+        entries.map(({ threadId, waiting }) => [threadId, waiting]),
+        [
+          ["lead", 2],
+          ["other", 0],
+        ],
+      );
+    }),
+  );
+});
+
+describe("answers", () => {
+  it(
+    "holds an answer, shows it to every device and then sends it once",
+    withApp(async (app) => {
+      const entry = await asked(app);
+      const before = app.harness.inspection.experimental_rpcInvalidations.length;
+      const held = await app.answer(entry.id, "answer", { values: ["herbs"] });
+      assert.equal(held.ok, true);
+      const during = await app.queue();
+      assert.deepEqual(during.entries, []);
+      assert.deepEqual(during.held, [
+        {
+          answerId: held.answerId,
+          entryId: entry.id,
+          threadId: "asks",
+          label: "Herbs",
+          sendsAt: held.sendsAt,
+        },
+      ]);
+      assert.deepEqual(app.calls, []);
+      await afterHold();
+      assert.equal(app.calls.length, 1);
+      assert.deepEqual(app.calls[0], {
+        do: "respond",
+        threadId: "asks",
+        interactionId: "int_1",
+        value: { answers: { q0: { selected: ["herbs"] } } },
+      });
+      assert.deepEqual((await app.queue()).held, []);
+      const told = JSON.stringify(
+        app.harness.inspection.experimental_rpcInvalidations.slice(before),
+      );
+      assert.ok(told.includes(`"${DECISION_TAGS.queue}"`));
+    }),
+  );
+
+  it(
+    "takes a held answer back, and the entry returns",
+    withApp(async (app) => {
+      const entry = await asked(app);
+      const held = await app.answer(entry.id, "answer", { text: "The herbs" });
+      assert.deepEqual(await app.undo(held.answerId!), { ok: true });
+      await afterHold();
+      assert.deepEqual(app.calls, []);
+      assert.deepEqual(
+        (await app.queue()).entries.map(({ id }) => id),
+        [entry.id],
+      );
+      assert.equal((await app.answer(entry.id, "answer", { values: ["roses"] })).ok, true);
+    }),
+  );
+
+  it(
+    "says that it is too late to undo once the answer is going out",
+    withApp(async (app) => {
+      const entry = await asked(app);
+      let open = () => {};
+      app.gate.open = new Promise((resolve) => (open = resolve));
+      const held = await app.answer(entry.id, "answer", { values: ["herbs"] });
+      await afterHold();
+      assert.equal(app.calls.length, 1);
+      assert.deepEqual(await app.undo(held.answerId!), { ok: false, reason: ALREADY_OUT });
+      open();
+      await pause(20);
+      assert.equal(app.calls.length, 1);
+      assert.deepEqual(await app.undo(held.answerId!), { ok: false, reason: ALREADY_OUT });
+    }),
+  );
+
+  it(
+    "sends or takes back, never both, when undo arrives as the hold ends",
+    withApp(async (app) => {
+      app.add("asks");
+      for (let round = 0; round < 8; round++) {
+        app.ask("asks", question(`int_${round}`, app.now));
+        app.calls.length = 0;
+        const [entry] = (await app.queue()).entries;
+        const held = await app.answer(entry!.id, "answer", {
+          values: ["herbs"],
+          holdSeconds: 0.03,
+        });
+        await pause(26 + round);
+        const undone = await app.undo(held.answerId!);
+        await pause(60);
+        assert.equal(app.calls.length, undone.ok ? 0 : 1);
+      }
+    }),
+  );
+
+  it(
+    "lets the first of two devices win",
+    withApp(async (app) => {
+      const entry = await asked(app);
+      const [first, second] = await Promise.all([
+        app.answer(entry.id, "answer", { values: ["herbs"] }),
+        app.answer(entry.id, "answer", { values: ["roses"] }),
+      ]);
+      assert.deepEqual([first, second].map(({ ok }) => ok).sort(), [false, true]);
+      const lost = first.ok ? second : first;
+      assert.equal(lost.reason, ALREADY_ANSWERED);
+      await afterHold();
+      assert.equal(app.calls.length, 1);
+    }),
+  );
+
+  it(
+    "drops an answer when the question was answered elsewhere during the hold",
+    withApp(async (app) => {
+      const entry = await asked(app);
+      assert.equal((await app.answer(entry.id, "answer", { values: ["herbs"] })).ok, true);
+      app.ask("asks");
+      await afterHold();
+      assert.deepEqual(app.calls, []);
+      const queue = await app.queue();
+      assert.deepEqual([queue.held, queue.entries], [[], []]);
+      const late = await app.answer(entry.id, "answer", { values: ["herbs"] });
+      assert.equal(late.ok, false);
+      assert.ok(late.reason);
+    }),
+  );
+
+  it(
+    "sends at once with no hold and reports what went wrong",
+    withApp(async (app) => {
+      const entry = await asked(app);
+      const wrong = await app.answer(entry.id, "answer", { values: ["tulips"], holdSeconds: 0 });
+      assert.equal(wrong.ok, false);
+      const sent = await app.answer(entry.id, "answer", { values: ["roses"], holdSeconds: 0 });
+      assert.equal(sent.ok, true);
+      assert.equal(app.calls.length, 1);
+    }),
+  );
+
+  it(
+    "sends an answer held across a restart exactly once",
+    withApp(async (app) => {
+      const entry = await asked(app);
+      const held = await app.answer(entry.id, "answer", { values: ["herbs"] });
+      await app.restart();
+      assert.deepEqual(
+        (await app.queue()).held.map(({ answerId }) => answerId),
+        [held.answerId],
+      );
+      await afterHold();
+      assert.deepEqual(app.calls, []);
+      app.resume();
+      await pause(60);
+      assert.equal(app.calls.length, 1);
+      assert.deepEqual((await app.queue()).held, []);
+    }),
+  );
+
+  it(
+    "never sends an answer twice that was going out when the plugin stopped",
+    withApp(async (app) => {
+      const entry = await asked(app);
+      let open = () => {};
+      app.gate.open = new Promise((resolve) => (open = resolve));
+      await app.answer(entry.id, "answer", { values: ["herbs"] });
+      await afterHold();
+      assert.equal(app.calls.length, 1);
+      await app.restart();
+      app.resume();
+      await pause(60);
+      assert.equal(app.calls.length, 1);
+      const queue = await app.queue();
+      assert.deepEqual(queue.held, []);
+      assert.equal(queue.entries.length, 1);
+      open();
+      await pause(20);
+      assert.equal(app.calls.length, 1);
+      assert.deepEqual((await app.queue()).entries, []);
+    }),
+  );
+
+  it(
+    "can still be taken back after a restart",
+    withApp(async (app) => {
+      const entry = await asked(app);
+      const held = await app.answer(entry.id, "answer", { values: ["herbs"] });
+      await app.restart();
+      app.resume();
+      assert.equal((await app.undo(held.answerId!)).ok, true);
+      await afterHold();
+      assert.deepEqual(app.calls, []);
+    }),
+  );
+
+  it(
+    "allows a command, starts a plan and sends a plan back with a wish",
+    withApp(async (app) => {
+      app.add("asks");
+      const once = async (subject: unknown, action: string, extra = {}) => {
+        app.calls.length = 0;
+        app.ask("asks", approval("int_1", app.now, subject));
+        const [entry] = (await app.queue()).entries;
+        const outcome = await app.answer(entry!.id, action, { holdSeconds: 0, ...extra });
+        assert.equal(outcome.ok, true, outcome.reason);
+        return app.calls.map(({ do: call, resolution, text }) => [call, resolution ?? text]);
+      };
+      app.ask("asks", approval("int_1", app.now, { kind: "file_change", itemId: "item_1" }));
+      assert.equal((await app.queue()).entries[0]!.detail, "Create /beds.md");
+      const plan = { kind: "plan", plan: "# New beds" };
+      const allowed = { decision: "allow_once", grantedPermissions: null };
+      assert.deepEqual(await once({ kind: "command", command: "make test" }, "allow"), [
+        ["resolve", allowed],
+      ]);
+      assert.deepEqual(await once(plan, "run"), [["resolve", allowed]]);
+      assert.deepEqual(await once(plan, "deny", { text: "Roses first" }), [
+        ["resolve", { decision: "deny" }],
+        ["send", "Roses first"],
+      ]);
+    }),
+  );
+
+  it(
+    "keeps both answers when two items of one card go out together",
+    withApp(async (app) => {
+      app.add("cards");
+      app.card(
+        "cards",
+        { summary: "s", questions: [{ question: "Which bed?" }], nextSteps: ["Order seeds"] },
+        app.now,
+      );
+      const [which, order] = (await app.queue()).entries;
+      await Promise.all([
+        app.answer(which!.id, "answer", { text: "Herbs" }),
+        app.answer(order!.id, "handBack"),
+      ]);
+      await afterHold();
+      assert.deepEqual((await app.queue()).entries, []);
+      const texts = app.calls.map(({ text }) => String(text));
+      assert.equal(texts.length, 2);
+      assert.ok(texts.some((text) => text.includes("Herbs")));
+      assert.ok(texts.includes("Not now, leave this until I ask for it: Order seeds"));
+      const card = app.metadata.get("cards")![DECISION_CARD_KEY] as {
+        items: Array<{ state: string }>;
+      };
+      assert.deepEqual(
+        card.items.map(({ state }) => state),
+        ["answered", "handedBack"],
+      );
+    }),
+  );
+
+  it(
+    "retries, leaves or asks a failed thread",
+    withApp(async (app) => {
+      app.add("broke", { status: "error" });
+      const [entry] = (await app.queue()).entries;
+      const now = { holdSeconds: 0 };
+      assert.equal((await app.answer(entry!.id, "ask", { ...now, text: "What broke?" })).ok, true);
+      assert.equal((await app.answer(entry!.id, "retry", now)).ok, true);
+      assert.deepEqual(
+        app.calls.map((call) => call.do),
+        ["send", "retry"],
+      );
+      assert.equal((await app.answer(entry!.id, "done", now)).ok, true);
+      assert.deepEqual((await app.queue()).entries, []);
+    }),
+  );
+});
+
+describe("the stuck rule in the queue", () => {
+  const PROMISE = "I'll go on once the build is through.";
+  const automation = (targetThreadId: string, nextRunAt: number) => ({
+    automations: [
+      {
+        automation: {
+          enabled: true,
+          nextRunAt,
+          lastRunAt: null,
+          createdByThreadId: null,
+          execution: { targetThreadId },
+        },
+      },
+      { problem: "unreadable" },
+    ],
+  });
+
+  it(
+    "leaves out threads that work, ask, sleep, are young or are finished",
+    withApp(async (app) => {
+      for (const id of ["stands", "asks", "cards", "queued", "sleeps", "young", "works"]) {
+        app.add(id);
+        app.outputs.set(id, PROMISE);
+      }
+      app.add("finished");
+      app.ask("asks", question("int_1", app.now));
+      app.card("cards", { summary: "s", looseEnds: ["Return the spade"] }, app.now);
+      app.add("queued", { queuedWork: "waiting" });
+      app.add("young", { latestAttentionAt: app.now - 29 * MINUTE });
+      app.add("works", {
+        activity: {
+          activeWorkflowCount: 0,
+          activeBackgroundAgentCount: 0,
+          activeBackgroundCommandCount: 1,
+          activePlanModeCount: 0,
+          activeGoalCount: 0,
+        },
+      });
+      await app.harness.behavior.callRpc("snooze", {
+        threadId: "sleeps",
+        snoozedUntil: app.now + HOUR,
+      });
+      const { entries } = await app.queue();
+      assert.deepEqual(
+        entries.filter(({ kind }) => kind === "stuck").map(({ threadId }) => threadId),
+        ["stands"],
+      );
+    }),
+  );
+
+  it(
+    "stays quiet for a thread an automation will wake",
+    withApp(
+      async (app) => {
+        app.add("woken");
+        app.add("stands");
+        app.outputs.set("woken", PROMISE);
+        app.outputs.set("stands", PROMISE);
+        assert.deepEqual(await app.kinds(), [["stuck", "stands"]]);
+      },
+      {
+        automations: () => ({
+          automations: [automation("woken", Date.now() + HOUR).automations[0]],
+        }),
+      },
+    ),
+  );
+
+  it(
+    "says nothing at all when automations can't be read",
+    withApp(
+      async (app) => {
+        app.add("stands");
+        app.outputs.set("stands", PROMISE);
+        assert.deepEqual(await app.kinds(), []);
+      },
+      {
+        automations: () => {
+          throw new Error("busy");
+        },
+      },
+    ),
+  );
+
+  it(
+    "goes on, or leaves it until something happens there again",
+    withApp(async (app) => {
+      app.add("stands");
+      app.outputs.set("stands", PROMISE);
+      const [entry] = (await app.queue()).entries;
+      assert.equal((await app.answer(entry!.id, "continue", { holdSeconds: 0 })).ok, true);
+      assert.equal(app.calls[0]!.do, "send");
+      assert.equal((await app.answer(entry!.id, "done", { holdSeconds: 0 })).ok, true);
+      assert.deepEqual(await app.kinds(), []);
+    }),
+  );
+
+  it(
+    "tells the devices when a thread becomes stuck, and only then",
+    withApp(async (app) => {
+      app.add("stands");
+      app.outputs.set("stands", PROMISE);
+      const told = () => app.harness.inspection.experimental_rpcInvalidations.length;
+      const before = told();
+      await app.harness.behavior.runSchedule("queue-stuck");
+      assert.equal(told(), before + 1);
+      await app.harness.behavior.runSchedule("queue-stuck");
+      assert.equal(told(), before + 1);
+    }),
+  );
+});
+
+describe("bb decisions queue", () => {
+  it(
+    "lists, answers and takes back from the command line",
+    withApp(async (app) => {
+      const cli = (...argv: string[]) => app.harness.behavior.runCli(argv);
+      assert.equal((await cli("queue")).stdout, "Nothing waits for you.\n");
+      const entry = await asked(app);
+      const listed = await cli("queue");
+      assert.match(listed.stdout, /^question · Title of asks · Garden · 1h\n/);
+      assert.match(listed.stdout, /- roses: Roses \(suggested\)/);
+      assert.ok(listed.stdout.includes(entry.id));
+      assert.equal(JSON.parse((await cli("queue", "--json")).stdout).entries[0].id, entry.id);
+      const answered = await cli("answer", entry.id, "--value", "herbs");
+      assert.equal(answered.exitCode, 0, answered.stderr);
+      const answerId = answered.stdout.trim().split(" ").at(-1)!;
+      assert.match((await cli("queue")).stdout, /held · “Herbs” goes out in [1-5]s/);
+      assert.equal((await cli("undo", answerId)).stdout, "Taken back.\n");
+      const again = await cli("undo", answerId);
+      assert.equal(again.exitCode, 1);
+      assert.ok(again.stderr.includes(ALREADY_OUT));
+      assert.equal((await cli("answer", entry.id, "--answers", "{")).exitCode, 2);
+      assert.deepEqual(app.calls, []);
+    }),
+  );
+});

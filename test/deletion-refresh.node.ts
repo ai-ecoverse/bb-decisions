@@ -8,7 +8,7 @@ describe("deletion refresh routing", () => {
   for (const { label, archivedAt, snoozed, kinds } of [
     { label: "unarchived", archivedAt: null, snoozed: false, kinds: [] },
     { label: "old archive", archivedAt: 1, snoozed: false, kinds: [] },
-    { label: "snoozed", archivedAt: null, snoozed: true, kinds: ["lifecycle"] },
+    { label: "snoozed", archivedAt: null, snoozed: true, kinds: ["lifecycle", "queue"] },
     // The Settled shelf is the host's own archive view now; a deletion there
     // reaches every window through bb's thread feed, not this plugin's reads.
     { label: "recent archive", archivedAt: Date.now(), snoozed: false, kinds: [] },
@@ -16,7 +16,7 @@ describe("deletion refresh routing", () => {
       label: "recent archive with a snooze row",
       archivedAt: Date.now(),
       snoozed: true,
-      kinds: ["lifecycle"],
+      kinds: ["lifecycle", "queue"],
     },
   ]) {
     it(`refreshes only changed shelves when deleting ${label}`, async () => {
@@ -34,7 +34,7 @@ describe("deletion refresh routing", () => {
           await harness.behavior.emitThreadEvent("thread.deleted", { thread });
           assert.deepEqual(
             harness.inspection.experimental_rpcInvalidations.slice(before),
-            kinds.map((kind) => [kind]),
+            kinds.length === 0 ? [] : [kinds],
           );
           assert.deepEqual(await harness.behavior.callRpc("listLifecycle", {}), {
             rows: [],

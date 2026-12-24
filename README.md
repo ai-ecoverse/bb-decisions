@@ -4,6 +4,7 @@
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
 - **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. A question can carry one image per option, shown as a gallery with a full-size viewer.
+- **One queue for every device.** The same open items in one fixed order, for apps and widgets and on the command line, with answers you can take back for a few seconds. See [The queue](#the-queue).
 - **Coordinator rows.** Long-lived coordinator threads are recognised from how they behave: their age, the worker threads they dispatch, and how many of their turns automations and snooze wakes start. Each row shows open questions (a yellow `? 2`), open, draft and failing PRs, open issues with a drain estimate, a 14-day median time-to-resolution sparkline, and a status line. The hardest projects, by backlog and resolution time, sort to the top; quiet and snoozed ones fold into **More Coordinators**. Make any root thread a coordinator, or take one off, from its row or its thread menu.
 - **An action-oriented sidebar.** Threads grouped by who acts next: Pinned, Coordinators, Next Action, Waiting, Snoozed and Settled, with snooze, settle, PR badges and thread families. The sidebar comes from Scott Sunarto's [GTD Sidebar](https://github.com/smsunarto/bb-plugins/tree/main/plugins/gtd-sidebar); its full reference is in [docs/GTD_SIDEBAR.md](docs/GTD_SIDEBAR.md).
 
@@ -44,7 +45,32 @@ bb decisions coordinator [<thread>] --projects "Alpha,example-org/beta"   # auto
 bb decisions snooze [<thread>] --minutes 90 [--pr <url>]
 bb decisions shelve <thread> --shelf automation
 bb decisions rename [<thread>] --title "<title>"
+bb decisions queue [--json]                       # everything that waits for you
+bb decisions answer <entry> --value <option> [--text "<words>"] [--hold 5]
+bb decisions answer <entry> --action run|done|handBack|retry|continue|ask|allow|allowAlways|deny|decline
+bb decisions undo <answer>                        # while the answer is still held
 ```
+
+## The queue
+
+`listQueue` returns everything that waits for you, sorted on the server, so an app, a widget and a watch show the same thing. Its cache tag is `queue`.
+
+| Order | Kind                                     | What it is                                            | Actions                                                                                             |
+| ----- | ---------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| 1     | `stuck`, `failed`                        | A thread that stands still, or whose last turn failed | `continue` (stuck), `retry` (failed), `ask` with text, `done` to leave it                           |
+| 2     | `question`, `secret`, `approval`, `plan` | An agent waits for an answer                          | `answer`; `allow`, `allowAlways`, `deny`; for a plan also `run`, or text to send it back; `decline` |
+| 3     | `ready`                                  | A next step from a decision card                      | `run`, `ask` with text, `handBack` for "not now"                                                    |
+| 4     | `loose`                                  | Something only you can do                             | `done`, `handBack`                                                                                  |
+
+Within a group, the entry that holds up the most threads comes first, then the oldest. A `secret` entry only says that one is asked for; its value never goes through the queue. An `approval` without options has to be answered in its thread. bb can't pass words along with a refused plan, so the text follows as a message right after; the agent may still ask what to change before it reads it.
+
+**Holding.** `answerQueue` keeps an answer for `holdSeconds` (5 by default, at most 10) and returns its `answerId`; `undoAnswer` takes it back until it goes out. Every device sees it under `held` meanwhile. The first answer to an entry wins. Before sending, the entry is read again: if it was answered elsewhere, the held answer is dropped. Held answers survive a restart of the plugin. One that was just going out when the plugin stopped is not sent again; its entry shows up again if it is still open.
+
+**Stands still.** A thread is `stuck` when its last message says that work is left ("I'll go on once the build is through", "I've snoozed until Monday") and, for 30 minutes, no thread in its family has run, asked you something, or had a snooze, an automation or a queued message to go on with. A message that leaves the next move to you doesn't count, and neither does a turn without a message. The phrases are English. If automations can't be read, nothing is called stuck.
+
+**`waiting`.** The open threads below the one that asks, at any depth, that stand idle with work of their own left (their last message says so), ask nothing themselves and have no snooze, automation or queued message to wait for.
+
+`short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `mergedLastHour` is null for now: GitHub is read once an hour, which is too coarse for it.
 
 ## Settings
 

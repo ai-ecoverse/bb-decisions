@@ -91,8 +91,8 @@ describe("family snooze RPC", () => {
         assert.equal(harness.inspection.sdk.callsTo("threads.update").length, 0);
         // Each write refreshes every window's lifecycle read.
         assert.deepEqual(harness.inspection.experimental_rpcInvalidations, [
-          ["lifecycle"],
-          ["lifecycle"],
+          ["lifecycle", "queue"],
+          ["lifecycle", "queue"],
         ]);
       },
     );

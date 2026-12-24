@@ -41,6 +41,8 @@ import {
   selfSnoozeWake,
   type SelfSnoozeInput,
 } from "./lib/self-snooze.ts";
+import { heldAnswersMigration } from "./lib/held-answers.ts";
+import { DECISION_TAGS } from "./lib/decisions-contract.ts";
 import { instructionFiles } from "./vendor/instructions/src/instructions.ts";
 import { registerDecisions } from "./decisions-server.ts";
 import {
@@ -179,6 +181,7 @@ const forkMigrationOrder = [
   retirePluginSettlesMigration,
   ...RETIRED_PROJECT_MIGRATIONS,
   ...RETIRED_BOT_MIGRATIONS,
+  heldAnswersMigration,
 ];
 const upstreamMigrationOrder = [
   ...baseMigrations,
@@ -186,6 +189,7 @@ const upstreamMigrationOrder = [
   ...forkMigrations,
   ...RETIRED_PROJECT_MIGRATIONS,
   ...RETIRED_BOT_MIGRATIONS,
+  heldAnswersMigration,
 ];
 const currentUpstreamMigrationOrder = [
   ...baseMigrations,
@@ -193,6 +197,7 @@ const currentUpstreamMigrationOrder = [
   ...RETIRED_PROJECT_MIGRATIONS,
   ...forkMigrations,
   ...RETIRED_BOT_MIGRATIONS,
+  heldAnswersMigration,
 ];
 // Upstream then appended the retired Bots tables, so a pure upstream database
 // from after that has them where the fork's own tables would go.
@@ -202,6 +207,7 @@ const upstreamWithBotsMigrationOrder = [
   ...RETIRED_PROJECT_MIGRATIONS,
   ...RETIRED_BOT_MIGRATIONS,
   ...forkMigrations,
+  heldAnswersMigration,
 ];
 
 function migrationHash(statement: string): string {
@@ -466,6 +472,8 @@ export default async function plugin(bb: BbPluginApi) {
         ? null
         : createGhRunner(shutdownForDecisions.signal, decisionsGhPath);
     },
+    database: db,
+    automationIds: () => automationThreads.read(),
     signal: shutdownForDecisions.signal,
   });
   decisions.registerTools(agentText);
@@ -875,7 +883,7 @@ export default async function plugin(bb: BbPluginApi) {
       row.snoozedAt,
       row.archivedThreadIds.length === 0 ? null : JSON.stringify(row.archivedThreadIds),
     );
-    bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+    bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle, DECISION_TAGS.queue]);
   };
 
   const clear = (threadId: string): void => {
@@ -883,7 +891,7 @@ export default async function plugin(bb: BbPluginApi) {
       .prepare(`DELETE FROM thread_lifecycle WHERE thread_id = ?`)
       .run(threadId).changes;
     db.prepare(`DELETE FROM snoozed_pr_watch WHERE thread_id = ?`).run(threadId);
-    if (changes > 0) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+    if (changes > 0) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle, DECISION_TAGS.queue]);
   };
 
   interface BackoffRow {
@@ -935,7 +943,7 @@ export default async function plugin(bb: BbPluginApi) {
     const changes = db
       .prepare(`DELETE FROM thread_snooze_backoff WHERE thread_id = ?`)
       .run(threadId).changes;
-    if (changes > 0) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+    if (changes > 0) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle, DECISION_TAGS.queue]);
   };
 
   const readWatchRow = (threadId: string) =>
@@ -1126,7 +1134,7 @@ export default async function plugin(bb: BbPluginApi) {
     );
     // A changed verdict changes what the snooze buttons promise, so say so.
     if (readWeekdayOnlyProjectIds().sort().join("\u0000") !== weekdayOnlyBefore) {
-      bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+      bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle, DECISION_TAGS.queue]);
     }
   };
 
@@ -1184,7 +1192,7 @@ export default async function plugin(bb: BbPluginApi) {
     db.transaction(() => {
       for (const id of ids) upsert.run(id, snoozedUntil, snoozedAt);
     })();
-    if (invalidate) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+    if (invalidate) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle, DECISION_TAGS.queue]);
   };
 
   const clearFamilySnooze = (
@@ -1199,7 +1207,7 @@ export default async function plugin(bb: BbPluginApi) {
         deleteWatch.run(id);
       }
     })();
-    if (invalidate) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+    if (invalidate) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle, DECISION_TAGS.queue]);
   };
 
   const wakeSnoozedForPullUrl = async (url: string, reason: string) => {
@@ -1373,7 +1381,7 @@ export default async function plugin(bb: BbPluginApi) {
   // Threads shelved on Automation, kept in plugin KV like the folds and
   // written one at a time for the same reason.
   const automationThreads = createAutomationThreadsStore(bb, () => {
-    bb.rpc.experimental_invalidate([GTD_TAGS.automation]);
+    bb.rpc.experimental_invalidate([GTD_TAGS.automation, DECISION_TAGS.queue]);
   });
   let automationWrites: Promise<unknown> = Promise.resolve();
   const setAutomation = (threadId: string, automation: boolean) => {
@@ -1766,7 +1774,7 @@ export default async function plugin(bb: BbPluginApi) {
               kind: "quick",
             });
           }
-          bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+          bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle, DECISION_TAGS.queue]);
           bb.log.info(
             `quick snooze ${threadId} step=${plan.step} days=${plan.ladderDays}` +
               `${plan.shiftedOffWeekend ? " shifted-off-weekend" : ""}${plan.reset ? " reset" : ""}`,
@@ -1943,7 +1951,7 @@ export default async function plugin(bb: BbPluginApi) {
     db.transaction(() => {
       for (const id of ids) restart.run(startsAt, id);
     })();
-    bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+    bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle, DECISION_TAGS.queue]);
   });
 
   const readRateLimitHint = async (): Promise<{
@@ -2093,7 +2101,7 @@ export default async function plugin(bb: BbPluginApi) {
         bb.log.warn(`agent snooze wake ${wake.threadId} failed: ${String(error)}`);
       }
     }
-    if (sent.size > 0) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle]);
+    if (sent.size > 0) bb.rpc.experimental_invalidate([GTD_TAGS.lifecycle, DECISION_TAGS.queue]);
     await updateAgentWakes((current) =>
       current.flatMap((wake) => {
         // A snooze the agent renewed during the sweep is a new wake.
@@ -2208,10 +2216,11 @@ export default async function plugin(bb: BbPluginApi) {
   bb.cli.register(
     defineCli({
       name: "decisions",
-      summary: "Manage Decisions threads: snooze, shelve, rename, coordinators.",
+      summary: "Answer what waits for you; snooze, shelve and rename threads; coordinators.",
       usageErrorExitCode: 2,
       commands: {
         rename: renameCommand,
+        ...decisions.queue.commands,
         coordinator: cliCommand({
           summary:
             "Show whether a thread counts as a coordinator and why, and which projects it looks after. Override with --set on|off|auto; list its projects with --projects.",

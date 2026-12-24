@@ -94,6 +94,7 @@ import {
   reportPullLinks,
   resolveArchivedPulls,
 } from "./lib/archived-pulls.ts";
+import { registerQueue } from "./queue-server.ts";
 import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
 import { z } from "zod";
 
@@ -114,6 +115,8 @@ export interface DecisionDeps {
     statusModel: StatusModel;
   }>;
   gh(): Promise<GhRunner | null>;
+  database: ReturnType<BbPluginApi["storage"]["database"]>;
+  automationIds(): Promise<readonly string[]>;
   signal: AbortSignal;
 }
 
@@ -140,6 +143,16 @@ const REPEAT_TEXTS: Readonly<Record<FinishedState, string>> = {
   handedBack: "decision-card-repeat-handed-back",
 };
 const MAX_IMAGE_BYTES = 8 * 1_048_576;
+
+const QUEUE_CHANGES: ReadonlySet<string> = new Set([
+  "status-changed",
+  "queue-changed",
+  "archived-changed",
+  "title-changed",
+  "parent-changed",
+  "thread-created",
+  "thread-deleted",
+]);
 
 const dismissedSchema = z.record(z.string(), z.number());
 const metricsStoreSchema = z.record(z.string(), coordinatorMetricsSchema);
@@ -239,9 +252,19 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T)
   return results;
 }
 
+type CardChange = {
+  threadId: string;
+  itemId: string;
+  action: CardAction["kind"];
+  answer?: string;
+};
+
 export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
-  const invalidateDecisions = () => bb.rpc.experimental_invalidate([DECISION_TAGS.decisions]);
-  const invalidateCoordinators = () => bb.rpc.experimental_invalidate([DECISION_TAGS.coordinators]);
+  const invalidateDecisions = () =>
+    bb.rpc.experimental_invalidate([DECISION_TAGS.decisions, DECISION_TAGS.queue]);
+  const invalidateCoordinators = () =>
+    bb.rpc.experimental_invalidate([DECISION_TAGS.coordinators, DECISION_TAGS.queue]);
+  const invalidateQueue = () => bb.rpc.experimental_invalidate([DECISION_TAGS.queue]);
 
   // ── Shared reads ──────────────────────────────────────────────────────────
   let projectCache: {
@@ -348,24 +371,51 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   };
 
   // ── Decisions ─────────────────────────────────────────────────────────────
+  const pendingInteractions = async (threadId: string): Promise<Interaction[]> =>
+    (await bb.sdk.threads.interactions.list({ threadId })).filter(
+      (interaction) => interaction.status === "pending",
+    );
+
+  const readSnoozes = async () => {
+    const agentSnoozed = await deps.agentSnoozedIds();
+    return {
+      agentSnoozed,
+      snoozed: (thread: Thread, now: number) =>
+        (deps.snoozeRow(thread.id)?.snoozedUntil ?? 0) > now,
+      userSnoozed: (thread: Thread, now: number) =>
+        (deps.snoozeRow(thread.id)?.snoozedUntil ?? 0) > now && !agentSnoozed.has(thread.id),
+    };
+  };
+
+  const readDismissed = async () =>
+    dismissedSchema.safeParse(await bb.storage.kv.get(DISMISSED_KEY)).data ?? {};
+
+  const isOpenFailure = (
+    thread: Thread,
+    now: number,
+    dismissed: Readonly<Record<string, number>>,
+  ) =>
+    isFailed(thread) &&
+    thread.updatedAt >= now - FAILED_WINDOW_MS &&
+    (dismissed[thread.id] ?? 0) < thread.updatedAt;
+
   const listDecisions = async ({ projectId }: { projectId: string | null }): Promise<Decisions> => {
     const now = Date.now();
     const { idleMinutes } = await deps.settings();
     const scope = projectId === null ? {} : { projectId };
-    const [live, archived, agentSnoozed, dismissedRaw] = await Promise.all([
+    const [live, archived, snoozes, dismissed] = await Promise.all([
       bb.sdk.threads.list({ ...scope, archived: false, limit: 500 }),
       bb.sdk.threads.list({ ...scope, archived: true, limit: 100 }),
-      deps.agentSnoozedIds(),
-      bb.storage.kv.get(DISMISSED_KEY),
+      readSnoozes(),
+      readDismissed(),
     ]);
-    const dismissed = dismissedSchema.safeParse(dismissedRaw).data ?? {};
     const byProject = await projects([...new Set(live.map((thread) => thread.projectId))]);
     const visible = live.filter(
       (thread) => thread.visibility === "visible" && thread.deletedAt === null,
     );
     const byId = new Map([...visible, ...archived].map((thread) => [thread.id, thread]));
-    const snoozed = (thread: Thread) => (deps.snoozeRow(thread.id)?.snoozedUntil ?? 0) > now;
-    const userSnoozed = (thread: Thread) => snoozed(thread) && !agentSnoozed.has(thread.id);
+    const snoozed = (thread: Thread) => snoozes.snoozed(thread, now);
+    const userSnoozed = (thread: Thread) => snoozes.userSnoozed(thread, now);
     const base = (thread: Thread, at: number) => ({
       threadId: thread.id,
       projectId: thread.projectId,
@@ -386,8 +436,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       ),
     ];
     for (const thread of failedCandidates) {
-      if (!isFailed(thread) || thread.updatedAt < now - FAILED_WINDOW_MS) continue;
-      if ((dismissed[thread.id] ?? 0) >= thread.updatedAt || userSnoozed(thread)) continue;
+      if (!isOpenFailure(thread, now, dismissed) || userSnoozed(thread)) continue;
       const parent = thread.parentThreadId ? byId.get(thread.parentThreadId) : undefined;
       failed.push({
         ...base(thread, thread.statusChangedAt ?? thread.updatedAt),
@@ -406,9 +455,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     await mapLimit(asking, 6, async (thread) => {
       let pending: Interaction[] = [];
       try {
-        pending = (await bb.sdk.threads.interactions.list({ threadId: thread.id })).filter(
-          (interaction) => interaction.status === "pending",
-        );
+        pending = await pendingInteractions(thread.id);
       } catch (error) {
         bb.log.warn(`decisions: interactions for ${thread.id} failed: ${String(error)}`);
       }
@@ -1090,6 +1137,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
             invalidateDecisions();
             invalidateCoordinators();
           }
+          if (event.changes.some((change) => QUEUE_CHANGES.has(change))) invalidateQueue();
           // A rename or a new parent can make or unmake a coordinator; the
           // sidebar's refetch rescores the thread.
           if (event.changes.includes("title-changed") || event.changes.includes("parent-changed")) {
@@ -1270,6 +1318,51 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   warmUp.unref?.();
   deps.signal.addEventListener("abort", () => clearTimeout(warmUp), { once: true });
 
+  const cardWork = new Map<string, Promise<unknown>>();
+  const inTurn = <T>(threadId: string, work: () => Promise<T>): Promise<T> => {
+    const next = (cardWork.get(threadId) ?? Promise.resolve()).then(work, work);
+    cardWork.set(threadId, next);
+    const forget = () => {
+      if (cardWork.get(threadId) === next) cardWork.delete(threadId);
+    };
+    void next.then(forget, forget);
+    return next;
+  };
+
+  const changeCard = async (input: CardChange): Promise<{ ok: boolean; reason?: string }> => {
+    const { card, finished } = await readCardState(input.threadId);
+    if (card === null) return { ok: false, reason: "This card is gone." };
+    const action: CardAction =
+      input.action === "answer"
+        ? { kind: "answer", answer: input.answer ?? "" }
+        : { kind: input.action };
+    if (action.kind === "answer" && action.answer === "")
+      return { ok: false, reason: "Empty answer." };
+    const result = applyCardAction(card, input.itemId, action);
+    if (result === null) return { ok: false, reason: "That item cannot do this." };
+    const item = result.card.items.find((candidate) => candidate.id === input.itemId)!;
+    await writeCard(
+      input.threadId,
+      result.card,
+      action.kind === "reopen"
+        ? forgetFinished(finished, item.text)
+        : action.kind === "notNow"
+          ? finished
+          : rememberFinished(finished, item, Date.now()),
+    );
+    if (result.message !== null) {
+      try {
+        await sendToThread(input.threadId, result.message);
+        await bb.sdk.threads.markRead({ threadId: input.threadId }).catch(() => undefined);
+      } catch (error) {
+        await writeCard(input.threadId, card, finished);
+        return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    return { ok: true };
+  };
+  const actOnCard = (input: CardChange) => inTurn(input.threadId, () => changeCard(input));
+
   // ── RPC handlers ──────────────────────────────────────────────────────────
   const handlers = {
     listDecisions,
@@ -1312,51 +1405,16 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
       }
     },
-    async actOnCard(input: {
-      threadId: string;
-      itemId: string;
-      action: CardAction["kind"];
-      answer?: string;
-    }) {
-      const { card, finished } = await readCardState(input.threadId);
-      if (card === null) return { ok: false, reason: "This card is gone." };
-      const action: CardAction =
-        input.action === "answer"
-          ? { kind: "answer", answer: input.answer ?? "" }
-          : { kind: input.action };
-      if (action.kind === "answer" && action.answer === "")
-        return { ok: false, reason: "Empty answer." };
-      const result = applyCardAction(card, input.itemId, action);
-      if (result === null) return { ok: false, reason: "That item cannot do this." };
-      const item = result.card.items.find((candidate) => candidate.id === input.itemId)!;
-      await writeCard(
-        input.threadId,
-        result.card,
-        action.kind === "reopen"
-          ? forgetFinished(finished, item.text)
-          : rememberFinished(finished, item, Date.now()),
-      );
-      if (result.message !== null) {
-        try {
-          await sendToThread(input.threadId, result.message);
-          await bb.sdk.threads.markRead({ threadId: input.threadId }).catch(() => undefined);
-        } catch (error) {
-          await writeCard(input.threadId, card, finished);
-          return { ok: false, reason: error instanceof Error ? error.message : String(error) };
-        }
-      }
-      return { ok: true };
-    },
+    actOnCard,
     async clearCard({ threadId }: { threadId: string }) {
       await writeCard(threadId, null, (await readCardState(threadId)).finished);
       return { ok: true };
     },
     async dismissFailure({ threadId }: { threadId: string }) {
-      const dismissed =
-        dismissedSchema.safeParse(await bb.storage.kv.get(DISMISSED_KEY)).data ?? {};
+      const dismissed = await readDismissed();
       const now = Date.now();
       const kept = Object.fromEntries(
-        Object.entries(dismissed).filter(([, at]) => at > now - 7 * DAY_MS),
+        Object.entries(dismissed).filter(([, at]) => at > now - 90 * DAY_MS),
       );
       kept[threadId] = now;
       await bb.storage.kv.set(DISMISSED_KEY, kept);
@@ -1390,8 +1448,57 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     },
   };
 
+  const listedProjectCounts = async (coordinators: readonly Thread[]) => {
+    const metrics = await readMetrics();
+    const counts = new Map<
+      string,
+      { prOpen: number; prDraft: number; prFailing: number; issuesOpen: number }
+    >();
+    const rollUps = await rollUpCoordinators(coordinators);
+    for (const thread of coordinators) {
+      const rolledUp = rollUps.get(thread.id);
+      const own = metrics[thread.projectId];
+      if (rolledUp !== undefined) {
+        for (const project of rolledUp.projects) {
+          if (project.repo !== null && project.counts !== null) {
+            counts.set(repoKey(project.repo), project.counts);
+          }
+        }
+      } else if (own !== undefined) counts.set(repoKey(own.repo), own);
+    }
+    return [...counts.values()];
+  };
+
+  const queue = registerQueue(bb, {
+    signal: deps.signal,
+    database: deps.database,
+    automationIds: deps.automationIds,
+    snoozeRow: deps.snoozeRow,
+    invalidate: invalidateQueue,
+    projects,
+    lastOutput,
+    readCards,
+    readSnoozes,
+    readDismissed,
+    pendingInteractions,
+    isOpenFailure,
+    isFailed,
+    titleOf,
+    hasLiveWork,
+    coordinatorThreads,
+    repoCounts: listedProjectCounts,
+    parseQuestions,
+    sendToThread,
+    actOnCard,
+    answerInteraction: handlers.answerInteraction,
+    retryThread: handlers.retryThread,
+    continueThread: handlers.continueThread,
+    dismiss: handlers.dismissFailure,
+  });
+
   return {
-    handlers,
+    handlers: { ...handlers, ...queue.handlers },
+    queue,
     registerTools,
     toolsFor,
     /** Whether a thread is a coordinator, as last decided. */
