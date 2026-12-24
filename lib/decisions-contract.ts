@@ -2,6 +2,7 @@
 // coordinator rows. Spread into `gtdSidebarRpcContract`.
 import { z } from "zod";
 import { cardItemSchema, coordinatorMetricsSchema } from "./decisions.ts";
+import { rolledUpProjectSchema } from "./coordinator-projects.ts";
 
 export const DECISION_TAGS = {
   decisions: "decisions",
@@ -95,6 +96,8 @@ export const coordinatorRowSchema = z.object({
     .object({ open: z.number(), draft: z.number(), merged: z.number(), closed: z.number() })
     .optional(),
   metrics: coordinatorMetricsSchema.nullable(),
+  /** With a project list: what each project adds to `metrics`, and which are missing from it. */
+  projects: z.array(rolledUpProjectSchema).optional(),
   /** Personal covers projects without their own coordinator. Other non-GitHub rows use direct workers. */
   threadStats: z
     .object({

@@ -40,6 +40,7 @@ The tool descriptions live in [instructions/tools](instructions/tools).
 ```sh
 bb decisions coordinator [<thread>]               # is it a coordinator, and why
 bb decisions coordinator <thread> --set on|off|auto   # or the row's Make coordinator button
+bb decisions coordinator [<thread>] --projects "Alpha,example-org/beta"   # auto to clear
 bb decisions snooze [<thread>] --minutes 90 [--pr <url>]
 bb decisions shelve <thread> --shelf automation
 bb decisions rename [<thread>] --title "<title>"
@@ -60,6 +61,8 @@ Coordinator rows read GitHub through the `gh` CLI on the bb server once an hour.
 The Personal row groups distinct PRs linked to threads archived in the last 14 days by their current GitHub state (open, draft, merged or closed without merging). Hover over the badges for the total. Decisions checks GitHub PR links in each thread's last report and PRs opened on its saved branch during the thread's lifetime. A link can refer to a PR someone else opened. The yellow `? N` counts unanswered questions on the coordinator and open threads in its scope, including individual questions in a group.
 
 Other projects without a GitHub repository show the coordinator's direct workers across projects. Both kinds of thread sparkline show the daily median time from creation to archive. Pinned coordinators keep their details in **Pinned**.
+
+A coordinator that looks after several projects can show all of them. `bb decisions coordinator <thread> --projects <list>` takes bb project ids, project names and GitHub `owner/repo` slugs, separated by commas; a repository needs no bb project of its own. The list replaces the thread's own project, so name that one too if it should count. Issues and PRs are added up, and the sparkline and drain estimate are worked out over the work of all the projects together. A repository counts once even when two listed projects share it. Hover over the counts for the numbers per project. A yellow `!` means some project is not in the total, and the tooltip says which and why: a repository that stops answering keeps its last numbers for a day, marked with their age. Without `--projects` the command shows the list, and `--projects auto` clears it. Listed projects no longer belong to the Personal row.
 
 ## Develop
 

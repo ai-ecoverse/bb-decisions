@@ -2214,7 +2214,7 @@ export default async function plugin(bb: BbPluginApi) {
         rename: renameCommand,
         coordinator: cliCommand({
           summary:
-            "Show whether a thread counts as a coordinator and why, or override it with --set on|off|auto.",
+            "Show whether a thread counts as a coordinator and why, and which projects it looks after. Override with --set on|off|auto; list its projects with --projects.",
           positionals: [
             {
               name: "threadId",
@@ -2225,6 +2225,11 @@ export default async function plugin(bb: BbPluginApi) {
             set: {
               type: "string",
               description: "on or off to override the classifier for this thread, auto to clear.",
+            },
+            projects: {
+              type: "string",
+              description:
+                "Comma-separated projects this coordinator looks after, added up in its row instead of its own project: bb project ids, project names or GitHub owner/repo. Replaces the list; auto to clear.",
             },
           },
           async run({ positionals, options }, context) {
@@ -2241,6 +2246,16 @@ export default async function plugin(bb: BbPluginApi) {
                 exitCode: 2,
               });
             }
+            const projects =
+              options.projects === undefined || options.projects.trim() === "auto"
+                ? undefined
+                : await decisions.parseCoordinatorProjects(options.projects);
+            if (projects?.ok === false) {
+              throw new PluginCliError(projects.error, { code: "invalid_projects", exitCode: 2 });
+            }
+            if (options.projects !== undefined) {
+              await decisions.setCoordinatorProjects(threadId, projects?.entries ?? null);
+            }
             const result =
               options.set === undefined
                 ? await decisions.explainCoordinator(threadId)
@@ -2253,6 +2268,9 @@ export default async function plugin(bb: BbPluginApi) {
                 result.override ? `, overridden ${result.override}` : ""
               }`,
               ...result.verdict.reasons.map((reason) => `  ${reason}`),
+              ...(options.projects !== undefined && projects === undefined
+                ? ["Project list cleared: the row covers the thread's own project."]
+                : await decisions.describeCoordinatorProjects(threadId)),
             ];
             return { exitCode: 0, stdout: `${lines.join("\n")}\n` };
           },
