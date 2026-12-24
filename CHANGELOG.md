@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- One queue for everything that waits for you, in the same order on every device:
+  threads that failed or stand still, questions, secrets, approvals and plans,
+  next steps to start, and things only you can do. An answer is held on the server
+  for 5 seconds and can be taken back until it goes out, from any device; a held
+  answer survives a restart of the plugin and is never sent twice. Commands can be
+  allowed or refused, and a plan can be started or sent back with a wish. Clients
+  use `listQueue`, `answerQueue` and `undoAnswer`; from a terminal it is
+  `bb decisions queue`, `answer` and `undo`. The Decisions list stays as it was.
+- The queue says when a thread **stands still**: its last message leaves work open,
+  and for 30 minutes nothing in its family ran, asked, or had a time to go on.
 - A coordinator that looks after several projects shows them all in its row:
   `bb decisions coordinator [<threadId>] --projects "Alpha,example-org/beta"`
   takes bb project ids, project names and GitHub repositories, with or without a

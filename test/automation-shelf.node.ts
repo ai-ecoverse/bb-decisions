@@ -34,7 +34,7 @@ describe("bb decisions shelve", () => {
       assert.equal(moved.exitCode, 0);
       assert.equal(moved.stdout, 'Moved "Intake converter" to the Automation shelf.\n');
       assert.deepEqual(harness.inspection.experimental_rpcInvalidations.slice(before), [
-        ["automation"],
+        ["automation", "queue"],
       ]);
       assert.deepEqual(await shelved(harness), { threadIds: ["thr_conv"] });
       // Shelving twice changes nothing.

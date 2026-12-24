@@ -7,6 +7,7 @@ import { rolledUpProjectSchema } from "./coordinator-projects.ts";
 export const DECISION_TAGS = {
   decisions: "decisions",
   coordinators: "coordinators",
+  queue: "queue",
   setCoordinator: {
     experimental_description:
       "Make a root thread a coordinator (on), take it off (off), or leave it to the classifier (auto).",
@@ -109,6 +110,106 @@ export const coordinatorRowSchema = z.object({
 });
 export type CoordinatorRow = z.output<typeof coordinatorRowSchema>;
 
+export const queueKindSchema = z.enum([
+  "stuck",
+  "failed",
+  "question",
+  "secret",
+  "approval",
+  "plan",
+  "ready",
+  "loose",
+]);
+export type QueueKind = z.output<typeof queueKindSchema>;
+
+export const queueEntrySchema = z.object({
+  id: z.string(),
+  kind: queueKindSchema,
+  threadId: z.string(),
+  projectId: z.string(),
+  projectName: z.string().nullable(),
+  title: z.string(),
+  coordinator: z.object({ threadId: z.string(), title: z.string() }).nullable(),
+  since: z.number(),
+  text: z.string(),
+  short: z.string().max(32).nullable(),
+  detail: z.string().nullable(),
+  options: z.array(
+    z.object({
+      value: z.string(),
+      label: z.string(),
+      description: z.string().nullable(),
+      image: z.string().nullable(),
+    }),
+  ),
+  recommended: z.string().nullable(),
+  multiSelect: z.boolean(),
+  allowsText: z.boolean(),
+  waiting: z.number(),
+  questions: z.array(questionSchema).nullable(),
+  source: z.discriminatedUnion("type", [
+    z.object({
+      type: z.literal("interaction"),
+      interactionId: z.string(),
+      via: z.enum(["resolve", "respond"]),
+    }),
+    z.object({ type: z.literal("card"), itemId: z.string() }),
+    z.object({ type: z.literal("thread") }),
+  ]),
+});
+export type QueueEntry = z.output<typeof queueEntrySchema>;
+
+export const queueSchema = z.object({
+  entries: z.array(queueEntrySchema),
+  held: z.array(
+    z.object({
+      answerId: z.string(),
+      entryId: z.string(),
+      threadId: z.string(),
+      label: z.string(),
+      sendsAt: z.number(),
+    }),
+  ),
+  coordinators: z.object({ total: z.number(), working: z.number() }),
+  pulls: z.object({ open: z.number(), draft: z.number(), failing: z.number() }).nullable(),
+  issues: z.number().nullable(),
+  mergedLastHour: z.number().nullable(),
+  generatedAt: z.number(),
+});
+export type Queue = z.output<typeof queueSchema>;
+
+const answersSchema = z.record(
+  z.string(),
+  z.object({
+    selected: z.array(z.string()).max(8),
+    freeText: z.string().trim().min(1).max(4096).optional(),
+  }),
+);
+
+export const answerQueueInputSchema = z
+  .object({
+    entryId: z.string().trim().min(1),
+    action: z.enum([
+      "answer",
+      "run",
+      "done",
+      "handBack",
+      "retry",
+      "continue",
+      "ask",
+      "allow",
+      "allowAlways",
+      "deny",
+      "decline",
+    ]),
+    values: z.array(z.string().min(1)).max(8).optional(),
+    text: z.string().trim().min(1).max(4096).optional(),
+    answers: answersSchema.optional(),
+    holdSeconds: z.number().min(0).max(10).default(5),
+  })
+  .strict();
+export type AnswerQueueInput = z.output<typeof answerQueueInputSchema>;
+
 const ok = z.object({ ok: z.boolean(), reason: z.string().optional() });
 
 export const decisionsContractEntries = {
@@ -126,15 +227,27 @@ export const decisionsContractEntries = {
         threadId,
         interactionId: z.string().trim().min(1),
         via: z.enum(["resolve", "respond"]),
-        answers: z.record(
-          z.string(),
-          z.object({
-            selected: z.array(z.string()).max(8),
-            freeText: z.string().trim().min(1).max(4096).optional(),
-          }),
-        ),
+        answers: answersSchema,
       })
       .strict(),
+    output: ok,
+  },
+  listQueue: {
+    experimental_description:
+      "Everything that waits for the user, in one order: what stands still, questions, approvals, plans, steps ready to start, and things only the user can do.",
+    input: z.object({}).strict(),
+    output: queueSchema,
+    tags: () => [DECISION_TAGS.queue],
+  },
+  answerQueue: {
+    experimental_description:
+      "Answer one queue entry. The answer is held on the server for holdSeconds and can be taken back until then.",
+    input: answerQueueInputSchema,
+    output: ok.extend({ answerId: z.string().optional(), sendsAt: z.number().optional() }),
+  },
+  undoAnswer: {
+    experimental_description: "Take back a queue answer that is still held.",
+    input: z.object({ answerId: z.string().trim().min(1) }).strict(),
     output: ok,
   },
   actOnCard: {
