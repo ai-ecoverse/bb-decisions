@@ -1779,8 +1779,9 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
       assert.ok(rowButton(slot, pm.id, "Not a coordinator"));
     });
 
-    it("keeps a coordinator visible while it has no status or metrics", async () => {
+    it("reserves the same metrics line as status, sparkline and badges arrive", async () => {
       const pm = thread("pm", { isPinned: true, pinnedAt: 1 });
+      let updates = {};
       const { slot } = mount(hostState([pm]), {}, "", {
         rpc: {
           listCoordinators: () => ({
@@ -1793,12 +1794,31 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
                 openThreads: 0,
                 openQuestions: 0,
                 metrics: null,
+                ...updates,
               },
             ],
           }),
         },
       });
-      await slot.findByText("No status yet");
+      const headline = await slot.findByText("No status yet");
+      const line = headline.previousElementSibling;
+      assert.ok(line && line.classList.contains("h-4"));
+      updates = {
+        headline: "Updating",
+        threadStats: { scope: "personal", resolved: 1, mttr: [1] },
+      };
+      await slot.behavior.experimental_invalidateRpc(["coordinators"]);
+      assert.equal((await slot.findByText("Updating")).previousElementSibling, line);
+      assert.ok(line.querySelector("svg"));
+      updates = {
+        ...updates,
+        headline: "Finished",
+        archivedPulls: { open: 0, draft: 0, merged: 1, closed: 0 },
+      };
+      await slot.behavior.experimental_invalidateRpc(["coordinators"]);
+      assert.equal((await slot.findByText("Finished")).previousElementSibling, line);
+      assert.ok(line.contains(slot.getByLabelText("1 merged pull request")));
+      assert.ok(line.classList.contains("h-4"));
     });
 
     it("lists a Captain's Settle and Snooze in its menu, disabled with the reason, while Captain-origin crew keeps them enabled", async () => {
