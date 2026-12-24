@@ -89,6 +89,48 @@ test("deduplicates PRs across saved branches, reports and threads as ownership c
   expect(calls).toBe(1);
 });
 
+test("keeps badges while refreshing only the archives still in scope", async () => {
+  let finish!: () => void;
+  const updated = () =>
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+  let done = updated();
+  const read = createArchivedPullCounts(
+    async (entries) =>
+      new Map(
+        entries.map((entry) => [
+          entry,
+          [{ id: entry.id, state: entry === branch ? ("open" as const) : ("merged" as const) }],
+        ]),
+      ),
+    () => finish(),
+    signal,
+    () => {},
+  );
+  expect(read([branch, root])).toBeUndefined();
+  await done;
+  const both = { open: 1, draft: 0, merged: 1, closed: 0 };
+  expect(read([branch, root])).toEqual(both);
+
+  // The hourly snapshot has new object identities. GitHub has since merged the branch.
+  done = updated();
+  const refreshed = { ...branch };
+  expect(read([refreshed, { ...root }])).toEqual(both);
+  expect(read([refreshed])).toEqual({ ...both, merged: 0 });
+  expect(read([{ ...branch, resolvedAt: 4000 }])).toBeUndefined();
+  await done;
+  expect(read([refreshed])).toEqual({ ...both, open: 0 });
+
+  // Adding a newly archived thread should not blank the known counts, either.
+  done = updated();
+  const added = { ...root, id: "another" };
+  expect(read([refreshed, added])).toEqual({ ...both, open: 0 });
+  await done;
+  expect(read([refreshed, added])).toEqual({ ...both, open: 0, merged: 2 });
+  expect(read([])).toEqual({ ...both, open: 0, merged: 0 });
+});
+
 test("no PR evidence needs no GitHub connection", async () => {
   const results = await resolveArchivedPulls(
     [{ entry: root, repo: "org/repo", links: reportPullLinks("Closed #12") }],

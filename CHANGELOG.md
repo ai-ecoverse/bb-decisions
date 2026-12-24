@@ -5,6 +5,8 @@
 - The Decisions list ends with a **Snoozed** count: how many threads are parked
   and when the next one wakes, alongside the decisions rather than among them.
   A snoozed family counts once. `bb decisions snooze` reports the same tally.
+- Coordinator rows keep their height during status updates. Personal keeps
+  showing known PR counts while GitHub refreshes them.
 - Personal coordinators now show open questions and distinct PRs linked to
   threads archived in the last 14 days, grouped by PR state. They cover roots
   and children in Personal and projects without their own coordinator. Their

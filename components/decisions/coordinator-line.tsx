@@ -29,20 +29,19 @@ function CoordinatorDetails({ threadId }: { threadId: string }) {
   const series = metrics?.mttr ?? threadStats?.mttr;
   return (
     <div className="gtd-coordinator-line pointer-events-none relative flex min-w-0 flex-col gap-0.5 pb-1.5 pr-1 text-[11.5px] leading-4">
-      {series || asked > 0 ? (
-        <div className="flex min-w-0 items-center gap-2">
-          {asked > 0 ? <OpenQuestions count={asked} /> : null}
-          {metrics ? <ProjectCounts metrics={metrics} /> : null}
-          {row.archivedPulls ? <ArchivedPulls counts={row.archivedPulls} /> : null}
-          {threadStats?.scope === "workers" ? <WorkerCount count={threadStats.resolved} /> : null}
-          {series ? (
-            <>
-              <span className="flex-1" />
-              <MttrSparkline series={series} />
-            </>
-          ) : null}
-        </div>
-      ) : null}
+      {/* Keep one line even while metrics load. The sparkline alone is 2px shorter than the badges. */}
+      <div className="flex h-4 min-w-0 items-center gap-2">
+        {asked > 0 ? <OpenQuestions count={asked} /> : null}
+        {metrics ? <ProjectCounts metrics={metrics} /> : null}
+        {row.archivedPulls ? <ArchivedPulls counts={row.archivedPulls} /> : null}
+        {threadStats?.scope === "workers" ? <WorkerCount count={threadStats.resolved} /> : null}
+        {series ? (
+          <>
+            <span className="flex-1" />
+            <MttrSparkline series={series} />
+          </>
+        ) : null}
+      </div>
       <span className="truncate text-muted-foreground" title={row.headline ?? undefined}>
         {row.headline || "No status yet"}
       </span>

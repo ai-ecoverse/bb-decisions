@@ -107,6 +107,9 @@ export function createArchivedPullCounts(
   warn: (error: unknown) => void,
 ) {
   const cache = new WeakMap<ArchiveEntry, Pull[]>();
+  // Hourly snapshots replace the entry objects. Keep the last complete batch
+  // available for the same archives while fetching fresh GitHub states.
+  let previous = new Map<string, ArchiveEntry>();
   let loading = false;
   let retryAfter = 0;
   async function fill(missing: ArchiveEntry[]) {
@@ -126,12 +129,19 @@ export function createArchivedPullCounts(
     const missing = entries.filter((entry) => !cache.has(entry));
     if (missing.length) {
       if (!loading && Date.now() >= retryAfter && !signal.aborted) void fill(missing);
-      return undefined;
+    } else {
+      previous = new Map(entries.map((entry) => [entry.id, entry]));
     }
+    // Iterate only the current scope so restored threads and reassigned
+    // projects disappear immediately, even during a refresh.
     const unique = new Map<string, keyof Counts>();
     for (const entry of entries) {
-      for (const pr of cache.get(entry)!) unique.set(pr.id, pr.state);
+      const old = previous.get(entry.id);
+      const pulls =
+        cache.get(entry) ?? (old?.resolvedAt === entry.resolvedAt ? cache.get(old) : undefined);
+      for (const pr of pulls ?? []) unique.set(pr.id, pr.state);
     }
+    if (missing.length && !unique.size) return undefined;
     const counts = { open: 0, draft: 0, merged: 0, closed: 0 };
     for (const state of unique.values()) counts[state]++;
     return counts;
