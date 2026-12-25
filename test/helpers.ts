@@ -174,14 +174,17 @@ export async function flushFakeTimers(
 }
 
 /**
- * Installs jsdom via `@bb-plugins/testing` and ensures `globalThis.Event`
- * matches jsdom's `window.Event` so dispatched DOM events satisfy jsdom checks.
+ * Installs jsdom via `@bb-plugins/testing` and replaces the runtime's own
+ * `Event` and `EventTarget` with jsdom's: jsdom rejects events built by the
+ * runtime's constructor, and the runtime's `EventTarget.prototype` methods,
+ * which Radix calls directly, reject jsdom nodes.
  */
 export function installReactDom(): { window: Window & typeof globalThis; document: Document } {
   installDom();
   const target = globalThis as unknown as Record<string, unknown>;
   const domWindow = globalThis.window as Window & typeof globalThis;
   target["Event"] = domWindow.Event;
+  target["EventTarget"] = domWindow.EventTarget;
   return { window: domWindow, document: domWindow.document };
 }
 
@@ -224,7 +227,7 @@ export interface InboxDomShimsOptions {
   coarsePointer?: boolean;
   /** Initial `(prefers-reduced-motion: reduce)` match (default `true`). */
   reducedMotion?: boolean;
-  /** Scroll container `offsetHeight` in px (default `10_000`). */
+  /** Scroll container `offsetHeight` and `clientHeight` in px (default `10_000`). */
   viewport?: number;
   /** Row `getBoundingClientRect().height` in px when non-zero (default `0`). */
   rowHeight?: number;
@@ -294,12 +297,15 @@ function installInboxLayoutBoxes(
   options: InboxDomShimsOptions,
 ) {
   const layout = { viewport: options.viewport ?? 10_000, rowHeight: options.rowHeight ?? 0 };
-  Object.defineProperty(domWindow.HTMLElement.prototype, "offsetHeight", {
-    configurable: true,
-    get(this: HTMLElement) {
-      return this.hasAttribute("data-gtd-thread-scroll") ? layout.viewport : 0;
-    },
-  });
+  // TanStack Virtual 3.14 measures its scroller by `offsetHeight`, 3.15 by `clientHeight`.
+  for (const name of ["offsetHeight", "clientHeight"]) {
+    Object.defineProperty(domWindow.HTMLElement.prototype, name, {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.hasAttribute("data-gtd-thread-scroll") ? layout.viewport : 0;
+      },
+    });
+  }
   if (options.clientWidth !== undefined) {
     const { swipeRow, fallback } = options.clientWidth;
     Object.defineProperty(domWindow.HTMLElement.prototype, "clientWidth", {

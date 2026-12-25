@@ -13,7 +13,7 @@ const { act, cleanup, configure, fireEvent, screen, within } =
 const { installTestPluginRuntime, renderSlot } = await import("@get-bb/plugin-sdk/testing/app");
 installTestPluginRuntime();
 const { createElement, Fragment } = await import("react");
-const { Toaster } = await import("sonner");
+const { Toaster, toast: sonnerToast } = await import("sonner");
 const { useLifecycle } = await import("../hooks/use-lifecycle.ts");
 const { SNOOZE_TOAST_MS, UNDO_WINDOW_MS } = await import("../lib/snooze-undos.ts");
 const { useHiddenWorkerActivity } = await import("../hooks/use-hidden-worker-activity.ts");
@@ -98,6 +98,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // Sonner 2 replays toasts that are still open to the next Toaster that mounts.
+  sonnerToast.dismiss();
   jest.clearAllTimers();
   jest.useRealTimers();
 });

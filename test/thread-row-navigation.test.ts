@@ -1271,7 +1271,12 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         list.fold(false);
         assert.deepEqual(list.slides.at(-1)?.heights, ["484px", "0px"]);
         const exit = list.panel.firstElementChild as HTMLElement;
-        assert.equal(exit.style.translate, "0 -932px", "the rows on screen keep their place");
+        // jsdom 31 writes a zero length as `0px`.
+        assert.match(
+          exit.style.translate,
+          /^0(px)? -932px$/,
+          "the rows on screen keep their place",
+        );
         assert.equal(list.scrollTop, 568, "the header returns to its own place, still at the top");
       } finally {
         list.dispose();
@@ -3217,7 +3222,7 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
           // A submenu off its row, on the same material as the menu.
           fireEvent.click(trigger);
           const submenu = await screen.findByRole("menu", { name: "Notifications" });
-          assert.equal(submenu.style.background, "transparent");
+          assert.equal(submenu.style.backgroundColor, "transparent");
           assert.match(submenu.firstElementChild?.className ?? "", /backdrop-blur-xl/);
         }
         assert.ok(screen.getByText("Children follow their parent."));
@@ -3539,8 +3544,12 @@ if (process.env.GTD_ROW_NAVIGATION_TEST_CHILD !== "1") {
         assert.deepEqual(navigationOrder(view.slot), all);
 
         // A sizing change still invalidates the estimates, even with identical keys.
+        // The last gap holds rows that never mounted: once a row is measured,
+        // TanStack Virtual 3.15 keeps that size even where it equals the estimate.
         view.updateInbox({ isCompactViewport: true });
-        const gap = view.slot.container.querySelector<HTMLElement>("[data-sidebar-windowed-nav]")!;
+        const gap = [
+          ...view.slot.container.querySelectorAll<HTMLElement>("[data-sidebar-windowed-nav]"),
+        ].at(-1)!;
         const count = gap.getAttribute("data-sidebar-windowed-nav")!.split(" ").length;
         assert.equal(gap.style.height, `${count * 44}px`);
       } finally {

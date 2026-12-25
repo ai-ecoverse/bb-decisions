@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "bun:test";
 import { installDom } from "../vendor/testing/src/install-dom.ts";
+import { setWindowMatchMedia } from "./helpers.ts";
 
 installDom();
+// jsdom 31 has a `matchMedia` of its own, for a desktop-width window; the shelves exist on phones.
+setWindowMatchMedia(() => true);
 const { mountPhoneDrawer } = await import("../lib/phone-drawer.ts");
 
 // Each step is one task of bb's sidebar code; the observer sees its batch after.

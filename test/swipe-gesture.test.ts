@@ -13,6 +13,8 @@ import {
 import { dispatchTouch, installFakeNativeBridge, installReactDom } from "./helpers.ts";
 
 installReactDom();
+/** The row slid home; jsdom 31 writes a zero length as `0px`, jsdom 25 keeps the source's `0`. */
+const AT_REST = /^translate3d\(0px, 0(px)?, 0(px)?\)$/;
 const { installTestPluginRuntime } = await import("@get-bb/plugin-sdk/testing/app");
 installTestPluginRuntime();
 const { act, cleanup, fireEvent, render } = await import("@testing-library/react");
@@ -406,7 +408,7 @@ describe("SwipeableThreadRow component", () => {
       touchEnd(row);
     });
     assert.equal(row.getAttribute("data-gtd-swipe-state"), "closed");
-    assert.equal(content.style.transform, "translate3d(0px, 0, 0)");
+    assert.match(content.style.transform, AT_REST);
 
     // Exit path 2 (Bug 2 repro): drag 60px rightward, second finger lands on touchstart, lift both
     act(() => {
@@ -419,7 +421,7 @@ describe("SwipeableThreadRow component", () => {
       touchEnd(row);
     });
     assert.equal(row.getAttribute("data-gtd-swipe-state"), "closed");
-    assert.equal(content.style.transform, "translate3d(0px, 0, 0)");
+    assert.match(content.style.transform, AT_REST);
 
     // Exit path 3: drag rightward then touchcancel
     act(() => {
@@ -428,7 +430,7 @@ describe("SwipeableThreadRow component", () => {
       touchEnd(row, "touchcancel");
     });
     assert.equal(row.getAttribute("data-gtd-swipe-state"), "closed");
-    assert.equal(content.style.transform, "translate3d(0px, 0, 0)");
+    assert.match(content.style.transform, AT_REST);
   });
 
   it("closes an open row and swallows taps anywhere outside its action tiles", () => {
