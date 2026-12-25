@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A next step on a decision card can be dismissed: the agent is told to leave it
+  until you ask for it. Until now the card only had "Run".
 - Find pull requests and issues of your projects' repositories by title or number,
   with their state, their checks and the thread that works on each:
   `bb decisions search "<words>"`, or `searchWork` for an app. Projects

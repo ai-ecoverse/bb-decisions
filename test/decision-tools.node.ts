@@ -509,6 +509,36 @@ describe("decision tools", () => {
       }
     });
 
+    it("lets the user dismiss a next step, and tells the agent not to start it", async () => {
+      const { harness, sent, act, states } = await withCard({
+        nextSteps: ["Merge the release branch into main", "Delete the old build folders"],
+        looseEnds: [git],
+      });
+      try {
+        await act("n1", "notNow");
+        assert.deepEqual(states(), [
+          ["n0", "open"],
+          ["n1", "handedBack"],
+          ["l0", "open"],
+        ]);
+        assert.equal(sent.length, 1);
+        assert.match(
+          JSON.stringify(sent[0]),
+          /Not now, leave this until I ask for it: Delete the old build folders/,
+        );
+        assert.deepEqual(
+          await harness.behavior.callRpc("actOnCard", {
+            threadId: "coord",
+            itemId: "l0",
+            action: "notNow",
+          }),
+          { ok: false, reason: "That item cannot do this." },
+        );
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+
     it("is remembered after the card is replaced, cleared or dismissed", async () => {
       const { harness, post, act, states } = await withCard({ looseEnds: [git] });
       try {

@@ -290,12 +290,13 @@ export const decisionsContractEntries = {
     output: workSearchSchema,
   },
   actOnCard: {
-    experimental_description: "Answer, run, check off, or hand back one item of a decision card.",
+    experimental_description:
+      "Answer, run, dismiss, check off, or hand back one item of a decision card.",
     input: z
       .object({
         threadId,
         itemId: z.string().trim().min(1),
-        action: z.enum(["answer", "run", "handBack", "done", "reopen"]),
+        action: z.enum(["answer", "run", "notNow", "handBack", "done", "reopen"]),
         answer: z.string().trim().min(1).max(2000).optional(),
       })
       .strict(),

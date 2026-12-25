@@ -12,7 +12,7 @@ import type { CardItem } from "../../lib/decisions";
 import { report } from "./report";
 import { ActionButton, Caption, Icon, ReplyBox, Settled } from "./decision-ui";
 
-type CardAction = "answer" | "run" | "handBack" | "done" | "reopen";
+type CardAction = "answer" | "run" | "notNow" | "handBack" | "done" | "reopen";
 
 export function CardItems({
   threadId,
@@ -61,14 +61,25 @@ export function CardItems({
               }
             >
               {item.state === "open" ? (
-                <ActionButton
-                  tone="outline"
-                  icon="Play"
-                  disabled={act.isPending}
-                  onClick={() => run(item, "run")}
-                >
-                  Run
-                </ActionButton>
+                <>
+                  <ActionButton
+                    tone="outline"
+                    icon="Play"
+                    disabled={act.isPending}
+                    onClick={() => run(item, "run")}
+                  >
+                    Run
+                  </ActionButton>
+                  <ActionButton
+                    icon="X"
+                    disabled={act.isPending}
+                    onClick={() => run(item, "notNow")}
+                  >
+                    Dismiss
+                  </ActionButton>
+                </>
+              ) : item.state === "handedBack" ? (
+                <Settled>Dismissed</Settled>
               ) : (
                 <Settled>Sent</Settled>
               )}
