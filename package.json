@@ -119,7 +119,7 @@
     "jsdom": "25.0.1",
     "oxfmt": "0.84.0",
     "oxlint": "1.98.0",
-    "oxlint-plugin-complexity": "2.1.8",
+    "oxlint-plugin-complexity": "4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sonner": "^1.7.4",
