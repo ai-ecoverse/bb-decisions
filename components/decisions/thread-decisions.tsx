@@ -9,6 +9,8 @@ import {
 import { TooltipProvider } from "../../vendor/ui/src/tooltip.tsx";
 import { cn } from "../../vendor/ui/src/utils.ts";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
+import { useMinuteClock } from "../../hooks/use-minute-clock";
+import { isWaiting } from "../../lib/decisions";
 import { ALL_PROJECTS } from "./decision-inbox";
 import { CardItems } from "./card-items";
 import { Icon } from "./decision-ui";
@@ -24,11 +26,12 @@ function useThreadCard(threadId: string) {
 
 export function useThreadDecisionsVisible({ threadId }: ExperimentalThreadContextSegmentInput) {
   const card = useThreadCard(threadId);
-  return card !== null && card.items.some((item) => item.state === "open");
+  const now = useMinuteClock();
+  return card !== null && card.items.some((item) => isWaiting(item, now));
 }
 
-function openCounts(card: NonNullable<ReturnType<typeof useThreadCard>>) {
-  const open = card.items.filter((item) => item.state === "open");
+function openCounts(card: NonNullable<ReturnType<typeof useThreadCard>>, now: number) {
+  const open = card.items.filter((item) => isWaiting(item, now));
   const questions = open.filter((item) => item.kind === "question").length;
   const rest = open.length - questions;
   return { questions, rest };
@@ -41,8 +44,9 @@ export function ThreadDecisionsSummary({
   toggleRef,
 }: ExperimentalThreadContextSegmentProps) {
   const card = useThreadCard(threadId);
+  const now = useMinuteClock();
   if (card === null) return null;
-  const { questions, rest } = openCounts(card);
+  const { questions, rest } = openCounts(card, now);
   const label = [
     questions > 0 ? `${questions} question${questions === 1 ? "" : "s"}` : null,
     rest > 0 ? `${rest} open` : null,

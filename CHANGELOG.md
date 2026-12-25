@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- One item of a decision card can be put off until a time, without snoozing its
+  thread: `answerQueue` takes `later` with `until`, and from a terminal it is
+  `bb decisions answer <entry> --action later --until <time>`. The queue lists
+  such items under `later`, and the card shows them with a way to bring them back.
 - A next step on a decision card can be dismissed: the agent is told to leave it
   until you ask for it. Until now the card only had "Run".
 - Find pull requests and issues of your projects' repositories by title or number,

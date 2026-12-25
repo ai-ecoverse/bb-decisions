@@ -48,6 +48,7 @@ bb decisions rename [<thread>] --title "<title>"
 bb decisions queue [--json]                       # everything that waits for you
 bb decisions answer <entry> --value <option> [--text "<words>"] [--hold 5]
 bb decisions answer <entry> --action run|done|handBack|retry|continue|ask|allow|allowAlways|deny|decline
+bb decisions answer <entry> --action later --until <time>  # puts one item of a card off
 bb decisions undo <answer>                        # while the answer is still held
 bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title or number
 ```
@@ -68,6 +69,8 @@ bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title
 | 4     | `loose`                                  | Something only you can do                             | `done`, `handBack`                                                                                  |
 
 Within a group, the entry that holds up the most threads comes first, then the oldest. A `secret` entry only says that one is asked for; its value never goes through the queue. An `approval` without options has to be answered in its thread. bb can't pass words along with a refused plan, so the text follows as a message right after; the agent may still ask what to change before it reads it.
+
+**Later.** `later` with an `until` puts one item of a decision card off: a question, a step or a loose end. The thread and the rest of its card stay where they are. Until then the item is under `later` instead of `entries`, also when the agent lists it again in the same words. `now` brings it back early. Anything else is put off by snoozing its thread.
 
 **Holding.** `answerQueue` keeps an answer for `holdSeconds` (5 by default, at most 10) and returns its `answerId`; `undoAnswer` takes it back until it goes out. Every device sees it under `held` meanwhile. The first answer to an entry wins. Before sending, the entry is read again: if it was answered elsewhere, the held answer is dropped. Held answers survive a restart of the plugin. One that was just going out when the plugin stopped is not sent again; its entry shows up again if it is still open.
 

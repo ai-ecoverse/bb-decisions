@@ -138,6 +138,8 @@ export const cardItemSchema = z.object({
   images: z.array(z.string()).optional(),
   state: z.enum(["open", "answered", "sent", "done", "handedBack"]),
   answer: z.string().optional(),
+  /** The user put an open item off until then. The rest of the card stays. */
+  laterUntil: z.number().optional(),
 });
 export type CardItem = z.output<typeof cardItemSchema>;
 
@@ -179,6 +181,28 @@ export function cardFromInput(input: DecisionCardInput, postedAt: number): Store
   return { version: 1, postedAt, summary: input.summary, items };
 }
 
+/** Open, but the user wants to see it again only later. */
+export function isPutOff(item: CardItem, now: number): boolean {
+  return item.state === "open" && (item.laterUntil ?? 0) > now;
+}
+
+/** Open, and for the user to see now. */
+export function isWaiting(item: CardItem, now: number): boolean {
+  return item.state === "open" && !isPutOff(item, now);
+}
+
+/** When the next item that was put off comes back, or null. */
+export function nextReturn(cards: Iterable<StoredCard>, now: number): number | null {
+  let next: number | null = null;
+  for (const card of cards) {
+    for (const item of card.items) {
+      if (isPutOff(item, now) && (next === null || item.laterUntil! < next))
+        next = item.laterUntil!;
+    }
+  }
+  return next;
+}
+
 export function openItemCount(card: StoredCard): number {
   return card.items.filter((item) => item.state === "open").length;
 }
@@ -189,7 +213,9 @@ export type CardAction =
   | { kind: "handBack" }
   | { kind: "notNow" }
   | { kind: "done" }
-  | { kind: "reopen" };
+  | { kind: "reopen" }
+  | { kind: "later"; until: number }
+  | { kind: "now" };
 
 /**
  * Apply a user action to one card item. Returns the new card and the message
@@ -200,8 +226,10 @@ export function applyCardAction(
   itemId: string,
   action: CardAction,
 ): { card: StoredCard; message: string | null } | null {
-  const item = card.items.find((candidate) => candidate.id === itemId);
-  if (item === undefined) return null;
+  const found = card.items.find((candidate) => candidate.id === itemId);
+  if (found === undefined) return null;
+  // Whatever is done about an item ends its wait.
+  const { laterUntil, ...item } = found;
   let next: CardItem;
   let message: string | null = null;
   switch (action.kind) {
@@ -232,6 +260,14 @@ export function applyCardAction(
     case "reopen":
       if (item.kind !== "loose" || item.state !== "done") return null;
       next = { ...item, state: "open" };
+      break;
+    case "later":
+      if (item.state !== "open") return null;
+      next = { ...item, laterUntil: action.until };
+      break;
+    case "now":
+      if (laterUntil === undefined) return null;
+      next = item;
       break;
   }
   return {

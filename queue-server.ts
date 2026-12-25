@@ -68,8 +68,9 @@ export interface QueueDeps {
   actOnCard(input: {
     threadId: string;
     itemId: string;
-    action: "answer" | "run" | "done" | "handBack" | "notNow";
+    action: "answer" | "run" | "done" | "handBack" | "notNow" | "later" | "now";
     answer?: string;
+    until?: number;
   }): Promise<Outcome>;
   answerInteraction(input: {
     threadId: string;
@@ -504,9 +505,17 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       waiting.set(threadId, known);
       return known;
     };
+    const later = items
+      .flatMap(({ entry, laterUntil }) =>
+        laterUntil !== undefined && laterUntil > state.now && !heldIds.has(entry.id)
+          ? [{ ...entry, until: laterUntil }]
+          : [],
+      )
+      .sort((a, b) => a.until - b.until);
+    const laterIds = new Set(later.map((entry) => entry.id));
     const entries = await Promise.all(
       items
-        .filter(({ entry }) => !heldIds.has(entry.id))
+        .filter(({ entry }) => !heldIds.has(entry.id) && !laterIds.has(entry.id))
         .map(async ({ entry }) => {
           const count = holdsUpWorkers(entry.kind) ? await waitingFor(entry.threadId) : 0;
           return Object.assign(entry, { waiting: count });
@@ -516,6 +525,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       counts.reduce((total, count) => total + count[key], 0);
     return {
       entries: entries.sort(compareEntries),
+      later,
       held,
       coordinators: {
         total: state.coordinators.length,
@@ -595,6 +605,10 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
         if (options.json) return { exitCode: 0, stdout: `${JSON.stringify(queue, null, 2)}\n` };
         const lines = [
           ...queue.entries.flatMap((entry) => describeEntry(entry, queue.generatedAt)),
+          ...queue.later.flatMap((entry) => [
+            `later, until ${new Date(entry.until).toISOString()}`,
+            ...describeEntry(entry, queue.generatedAt).map((line) => `  ${line}`),
+          ]),
           ...queue.held.map(
             (held) =>
               `held · “${held.label}” goes out in ${Math.max(0, Math.ceil((held.sendsAt - Date.now()) / 1000))}s\n  ${held.answerId}`,
@@ -629,6 +643,10 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
           description:
             'For several questions: JSON such as {"q0":{"selected":["a"]},"q1":{"selected":[],"freeText":"b"}}.',
         },
+        until: {
+          type: "string",
+          description: "For later: when it comes back, such as 2026-10-22T09:00:00+02:00.",
+        },
         hold: {
           type: "integer",
           min: 0,
@@ -647,6 +665,13 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
             exitCode: 2,
           });
         }
+        const until = options.until === undefined ? undefined : Date.parse(options.until);
+        if (Number.isNaN(until)) {
+          throw new PluginCliError("--until takes a date and time.", {
+            code: "invalid_until",
+            exitCode: 2,
+          });
+        }
         const parsed = answerQueueInputSchema.safeParse({
           entryId: positionals.entryId,
           action: options.action,
@@ -654,6 +679,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
           ...(options.value?.length ? { values: options.value } : {}),
           ...(options.text === undefined ? {} : { text: options.text }),
           ...(answers === undefined ? {} : { answers }),
+          ...(until === undefined ? {} : { until }),
         });
         if (!parsed.success) {
           throw new PluginCliError(z.prettifyError(parsed.error), {

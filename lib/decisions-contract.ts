@@ -161,6 +161,8 @@ export type QueueEntry = z.output<typeof queueEntrySchema>;
 
 export const queueSchema = z.object({
   entries: z.array(queueEntrySchema),
+  /** Card items the user put off, next to come back first. */
+  later: z.array(queueEntrySchema.extend({ until: z.number() })),
   held: z.array(
     z.object({
       answerId: z.string(),
@@ -234,10 +236,14 @@ export const answerQueueInputSchema = z
       "allowAlways",
       "deny",
       "decline",
+      "later",
+      "now",
     ]),
     values: z.array(z.string().min(1)).max(8).optional(),
     text: z.string().trim().min(1).max(4096).optional(),
     answers: answersSchema.optional(),
+    /** For `later`: when a card item comes back, in milliseconds since 1970. */
+    until: z.number().int().positive().optional(),
     holdSeconds: z.number().min(0).max(10).default(5),
   })
   .strict();
@@ -291,13 +297,14 @@ export const decisionsContractEntries = {
   },
   actOnCard: {
     experimental_description:
-      "Answer, run, dismiss, check off, or hand back one item of a decision card.",
+      "Answer, run, dismiss, check off, or hand back one item of a decision card, or put it off until a time.",
     input: z
       .object({
         threadId,
         itemId: z.string().trim().min(1),
-        action: z.enum(["answer", "run", "notNow", "handBack", "done", "reopen"]),
+        action: z.enum(["answer", "run", "notNow", "handBack", "done", "reopen", "later", "now"]),
         answer: z.string().trim().min(1).max(2000).optional(),
+        until: z.number().int().positive().optional(),
       })
       .strict(),
     output: ok,
