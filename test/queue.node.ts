@@ -555,6 +555,62 @@ describe("answers", () => {
   );
 
   it(
+    "puts one item of a card off and leaves the others and the thread alone",
+    withApp(async (app) => {
+      app.add("cards");
+      const post = { summary: "s", nextSteps: ["Order seeds"], looseEnds: ["Try the new hose"] };
+      app.card("cards", post, app.now);
+      const [order, hose] = (await app.queue()).entries;
+      assert.equal((await app.answer(hose!.id, "later")).reason, "Say until when.");
+      const until = Date.now() + HOUR;
+
+      const held = await app.answer(hose!.id, "later", { until });
+      assert.deepEqual(await app.kinds(), [["ready", "cards"]]);
+      assert.equal((await app.undo(held.answerId!)).ok, true);
+      assert.equal((await app.queue()).entries.length, 2);
+
+      assert.equal((await app.answer(hose!.id, "later", { until, holdSeconds: 0 })).ok, true);
+      const { entries, later } = await app.queue();
+      assert.deepEqual(
+        entries.map(({ id }) => id),
+        [order!.id],
+      );
+      assert.deepEqual(
+        later.map(({ id, until: back }) => [id, back]),
+        [[hose!.id, until]],
+      );
+      assert.deepEqual(app.calls, []);
+      const { cards } = (await app.harness.behavior.callRpc("listDecisions", {
+        projectId: null,
+      })) as { cards: Array<{ items: unknown[] }> };
+      assert.equal(cards[0]!.items.length, 2);
+
+      const itemId = hose!.source.type === "card" ? hose!.source.itemId : "";
+      const back = { threadId: "cards", itemId, action: "now" };
+      assert.deepEqual(await app.harness.behavior.callRpc("actOnCard", back), { ok: true });
+      assert.equal((await app.queue()).entries.length, 2);
+    }),
+  );
+
+  it(
+    "brings an item back when its time is over",
+    withApp(async (app) => {
+      app.add("cards");
+      app.card("cards", { summary: "s", looseEnds: ["Try the new hose"] }, app.now);
+      const [hose] = (await app.queue()).entries;
+      const until = Date.now() + 400;
+      assert.equal((await app.answer(hose!.id, "later", { until, holdSeconds: 0 })).ok, true);
+      assert.deepEqual((await app.queue()).entries, []);
+      const list = () => app.harness.behavior.callRpc("listDecisions", { projectId: null });
+      assert.deepEqual(((await list()) as { cards: unknown[] }).cards, []);
+      await new Promise((resolve) => setTimeout(resolve, until - Date.now() + 20));
+      const queue = await app.queue();
+      assert.deepEqual([queue.entries.length, queue.later.length], [1, 0]);
+      assert.equal((await app.answer(hose!.id, "later", { until, holdSeconds: 0 })).ok, false);
+    }),
+  );
+
+  it(
     "retries, leaves or asks a failed thread",
     withApp(async (app) => {
       app.add("broke", { status: "error" });

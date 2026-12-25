@@ -9,6 +9,7 @@
 import { z } from "zod";
 import {
   cardItemSchema,
+  isPutOff,
   type CardItem,
   type DecisionCardInput,
   type StoredCard,
@@ -207,6 +208,21 @@ export function withRelisted(input: DecisionCardInput): DecisionCardInput {
     (end) => !listed.some((other) => sameWording(end, other)),
   );
   return { ...input, looseEnds: [...listed, ...added] };
+}
+
+/** A new card with what the user put off on the current one still put off. */
+export function keepPutOff(card: StoredCard, current: StoredCard | null, now: number): StoredCard {
+  const waiting = current?.items.filter((item) => isPutOff(item, now)) ?? [];
+  if (waiting.length === 0) return card;
+  return {
+    ...card,
+    items: card.items.map((item) => {
+      const same = waiting.find(
+        (other) => other.kind === item.kind && sameWording(other.text, item.text),
+      );
+      return same === undefined ? item : { ...item, laterUntil: same.laterUntil };
+    }),
+  };
 }
 
 /** The finished item a posted one most resembles, or null when none comes close. */

@@ -60,6 +60,8 @@ export interface QueueItem {
   entry: QueueEntry;
   questions: QueueQuestion[];
   grants?: { once: Grant | null; session: Grant | null };
+  /** When the user wants to see it again, as they last said. */
+  laterUntil?: number;
 }
 
 export interface PendingLike {
@@ -327,6 +329,7 @@ export function cardItems(base: EntryBase, card: StoredCard): QueueItem[] {
     return [
       {
         questions: [],
+        ...(item.laterUntil === undefined ? {} : { laterUntil: item.laterUntil }),
         entry: {
           ...base,
           ...blank,
@@ -391,8 +394,9 @@ export type Delivery =
   | {
       do: "card";
       itemId: string;
-      action: "answer" | "run" | "done" | "handBack" | "notNow";
+      action: "answer" | "run" | "done" | "handBack" | "notNow" | "later" | "now";
       answer?: string;
+      until?: number;
     }
   | { do: "retry" | "continue" | "dismiss" }
   | { do: "say"; text: string };
@@ -480,30 +484,42 @@ function planDecision(item: QueueItem, input: AnswerQueueInput): Planned {
   };
 }
 
+const CARD_ACTS = {
+  "ready run": { action: "run", label: "Run" },
+  "ready handBack": { action: "notNow", label: "Not now" },
+  "loose done": { action: "done", label: "Done" },
+  "loose handBack": { action: "handBack", label: "Hand back" },
+} as const;
+
 function planCard(item: QueueItem, input: AnswerQueueInput): Planned {
   const { entry } = item;
   if (entry.source.type !== "card") return CANNOT;
   const { itemId } = entry.source;
-  const act = (action: "run" | "done" | "handBack" | "notNow", label: string): Planned => ({
-    ok: true,
-    label,
-    delivery: { do: "card", itemId, action },
-  });
-  if (entry.kind === "question" && input.action === "answer") {
-    const values = input.values ?? [];
-    if (values.length > 1) return refuse("Pick only one option.");
-    if (values.some((value) => !entry.options.some((option) => option.value === value))) {
-      return refuse("That option isn't offered any more.");
-    }
-    const answer = [...values, ...(input.text ? [input.text] : [])].join(": ");
-    if (answer === "") return refuse("Empty answer.");
-    return { ok: true, label: answer, delivery: { do: "card", itemId, action: "answer", answer } };
+  if (input.action === "later") {
+    const { until } = input;
+    if (until === undefined) return refuse("Say until when.");
+    return { ok: true, label: "Later", delivery: { do: "card", itemId, action: "later", until } };
   }
-  if (entry.kind === "ready" && input.action === "run") return act("run", "Run");
-  if (entry.kind === "ready" && input.action === "handBack") return act("notNow", "Not now");
-  if (entry.kind === "loose" && input.action === "done") return act("done", "Done");
-  if (entry.kind === "loose" && input.action === "handBack") return act("handBack", "Hand back");
-  return CANNOT;
+  if (input.action === "now" && item.laterUntil !== undefined) {
+    return { ok: true, label: "Now", delivery: { do: "card", itemId, action: "now" } };
+  }
+  if (entry.kind === "question" && input.action === "answer") {
+    return planCardAnswer(entry, itemId, input);
+  }
+  const act = CARD_ACTS[`${entry.kind} ${input.action}` as keyof typeof CARD_ACTS];
+  if (act === undefined) return CANNOT;
+  return { ok: true, label: act.label, delivery: { do: "card", itemId, action: act.action } };
+}
+
+function planCardAnswer(entry: QueueEntry, itemId: string, input: AnswerQueueInput): Planned {
+  const values = input.values ?? [];
+  if (values.length > 1) return refuse("Pick only one option.");
+  if (values.some((value) => !entry.options.some((option) => option.value === value))) {
+    return refuse("That option isn't offered any more.");
+  }
+  const answer = [...values, ...(input.text ? [input.text] : [])].join(": ");
+  if (answer === "") return refuse("Empty answer.");
+  return { ok: true, label: answer, delivery: { do: "card", itemId, action: "answer", answer } };
 }
 
 export function planAnswer(item: QueueItem, input: AnswerQueueInput): Planned {

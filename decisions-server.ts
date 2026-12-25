@@ -14,6 +14,8 @@ import {
   decisionCardInputSchema,
   endsMidTask,
   excerpt,
+  isWaiting,
+  nextReturn,
   firstSentence,
   githubRepoFromRemote,
   openItemCount,
@@ -35,6 +37,7 @@ import {
   findRepeats,
   forgetFinished,
   isUnchangedRepost,
+  keepPutOff,
   markTold,
   newlyCheckedOff,
   readFinished,
@@ -48,6 +51,7 @@ import {
 } from "./lib/finished-items.ts";
 import { DECISION_TAGS, type CoordinatorRow, type Decisions } from "./lib/decisions-contract.ts";
 import {
+  nextWakeDelayMs,
   snoozedFamilyIds,
   type ThreadActivitySignals,
   type ThreadLifecycleRow,
@@ -258,6 +262,7 @@ type CardChange = {
   itemId: string;
   action: CardAction["kind"];
   answer?: string;
+  until?: number;
 };
 
 export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
@@ -318,12 +323,33 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     }
   };
 
+  let comeback: { at: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  deps.signal.addEventListener("abort", () => clearTimeout(comeback?.timer), { once: true });
+  /** Has every list read again when the next item that was put off is back. */
+  const expectComeback = (cards: Iterable<StoredCard>) => {
+    const now = Date.now();
+    const at = nextReturn(cards, now);
+    if (at === null || deps.signal.aborted || (comeback !== null && comeback.at <= at)) return;
+    clearTimeout(comeback?.timer);
+    const timer = setTimeout(
+      () => {
+        comeback = null;
+        invalidateDecisions();
+        invalidateCoordinators();
+      },
+      nextWakeDelayMs([at], now)!,
+    );
+    timer.unref?.();
+    comeback = { at, timer };
+  };
+
   const readCards = async (threadIds: readonly string[]) => {
     const cards = new Map<string, StoredCard>();
     for await (const { threadId, metadata } of readMetadata(threadIds)) {
       const parsed = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]);
       if (parsed.success) cards.set(threadId, parsed.data);
     }
+    expectComeback(cards.values());
     return cards;
   };
 
@@ -489,6 +515,10 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       const thread = byId.get(threadId);
       if (thread === undefined || thread.archivedAt !== null) continue;
       if (openItemCount(card) === 0 || userSnoozed(thread)) continue;
+      if (!card.items.some((item) => isWaiting(item, now))) {
+        shownIds.add(threadId);
+        continue;
+      }
       cards.push({
         ...base(thread, card.postedAt),
         summary: card.summary,
@@ -886,6 +916,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     const targets = [...threads, ...personalOpen];
     const statuses = new Map<string, z.output<typeof storedStatusSchema>>();
     const asked = new Map<string, number>();
+    const now = Date.now();
     for await (const { threadId, metadata } of readMetadata(targets.map((thread) => thread.id))) {
       const status = storedStatusSchema.safeParse(metadata[COORDINATOR_STATUS_KEY]);
       if (status.success) statuses.set(threadId, status.data);
@@ -893,8 +924,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       if (card.success) {
         asked.set(
           threadId,
-          card.data.items.filter((item) => item.kind === "question" && item.state === "open")
-            .length,
+          card.data.items.filter((item) => item.kind === "question" && isWaiting(item, now)).length,
         );
       }
     }
@@ -1281,7 +1311,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         }
         await writeCard(
           ctx.threadId,
-          card.items.length === 0 ? null : card,
+          card.items.length === 0 ? null : keepPutOff(card, current, now),
           markTold(finished, finished),
           [REJECTED_CARD_KEY],
         );
@@ -1336,9 +1366,13 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     const action: CardAction =
       input.action === "answer"
         ? { kind: "answer", answer: input.answer ?? "" }
-        : { kind: input.action };
+        : input.action === "later"
+          ? { kind: "later", until: input.until ?? 0 }
+          : { kind: input.action };
     if (action.kind === "answer" && action.answer === "")
       return { ok: false, reason: "Empty answer." };
+    if (action.kind === "later" && action.until <= Date.now())
+      return { ok: false, reason: "That time is over." };
     const result = applyCardAction(card, input.itemId, action);
     if (result === null) return { ok: false, reason: "That item cannot do this." };
     const item = result.card.items.find((candidate) => candidate.id === input.itemId)!;
@@ -1347,7 +1381,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       result.card,
       action.kind === "reopen"
         ? forgetFinished(finished, item.text)
-        : action.kind === "notNow"
+        : ["notNow", "later", "now"].includes(action.kind)
           ? finished
           : rememberFinished(finished, item, Date.now()),
     );

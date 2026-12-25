@@ -14,11 +14,14 @@ import {
   githubRepoFromRemote,
   median,
   mttrSeries,
+  isWaiting,
+  nextReturn,
   openItemCount,
   saysNothingForUser,
   workerConcurrency,
 } from "../lib/decisions";
 import {
+  keepPutOff,
   confirmedItems,
   findRepeats,
   FINISHED_MAX_AGE_MS,
@@ -95,6 +98,19 @@ describe("decision cards", () => {
     );
   });
 
+  test("an item is put off without a word, until something is done about it", () => {
+    const later = applyCardAction(card, "l0", { kind: "later", until: 50 })!;
+    expect(later.message).toBeNull();
+    const end = later.card.items[2]!;
+    expect([isWaiting(end, 49), isWaiting(end, 50)]).toEqual([false, true]);
+    expect(nextReturn([card, later.card], 49)).toBe(50);
+    expect(nextReturn([later.card], 50)).toBeNull();
+    expect(applyCardAction(later.card, "l0", { kind: "now" })!.card).toEqual(card);
+    const done = applyCardAction(later.card, "l0", { kind: "done" })!.card;
+    expect(done.items[2]!.laterUntil).toBeUndefined();
+    expect(applyCardAction(done, "l0", { kind: "later", until: 50 })).toBeNull();
+  });
+
   test("actions that do not fit the item are refused", () => {
     expect(applyCardAction(card, "q0", { kind: "run" })).toBeNull();
     expect(applyCardAction(card, "n0", { kind: "done" })).toBeNull();
@@ -106,6 +122,16 @@ describe("finished items", () => {
   const git = "Open Seven and click Update for git";
   const long = `${git} (security fix for CVE-2026-1234, still pending on this Mac)`;
   const node = "Open Seven and click Update for node";
+
+  test("an item listed again in the same words stays put off", () => {
+    const old = cardFromInput({ summary: "s", looseEnds: [git, node] }, 1);
+    const off = applyCardAction(old, "l0", { kind: "later", until: 50 })!.card;
+    const next = cardFromInput({ summary: "t", nextSteps: [git], looseEnds: [node, git] }, 2);
+    const times = (now: number) => keepPutOff(next, off, now).items.map((item) => item.laterUntil);
+    expect(times(49)).toEqual([undefined, undefined, 50]);
+    expect(times(50)).toEqual([undefined, undefined, undefined]);
+  });
+
   const card = (input: Partial<Parameters<typeof cardFromInput>[0]>, at = 1) =>
     cardFromInput({ summary: "s", ...input }, at);
   /** The memory after the user finished the first item of a card. */

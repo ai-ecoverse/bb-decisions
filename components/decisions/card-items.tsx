@@ -7,12 +7,14 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { Checkbox } from "../../vendor/ui/src/checkbox.tsx";
 import { cn } from "../../vendor/ui/src/utils.ts";
+import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
-import type { CardItem } from "../../lib/decisions";
+import { isPutOff, type CardItem } from "../../lib/decisions";
+import { formatWakeTime } from "../../lib/lifecycle";
 import { report } from "./report";
 import { ActionButton, Caption, Icon, ReplyBox, Settled } from "./decision-ui";
 
-type CardAction = "answer" | "run" | "notNow" | "handBack" | "done" | "reopen";
+type CardAction = "answer" | "run" | "notNow" | "handBack" | "done" | "reopen" | "now";
 
 export function CardItems({
   threadId,
@@ -31,9 +33,12 @@ export function CardItems({
       act.mutate({ threadId, itemId: item.id, action, ...(answer ? { answer } : {}) }),
       "Could not update the card",
     );
-  const questions = items.filter((item) => item.kind === "question");
-  const next = items.filter((item) => item.kind === "next");
-  const loose = items.filter((item) => item.kind === "loose");
+  const now = useMinuteClock();
+  const later = items.filter((item) => isPutOff(item, now));
+  const shown = items.filter((item) => !later.includes(item));
+  const questions = shown.filter((item) => item.kind === "question");
+  const next = shown.filter((item) => item.kind === "next");
+  const loose = shown.filter((item) => item.kind === "loose");
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {questions.map((item) => (
@@ -114,6 +119,24 @@ export function CardItems({
               ) : item.state === "handedBack" ? (
                 <Settled>Handed back</Settled>
               ) : null}
+            </ItemLine>
+          ))}
+        </ItemGroup>
+      ) : null}
+      {later.length > 0 ? (
+        <ItemGroup label="Later">
+          {later.map((item) => (
+            <ItemLine
+              key={item.id}
+              item={item}
+              leading={<Icon name="Clock" aria-hidden className="size-3.5 text-muted-foreground" />}
+            >
+              <span className="flex h-6 items-center px-2 text-xs text-muted-foreground">
+                {formatWakeTime(item.laterUntil!, new Date(now))}
+              </span>
+              <ActionButton disabled={act.isPending} onClick={() => run(item, "now")}>
+                Now
+              </ActionButton>
             </ItemLine>
           ))}
         </ItemGroup>
