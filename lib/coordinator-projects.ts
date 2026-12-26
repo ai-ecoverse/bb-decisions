@@ -116,6 +116,39 @@ export function groupProjects(
   }));
 }
 
+/**
+ * Every bb project each list covers: those on it, and those that share a
+ * repository with one of them, such as a second checkout.
+ */
+export function coveredProjects(
+  lists: ReadonlyMap<string, readonly string[]>,
+  projects: ProjectsById,
+  measured: Readings<RepoMeasurement>,
+): Map<string, string[]> {
+  const canonical = (repo: string) => repoKey(measured.get(repoKey(repo))?.value?.repo ?? repo);
+  const byRepo = new Map<string, string[]>();
+  const repos = new Map<string, string>();
+  for (const [id, { remote }] of projects) {
+    const repo = githubRepoFromRemote(remote);
+    if (repo === null) continue;
+    const key = canonical(repo);
+    repos.set(id, key);
+    byRepo.set(key, [...(byRepo.get(key) ?? []), id]);
+  }
+  return new Map(
+    [...lists].map(([owner, entries]) => {
+      const ids = entries.flatMap((entry) => {
+        const key = entry.includes("/") ? canonical(entry) : repos.get(entry);
+        return [
+          ...(projects.has(entry) ? [entry] : []),
+          ...(key === undefined ? [] : (byRepo.get(key) ?? [])),
+        ];
+      });
+      return [owner, [...new Set(ids)]];
+    }),
+  );
+}
+
 export const rolledUpProjectSchema = z.object({
   label: z.string(),
   repo: z.string().nullable(),

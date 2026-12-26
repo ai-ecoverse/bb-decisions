@@ -8,18 +8,6 @@ export const DECISION_TAGS = {
   decisions: "decisions",
   coordinators: "coordinators",
   queue: "queue",
-  setCoordinator: {
-    experimental_description:
-      "Make a root thread a coordinator (on), take it off (off), or leave it to the classifier (auto).",
-    input: z
-      .object({ threadId: z.string().trim().min(1), value: z.enum(["on", "off", "auto"]) })
-      .strict(),
-    output: z.object({
-      ok: z.boolean(),
-      isCoordinator: z.boolean(),
-      reason: z.string().optional(),
-    }),
-  },
 } as const;
 
 const threadId = z.string().trim().min(1);
@@ -86,6 +74,12 @@ export type Decisions = z.output<typeof decisionsSchema>;
 export const coordinatorRowSchema = z.object({
   threadId: z.string(),
   projectId: z.string(),
+  /**
+   * Every bb project it looks after: those on its list or its own, and those that
+   * share a repository with one of them. None for the Personal coordinator, which
+   * covers what nobody else does.
+   */
+  projectIds: z.array(z.string()),
   title: z.string(),
   /** Whether it or a thread below it runs, as the queue counts `coordinators.working`. */
   isWorking: z.boolean(),
@@ -349,6 +343,28 @@ export const decisionsContractEntries = {
     output: z.object({
       ok: z.boolean(),
       isCoordinator: z.boolean(),
+      reason: z.string().optional(),
+    }),
+  },
+  coordinatorSetup: {
+    experimental_description:
+      "What a new coordinator of a project starts with: its title and the brief for its first message, and which threads look after the project now.",
+    input: z.object({ projectId: z.string().trim().min(1) }).strict(),
+    output: z.object({
+      title: z.string(),
+      brief: z.string(),
+      coordinators: z.array(z.string()),
+    }),
+    tags: () => [DECISION_TAGS.coordinators],
+  },
+  startCoordinator: {
+    experimental_description:
+      "Make a root thread its project's coordinator: marks and names it, and sets up the hourly check. Safe to repeat. `hasCheck` is false when only the check failed.",
+    input: z.object({ threadId: z.string().trim().min(1) }).strict(),
+    output: z.object({
+      ok: z.boolean(),
+      title: z.string().optional(),
+      hasCheck: z.boolean(),
       reason: z.string().optional(),
     }),
   },

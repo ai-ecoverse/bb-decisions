@@ -417,6 +417,22 @@ export default async function plugin(bb: BbPluginApi) {
       options: ["off", "claude-haiku"],
       default: "off",
     },
+    coordinatorBrief: {
+      type: "string",
+      experimental_multiline: true,
+      label: "Brief for new coordinators",
+      description:
+        "What a coordinator starts with. Empty uses the brief that comes with Decisions. {{project}}, {{projectId}} and {{repository}} are filled in.",
+      default: "",
+    },
+    coordinatorReminder: {
+      type: "string",
+      experimental_multiline: true,
+      label: "Hourly reminder for coordinators",
+      description:
+        "What the hourly check sends to a coordinator while there is news in its projects. Empty uses the reminder that comes with Decisions. {{projects}} and {{snoozeMinutes}} are filled in.",
+      default: "",
+    },
   });
   // Agents snooze their own thread. The tool is offered only while the
   // setting is on; `configure` is synchronous, so the setting is mirrored.
@@ -462,8 +478,11 @@ export default async function plugin(bb: BbPluginApi) {
       return {
         idleMinutes: Number.isFinite(idle) && idle >= 0 ? idle : 30,
         statusModel: values.coordinatorStatusModel === "claude-haiku" ? "claude-haiku" : "off",
+        brief: values.coordinatorBrief ?? "",
+        reminder: values.coordinatorReminder ?? "",
       };
     },
+    text: agentText,
     gh: async () => {
       if (decisionsGhPath === undefined) {
         decisionsGhPath = await resolveGhPath(shutdownForDecisions.signal);
@@ -2223,9 +2242,10 @@ export default async function plugin(bb: BbPluginApi) {
         rename: renameCommand,
         ...decisions.queue.commands,
         ...decisions.search.commands,
+        ...decisions.setup.commands,
         coordinator: cliCommand({
           summary:
-            "Show whether a thread counts as a coordinator and why, and which projects it looks after. Override with --set on|off|auto; list its projects with --projects.",
+            "Show whether a thread counts as a coordinator and why, and which projects it looks after. Override with --set on|off|auto; list its projects with --projects; start a new one with --start.",
           positionals: [
             {
               name: "threadId",
@@ -2236,6 +2256,11 @@ export default async function plugin(bb: BbPluginApi) {
             set: {
               type: "string",
               description: "on or off to override the classifier for this thread, auto to clear.",
+            },
+            start: {
+              type: "boolean",
+              description:
+                "Make this thread its project's coordinator: mark and name it, and set up the hourly check. Safe to repeat.",
             },
             projects: {
               type: "string",
@@ -2257,6 +2282,12 @@ export default async function plugin(bb: BbPluginApi) {
                 exitCode: 2,
               });
             }
+            if (options.start === true && options.set !== undefined) {
+              throw new PluginCliError("--start turns the coordinator on; leave out --set.", {
+                code: "invalid_override",
+                exitCode: 2,
+              });
+            }
             const projects =
               options.projects === undefined || options.projects.trim() === "auto"
                 ? undefined
@@ -2267,6 +2298,8 @@ export default async function plugin(bb: BbPluginApi) {
             if (options.projects !== undefined) {
               await decisions.setCoordinatorProjects(threadId, projects?.entries ?? null);
             }
+            const started =
+              options.start === true ? await decisions.setup.startCoordinator(threadId) : undefined;
             const result =
               options.set === undefined
                 ? await decisions.explainCoordinator(threadId)
@@ -2279,6 +2312,11 @@ export default async function plugin(bb: BbPluginApi) {
                 result.override ? `, overridden ${result.override}` : ""
               }`,
               ...result.verdict.reasons.map((reason) => `  ${reason}`),
+              ...(started === undefined
+                ? []
+                : [
+                    `${started.title}: ${started.reason ?? "checked every hour while there is news"}`,
+                  ]),
               ...(options.projects !== undefined && projects === undefined
                 ? ["Project list cleared: the row covers the thread's own project."]
                 : await decisions.describeCoordinatorProjects(threadId)),
