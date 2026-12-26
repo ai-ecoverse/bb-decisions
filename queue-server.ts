@@ -22,6 +22,7 @@ import {
   type QueueItem,
   type QueueQuestion,
 } from "./lib/queue.ts";
+import { isRunning, threadFamilies } from "./lib/thread-families.ts";
 import { hasWorkLeft, standsStill, unfinishedWords, type FamilyMember } from "./lib/stuck.ts";
 import { listOpenThreads } from "./lib/coordinator-threads.ts";
 
@@ -56,7 +57,6 @@ export interface QueueDeps {
   isOpenFailure(thread: Thread, now: number, dismissed: Readonly<Record<string, number>>): boolean;
   isFailed(thread: Thread): boolean;
   titleOf(thread: Thread): string;
-  hasLiveWork(activity: Thread["activity"] | undefined): boolean;
   coordinatorThreads(open: Thread[]): Promise<Thread[]>;
   repoCounts(
     coordinators: readonly Thread[],
@@ -158,10 +158,6 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
     return words;
   };
 
-  const isRunning = (thread: Thread) =>
-    (thread.status !== "idle" && thread.status !== "error") ||
-    deps.hasLiveWork(thread.activity as Thread["activity"] | undefined);
-
   const readState = async () => {
     const now = Date.now();
     const [listed, snoozes, dismissed] = await Promise.all([
@@ -176,26 +172,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       deps.projects([...new Set(visible.map((thread) => thread.projectId))]),
       deps.readCards(open.map((thread) => thread.id)),
     ]);
-    const byId = new Map(open.map((thread) => [thread.id, thread]));
-    const children = new Map<string, Thread[]>();
-    const parentOf = (thread: Thread) =>
-      thread.originKind === "fork" || thread.parentThreadId === null
-        ? undefined
-        : byId.get(thread.parentThreadId);
-    for (const thread of open) {
-      const parent = parentOf(thread);
-      if (parent !== undefined)
-        children.set(parent.id, [...(children.get(parent.id) ?? []), thread]);
-    }
-    const familyOf = (root: Thread): Thread[] => {
-      const family = [root];
-      for (const member of family) {
-        for (const child of children.get(member.id) ?? []) {
-          if (!family.includes(child)) family.push(child);
-        }
-      }
-      return family;
-    };
+    const { parentOf, familyOf, isFamilyRunning } = threadFamilies(open);
     const coordinatorIds = new Set(coordinators.map((thread) => thread.id));
     const coordinatorOf = (thread: Thread): QueueEntry["coordinator"] => {
       const seen = new Set<string>();
@@ -231,6 +208,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       coordinators,
       parentOf,
       familyOf,
+      isFamilyRunning,
       base,
     };
   };
@@ -529,8 +507,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       held,
       coordinators: {
         total: state.coordinators.length,
-        working: state.coordinators.filter((thread) => state.familyOf(thread).some(isRunning))
-          .length,
+        working: state.coordinators.filter(state.isFamilyRunning).length,
       },
       pulls:
         counts.length === 0

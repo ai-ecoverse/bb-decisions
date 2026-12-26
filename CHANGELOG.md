@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `listCoordinators` names each coordinator (`title`) and says whether it or one of
+  its workers is at work (`isWorking`), by the same rule as the queue's count. An app
+  can list them without loading all threads.
 - One item of a decision card can be put off until a time, without snoozing its
   thread: `answerQueue` takes `later` with `until`, and from a terminal it is
   `bb decisions answer <entry> --action later --until <time>`. The queue lists
