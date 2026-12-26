@@ -47,16 +47,24 @@ export function useBackgroundCommandAges(
   const requested = useRef(new Map<string, number>());
   const candidates = useMemo(() => candidateKey(threads), [threads]);
 
+  // Starts of threads that left the candidates are dropped while rendering, so
+  // a thread that comes back is read again rather than shown a stale start.
+  const [seen, setSeen] = useState(candidates);
+  if (seen !== candidates) {
+    setSeen(candidates);
+    const counts = parseCandidates(candidates);
+    setStarts((current) => {
+      const kept = new Map([...current].filter(([threadId]) => counts.has(threadId)));
+      return kept.size === current.size ? current : kept;
+    });
+  }
+
   useEffect(() => {
     const counts = parseCandidates(candidates);
     const answered = requested.current;
     for (const threadId of answered.keys()) {
       if (!counts.has(threadId)) answered.delete(threadId);
     }
-    setStarts((current) => {
-      const kept = new Map([...current].filter(([threadId]) => counts.has(threadId)));
-      return kept.size === current.size ? current : kept;
-    });
 
     const controller = new AbortController();
     const inFlight = new Set<string>();

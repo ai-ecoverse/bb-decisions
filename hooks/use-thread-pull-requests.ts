@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRealtime, useRealtimeConnectionState, useRpc } from "@get-bb/plugin-sdk/app";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk";
 import type { gtdSidebarRpcContract } from "../lib/rpc-contract";
@@ -73,7 +73,6 @@ export function useThreadPullRequests(
   );
 
   const payloadRef = useRef(payload);
-  payloadRef.current = payload;
   const refreshGeneration = useRef(0);
   const inFlight = useRef(false);
   const queued = useRef(false);
@@ -83,84 +82,89 @@ export function useThreadPullRequests(
   const refresh = useRef<() => Promise<void>>(async () => {});
   const schedule = useRef<(immediate?: boolean) => void>(() => {});
 
-  refresh.current = async () => {
-    // One reconcile at a time. This RPC asks GitHub about every repository the
-    // visible threads live in, so two of them overlapping is two of every call.
-    if (inFlight.current) {
-      queued.current = true;
-      return;
-    }
-    const current = payloadRef.current;
-    const generation = ++refreshGeneration.current;
-    if (current.length === 0) {
-      if (generation === refreshGeneration.current) setByThreadId(new Map());
-      return;
-    }
-    inFlight.current = true;
-    lastStartedAt.current = Date.now();
-    try {
-      const result = await rpc.call("listThreadPullRequests", {
-        threads: current,
-      });
-      if (generation !== refreshGeneration.current) return;
-      setByThreadId(
-        new Map(
-          result.pullRequests.map((row) => [
-            row.threadId,
-            {
-              number: row.number,
-              title: row.title,
-              url: row.url,
-              state: row.state as SidebarPullRequest["state"],
-              attention: row.attention,
-              source: row.source,
-            },
-          ]),
-        ),
-      );
-    } catch {
-      // Keep the last index. A failed hydrate must not blank badges.
-    } finally {
-      inFlight.current = false;
-      if (queued.current) {
-        queued.current = false;
-        schedule.current();
+  // The latest closures are kept in refs for the callbacks below; they are set after
+  // each render commits, not during it.
+  useLayoutEffect(() => {
+    payloadRef.current = payload;
+    refresh.current = async () => {
+      // One reconcile at a time. This RPC asks GitHub about every repository the
+      // visible threads live in, so two of them overlapping is two of every call.
+      if (inFlight.current) {
+        queued.current = true;
+        return;
       }
-    }
-  };
+      const current = payloadRef.current;
+      const generation = ++refreshGeneration.current;
+      if (current.length === 0) {
+        if (generation === refreshGeneration.current) setByThreadId(new Map());
+        return;
+      }
+      inFlight.current = true;
+      lastStartedAt.current = Date.now();
+      try {
+        const result = await rpc.call("listThreadPullRequests", {
+          threads: current,
+        });
+        if (generation !== refreshGeneration.current) return;
+        setByThreadId(
+          new Map(
+            result.pullRequests.map((row) => [
+              row.threadId,
+              {
+                number: row.number,
+                title: row.title,
+                url: row.url,
+                state: row.state as SidebarPullRequest["state"],
+                attention: row.attention,
+                source: row.source,
+              },
+            ]),
+          ),
+        );
+      } catch {
+        // Keep the last index. A failed hydrate must not blank badges.
+      } finally {
+        inFlight.current = false;
+        if (queued.current) {
+          queued.current = false;
+          schedule.current();
+        }
+      }
+    };
 
-  /**
-   * A reconcile at most once a minute, however many reasons there are to want
-   * one.
-   *
-   * Every reason to refresh used to be a refresh. The effect below re-ran on
-   * any change to the payload — and the payload carries every visible thread's
-   * title, which agents rewrite constantly — while realtime added one per
-   * webhook that named no row. A single push to a busy repository could set
-   * off several full reconciles in a few seconds, each one asking GitHub about
-   * every repository on screen. Webhooks are the fast path and paint the badge
-   * directly; the reconcile behind them is a backfill and can wait.
-   */
-  schedule.current = (immediate = false) => {
-    const wait = immediate
-      ? 0
-      : Math.max(0, lastStartedAt.current + MIN_RECONCILE_INTERVAL_MS - Date.now());
-    // A pending trailing reconcile already covers every later request, so they
-    // collapse into it rather than queueing behind each other.
-    if (throttleTimer.current !== null) {
-      if (wait > 0) return;
-      clearTimeout(throttleTimer.current);
-      throttleTimer.current = null;
-    }
-    if (wait === 0) {
-      void refresh.current();
-      return;
-    }
-    throttleTimer.current = setTimeout(() => {
-      throttleTimer.current = null;
-      void refresh.current();
-    }, wait);
-  };
+    /**
+     * A reconcile at most once a minute, however many reasons there are to want
+     * one.
+     *
+     * Every reason to refresh used to be a refresh. The effect below re-ran on
+     * any change to the payload — and the payload carries every visible thread's
+     * title, which agents rewrite constantly — while realtime added one per
+     * webhook that named no row. A single push to a busy repository could set
+     * off several full reconciles in a few seconds, each one asking GitHub about
+     * every repository on screen. Webhooks are the fast path and paint the badge
+     * directly; the reconcile behind them is a backfill and can wait.
+     */
+    schedule.current = (immediate = false) => {
+      const wait = immediate
+        ? 0
+        : Math.max(0, lastStartedAt.current + MIN_RECONCILE_INTERVAL_MS - Date.now());
+      // A pending trailing reconcile already covers every later request, so they
+      // collapse into it rather than queueing behind each other.
+      if (throttleTimer.current !== null) {
+        if (wait > 0) return;
+        clearTimeout(throttleTimer.current);
+        throttleTimer.current = null;
+      }
+      if (wait === 0) {
+        void refresh.current();
+        return;
+      }
+      throttleTimer.current = setTimeout(() => {
+        throttleTimer.current = null;
+        void refresh.current();
+      }, wait);
+    };
+  });
 
   const hydrated = useRef(false);
   useEffect(() => {
