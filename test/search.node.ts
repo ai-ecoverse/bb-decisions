@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
 import type { WorkSearch } from "../lib/decisions-contract.ts";
@@ -32,7 +32,7 @@ const thread = (id: string, extra: Record<string, unknown>) =>
 async function withSearch(
   run: (
     app: ReturnType<typeof createFakePluginHost>["harness"],
-    asked: () => Promise<string>,
+    asked: () => Promise<string[]>,
   ) => Promise<void>,
 ) {
   const folder = await mkdtemp(join(tmpdir(), "fake-gh-"));
@@ -42,9 +42,10 @@ async function withSearch(
     node("Issue", 4, "Roses wilt"),
   ];
   const reply = JSON.stringify({ data: { found: { issueCount: 3, nodes } } });
+  // The searches run at the same time, so each call has a file of its own.
   await writeFile(
     join(folder, "gh"),
-    `#!/bin/sh\necho "$@" | tr '\\n' ' ' >> "${folder}/asked"\necho >> "${folder}/asked"\ncat <<'END'\n${reply}\nEND\n`,
+    `#!/bin/sh\nprintf '%s' "$*" > "${folder}/asked.$$"\ncat <<'END'\n${reply}\nEND\n`,
     { mode: 0o755 },
   );
   const path = process.env.PATH;
@@ -95,8 +96,14 @@ async function withSearch(
       );
     index.run("env_a", 12, "https://github.com/example/garden/pull/12");
     index.run("env_b", 9, "https://github.com/example/garden/pull/9");
-    await run(harness, () => readFile(join(folder, "asked"), "utf8"));
+    // However slow the machine is, no search is given up as late.
+    mock.timers.enable({ apis: ["setTimeout"] });
+    await run(harness, async () => {
+      const calls = (await readdir(folder)).filter((name) => name.startsWith("asked."));
+      return Promise.all(calls.map((name) => readFile(join(folder, name), "utf8")));
+    });
   } finally {
+    mock.timers.reset();
     await harness.lifecycle.dispose();
     process.env.PATH = path;
   }
@@ -116,7 +123,7 @@ describe("searching pull requests and issues", () => {
         ],
       );
       // The one without an open thread doesn't hold up the other.
-      const searches = (await asked()).split("\n").filter((line) => line.includes("repo:"));
+      const searches = (await asked()).filter((call) => call.includes("repo:"));
       assert.equal(searches.length, 2);
       assert.ok(searches.every((search) => search.split("repo:").length === 2));
     });
