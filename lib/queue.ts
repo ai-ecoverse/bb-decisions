@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import type { AnswerQueueInput, QueueEntry, QueueKind } from "./decisions-contract.ts";
+import type {
+  AnswerPictures,
+  AnswerQueueInput,
+  QueueEntry,
+  QueueKind,
+} from "./decisions-contract.ts";
 import type { StoredCard } from "./decisions.ts";
 
 export const SHORT_MAX = 32;
@@ -396,6 +401,7 @@ export type Delivery =
       itemId: string;
       action: "answer" | "run" | "done" | "handBack" | "notNow" | "later" | "now";
       answer?: string;
+      pictures?: AnswerPictures;
       until?: number;
     }
   | { do: "retry" | "continue" | "dismiss" }
@@ -491,6 +497,8 @@ const CARD_ACTS = {
   "loose handBack": { action: "handBack", label: "Hand back" },
 } as const;
 
+const picturesOf = ({ pictures }: AnswerQueueInput) => (pictures === undefined ? {} : { pictures });
+
 function planCard(item: QueueItem, input: AnswerQueueInput): Planned {
   const { entry } = item;
   if (entry.source.type !== "card") return CANNOT;
@@ -509,7 +517,11 @@ function planCard(item: QueueItem, input: AnswerQueueInput): Planned {
   if (entry.kind === "ready" && input.action === "ask") {
     const answer = input.text;
     if (!answer) return refuse("Write what to ask.");
-    return { ok: true, label: answer, delivery: { do: "card", itemId, action: "answer", answer } };
+    return {
+      ok: true,
+      label: answer,
+      delivery: { do: "card", itemId, action: "answer", answer, ...picturesOf(input) },
+    };
   }
   const act = CARD_ACTS[`${entry.kind} ${input.action}` as keyof typeof CARD_ACTS];
   if (act === undefined) return CANNOT;
@@ -524,8 +536,16 @@ function planCardAnswer(entry: QueueEntry, itemId: string, input: AnswerQueueInp
   }
   const answer = [...values, ...(input.text ? [input.text] : [])].join(": ");
   if (answer === "") return refuse("Empty answer.");
-  return { ok: true, label: answer, delivery: { do: "card", itemId, action: "answer", answer } };
+  return {
+    ok: true,
+    label: answer,
+    delivery: { do: "card", itemId, action: "answer", answer, ...picturesOf(input) },
+  };
 }
+
+export const takesPictures = ({ source, kind }: QueueEntry, { action }: AnswerQueueInput) =>
+  source.type === "card" &&
+  ((kind === "question" && action === "answer") || (kind === "ready" && action === "ask"));
 
 export function planAnswer(item: QueueItem, input: AnswerQueueInput): Planned {
   const { entry } = item;

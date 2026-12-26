@@ -49,7 +49,12 @@ import {
   type FinishedState,
   type Repeat,
 } from "./lib/finished-items.ts";
-import { DECISION_TAGS, type CoordinatorRow, type Decisions } from "./lib/decisions-contract.ts";
+import {
+  DECISION_TAGS,
+  type AnswerPictures,
+  type CoordinatorRow,
+  type Decisions,
+} from "./lib/decisions-contract.ts";
 import {
   nextWakeDelayMs,
   snoozedFamilyIds,
@@ -256,6 +261,7 @@ type CardChange = {
   itemId: string;
   action: CardAction["kind"];
   answer?: string;
+  pictures?: AnswerPictures;
   until?: number;
 };
 
@@ -381,12 +387,15 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     invalidateCoordinators();
   };
 
-  const sendToThread = async (threadId: string, text: string) => {
+  const sendToThread = async (threadId: string, text: string, pictures: AnswerPictures = []) => {
     await deps.unsnoozeThenSend(threadId, async () => {
       await bb.sdk.threads.send({
         threadId,
         mode: "auto",
-        input: [{ type: "text", text, mentions: [] }],
+        input: [
+          { type: "text", text, mentions: [] },
+          ...pictures.map((picture) => ({ type: "localImage" as const, ...picture })),
+        ],
       });
     });
   };
@@ -1429,7 +1438,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     );
     if (result.message !== null) {
       try {
-        await sendToThread(input.threadId, result.message);
+        await sendToThread(input.threadId, result.message, input.pictures);
         await bb.sdk.threads.markRead({ threadId: input.threadId }).catch(() => undefined);
       } catch (error) {
         await writeCard(input.threadId, card, finished);

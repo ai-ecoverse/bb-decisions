@@ -149,7 +149,13 @@ async function load({ automations }: { automations?: () => unknown } = {}) {
         promptHistory: async () => [],
         output: async ({ threadId }) => ({ output: outputs.get(threadId) ?? "All done." }),
         send: async ({ threadId, input }) => {
-          calls.push({ do: "send", threadId, text: (input[0] as { text: string }).text });
+          const [words, ...pictures] = input;
+          calls.push({
+            do: "send",
+            threadId,
+            text: (words as { text: string }).text,
+            ...(pictures.length === 0 ? {} : { pictures }),
+          });
           return {} as never;
         },
         retry: async ({ threadId }) => {
@@ -609,6 +615,32 @@ describe("answers", () => {
         (await app.queue()).entries.map(({ id }) => id),
         [dig!.id],
       );
+    }),
+  );
+
+  it(
+    "takes along what was drawn on a design, after a restart too",
+    withApp(async (app) => {
+      app.add("cards");
+      const question = { question: "Which icon?", options: ["Eye", "Line"] };
+      app.card("cards", { summary: "s", questions: [question], looseEnds: ["Dig"] }, app.now);
+      const [icon, dig] = (await app.queue()).entries;
+      const pictures = [{ path: "drawn.png", sourceProjectId: "proj_garden" }];
+      const refused = await app.answer(dig!.id, "done", { pictures });
+      assert.equal(refused.reason, "Pictures only go with an answer to a card.");
+      const answer = { values: ["Eye"], text: "Rounder", pictures };
+      assert.equal((await app.answer(icon!.id, "answer", answer)).ok, true);
+      await app.restart();
+      app.resume();
+      await new Promise((resolve) => setTimeout(resolve, HOLD * 1000 + 60));
+      assert.deepEqual(app.calls, [
+        {
+          do: "send",
+          threadId: "cards",
+          text: "Answer to “Which icon?”: Eye: Rounder",
+          pictures: [{ type: "localImage", ...pictures[0] }],
+        },
+      ]);
     }),
   );
 

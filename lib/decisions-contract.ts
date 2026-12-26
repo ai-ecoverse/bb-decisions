@@ -218,6 +218,20 @@ const answersSchema = z.record(
   }),
 );
 
+/** Pictures that go along with an answer, as bb's project attachments or files of its host. */
+export const answerPicturesSchema = z
+  .array(
+    z
+      .object({
+        path: z.string().trim().min(1).max(4096),
+        sourceProjectId: z.string().trim().min(1).optional(),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(8);
+export type AnswerPictures = z.output<typeof answerPicturesSchema>;
+
 export const answerQueueInputSchema = z
   .object({
     entryId: z.string().trim().min(1),
@@ -239,6 +253,8 @@ export const answerQueueInputSchema = z
     values: z.array(z.string().min(1)).max(8).optional(),
     text: z.string().trim().min(1).max(4096).optional(),
     answers: answersSchema.optional(),
+    /** For an item of a card, such as a design the user drew on. */
+    pictures: answerPicturesSchema.optional(),
     /** For `later`: when a card item comes back, in milliseconds since 1970. */
     until: z.number().int().positive().optional(),
     holdSeconds: z.number().min(0).max(10).default(5),
@@ -301,6 +317,7 @@ export const decisionsContractEntries = {
         itemId: z.string().trim().min(1),
         action: z.enum(["answer", "run", "notNow", "handBack", "done", "reopen", "later", "now"]),
         answer: z.string().trim().min(1).max(2000).optional(),
+        pictures: answerPicturesSchema.optional(),
         until: z.number().int().positive().optional(),
       })
       .strict(),

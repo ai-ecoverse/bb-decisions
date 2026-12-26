@@ -49,7 +49,7 @@ bb decisions snooze [<thread>] --minutes 90 [--pr <url>]
 bb decisions shelve <thread> --shelf automation
 bb decisions rename [<thread>] --title "<title>"
 bb decisions queue [--json]                       # everything that waits for you
-bb decisions answer <entry> --value <option> [--text "<words>"] [--hold 5]
+bb decisions answer <entry> --value <option> [--text "<words>"] [--picture <file>] [--hold 5]
 bb decisions answer <entry> --action run|done|handBack|retry|continue|ask|allow|allowAlways|deny|decline
 bb decisions answer <entry> --action later --until <time>  # puts one item of a card off
 bb decisions undo <answer>                        # while the answer is still held
