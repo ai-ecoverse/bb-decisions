@@ -231,6 +231,7 @@ export const answerPicturesSchema = z
   .min(1)
   .max(8);
 export type AnswerPictures = z.output<typeof answerPicturesSchema>;
+export const PICTURES_ONLY_WITH_ANSWER = "Pictures only go with an answer to a card.";
 
 export const answerQueueInputSchema = z
   .object({

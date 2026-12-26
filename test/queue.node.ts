@@ -593,6 +593,12 @@ describe("answers", () => {
 
       const itemId = hose!.source.type === "card" ? hose!.source.itemId : "";
       const back = { threadId: "cards", itemId, action: "now" };
+      const pictures = [{ path: "drawn.png" }];
+      const drawn = { ...back, action: "done", pictures };
+      assert.deepEqual(await app.harness.behavior.callRpc("actOnCard", drawn), {
+        ok: false,
+        reason: "Pictures only go with an answer to a card.",
+      });
       assert.deepEqual(await app.harness.behavior.callRpc("actOnCard", back), { ok: true });
       assert.equal((await app.queue()).entries.length, 2);
     }),

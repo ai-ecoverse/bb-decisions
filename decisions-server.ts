@@ -50,6 +50,7 @@ import {
   type Repeat,
 } from "./lib/finished-items.ts";
 import {
+  PICTURES_ONLY_WITH_ANSWER,
   DECISION_TAGS,
   type AnswerPictures,
   type CoordinatorRow,
@@ -1447,7 +1448,10 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     }
     return { ok: true };
   };
-  const actOnCard = (input: CardChange) => inTurn(input.threadId, () => changeCard(input));
+  const actOnCard = async (input: CardChange) =>
+    input.pictures !== undefined && input.action !== "answer"
+      ? { ok: false, reason: PICTURES_ONLY_WITH_ANSWER }
+      : inTurn(input.threadId, () => changeCard(input));
 
   // ── RPC handlers ──────────────────────────────────────────────────────────
   const handlers = {

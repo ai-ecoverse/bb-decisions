@@ -2,6 +2,7 @@ import { cliCommand, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk
 import { z } from "zod";
 import {
   answerQueueInputSchema,
+  PICTURES_ONLY_WITH_ANSWER,
   type AnswerPictures,
   type AnswerQueueInput,
   type Queue,
@@ -451,7 +452,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       const item = await findItemAgain(input.entryId);
       if (item === undefined) return { ok: false, reason: NOTHING_THERE };
       if (input.pictures !== undefined && !takesPictures(item.entry, input)) {
-        return { ok: false, reason: "Pictures only go with an answer to a card." };
+        return { ok: false, reason: PICTURES_ONLY_WITH_ANSWER };
       }
       const planned = planAnswer(item, input);
       return planned.ok ? deliver(item.entry.threadId, planned.delivery) : planned;
@@ -470,7 +471,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
     }
     if (item === undefined) return { ok: false, reason: NOTHING_THERE };
     if (input.pictures !== undefined && !takesPictures(item.entry, input)) {
-      return { ok: false, reason: "Pictures only go with an answer to a card." };
+      return { ok: false, reason: PICTURES_ONLY_WITH_ANSWER };
     }
     const planned = planAnswer(item, input);
     if (!planned.ok) return planned;
