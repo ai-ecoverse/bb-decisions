@@ -2,6 +2,8 @@ import { cliCommand, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk
 import { z } from "zod";
 import {
   answerQueueInputSchema,
+  PICTURES_ONLY_WITH_ANSWER,
+  type AnswerPictures,
   type AnswerQueueInput,
   type Queue,
   type QueueEntry,
@@ -16,6 +18,7 @@ import {
   holdsUpWorkers,
   interactionItem,
   planAnswer,
+  takesPictures,
   threadItem,
   type Delivery,
   type EntryBase,
@@ -70,6 +73,7 @@ export interface QueueDeps {
     itemId: string;
     action: "answer" | "run" | "done" | "handBack" | "notNow" | "later" | "now";
     answer?: string;
+    pictures?: AnswerPictures;
     until?: number;
   }): Promise<Outcome>;
   answerInteraction(input: {
@@ -447,6 +451,9 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
     async send(input) {
       const item = await findItemAgain(input.entryId);
       if (item === undefined) return { ok: false, reason: NOTHING_THERE };
+      if (input.pictures !== undefined && !takesPictures(item.entry, input)) {
+        return { ok: false, reason: PICTURES_ONLY_WITH_ANSWER };
+      }
       const planned = planAnswer(item, input);
       return planned.ok ? deliver(item.entry.threadId, planned.delivery) : planned;
     },
@@ -463,6 +470,9 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
     if (item === undefined) return { ok: false, reason: NOTHING_THERE };
+    if (input.pictures !== undefined && !takesPictures(item.entry, input)) {
+      return { ok: false, reason: PICTURES_ONLY_WITH_ANSWER };
+    }
     const planned = planAnswer(item, input);
     if (!planned.ok) return planned;
     return heldAnswers.hold(input, item.entry.threadId, planned.label);
@@ -615,6 +625,12 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
           description: "The value of an option; repeat it to pick several.",
         },
         text: { type: "string", description: "An answer in your own words, or what to ask." },
+        picture: {
+          type: "string",
+          repeatable: true,
+          description:
+            "A picture that goes along with the answer to a card: its path on the machine of bb's server.",
+        },
         answers: {
           type: "string",
           description:
@@ -655,6 +671,9 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
           holdSeconds: options.hold,
           ...(options.value?.length ? { values: options.value } : {}),
           ...(options.text === undefined ? {} : { text: options.text }),
+          ...(options.picture?.length
+            ? { pictures: options.picture.map((path) => ({ path })) }
+            : {}),
           ...(answers === undefined ? {} : { answers }),
           ...(until === undefined ? {} : { until }),
         });
