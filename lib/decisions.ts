@@ -234,7 +234,7 @@ export function applyCardAction(
   let message: string | null = null;
   switch (action.kind) {
     case "answer":
-      if (item.kind !== "question") return null;
+      if (item.kind === "loose") return null;
       next = { ...item, state: "answered", answer: action.answer };
       message = `Answer to “${item.text}”: ${action.answer}`;
       break;

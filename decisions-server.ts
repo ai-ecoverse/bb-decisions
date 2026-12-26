@@ -1371,12 +1371,16 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     const result = applyCardAction(card, input.itemId, action);
     if (result === null) return { ok: false, reason: "That item cannot do this." };
     const item = result.card.items.find((candidate) => candidate.id === input.itemId)!;
+    // Words about a next step may ask something, so the agent can offer it again.
+    const mayComeBack =
+      ["notNow", "later", "now"].includes(action.kind) ||
+      (action.kind === "answer" && item.kind === "next");
     await writeCard(
       input.threadId,
       result.card,
       action.kind === "reopen"
         ? forgetFinished(finished, item.text)
-        : ["notNow", "later", "now"].includes(action.kind)
+        : mayComeBack
           ? finished
           : rememberFinished(finished, item, Date.now()),
     );

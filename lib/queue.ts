@@ -506,6 +506,11 @@ function planCard(item: QueueItem, input: AnswerQueueInput): Planned {
   if (entry.kind === "question" && input.action === "answer") {
     return planCardAnswer(entry, itemId, input);
   }
+  if (entry.kind === "ready" && input.action === "ask") {
+    const answer = input.text;
+    if (!answer) return refuse("Write what to ask.");
+    return { ok: true, label: answer, delivery: { do: "card", itemId, action: "answer", answer } };
+  }
   const act = CARD_ACTS[`${entry.kind} ${input.action}` as keyof typeof CARD_ACTS];
   if (act === undefined) return CANNOT;
   return { ok: true, label: act.label, delivery: { do: "card", itemId, action: act.action } };
@@ -524,7 +529,7 @@ function planCardAnswer(entry: QueueEntry, itemId: string, input: AnswerQueueInp
 
 export function planAnswer(item: QueueItem, input: AnswerQueueInput): Planned {
   const { entry } = item;
-  if (input.action === "ask" && ["stuck", "failed", "ready"].includes(entry.kind)) {
+  if (input.action === "ask" && ["stuck", "failed"].includes(entry.kind)) {
     if (input.text === undefined) return refuse("Write what to ask.");
     return { ok: true, label: input.text, delivery: { do: "say", text: input.text } };
   }
