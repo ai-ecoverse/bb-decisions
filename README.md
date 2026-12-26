@@ -42,6 +42,9 @@ The tool descriptions live in [instructions/tools](instructions/tools).
 bb decisions coordinator [<thread>]               # is it a coordinator, and why
 bb decisions coordinator <thread> --set on|off|auto   # or the row's Make coordinator button
 bb decisions coordinator [<thread>] --projects "Alpha,example-org/beta"   # auto to clear
+bb decisions coordinator-brief [<project id>]     # what a new coordinator starts with
+bb decisions coordinator <thread> --start         # make it the coordinator, with an hourly check
+bb decisions coordinator-check <thread> --dry-run # would the check remind it now, and why
 bb decisions snooze [<thread>] --minutes 90 [--pr <url>]
 bb decisions shelve <thread> --shelf automation
 bb decisions rename [<thread>] --title "<title>"
@@ -52,6 +55,20 @@ bb decisions answer <entry> --action later --until <time>  # puts one item of a 
 bb decisions undo <answer>                        # while the answer is still held
 bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title or number
 ```
+
+## Starting a coordinator
+
+A coordinator is a thread with a brief, a mark and an hourly check:
+
+```sh
+bb decisions coordinator-brief <project id> > brief.md
+bb thread spawn --project <project id> --title "Alpha Coordinator" --prompt-file brief.md
+bb decisions coordinator <thread> --start
+```
+
+An app does the same with `coordinatorSetup` and `startCoordinator`. The check is a bb automation of the project, so you can see its runs, pause it or delete it. It reminds the coordinator of its rounds (issues to dispatch, stuck PRs, the merge queue, finished workers, other threads) when something happened since the last reminder: a commit on the default branch, an issue or PR that a person changed, or a worker that failed or has been silent for two hours. Bots and release commits don't count. A quiet project gets one reminder a day. A coordinator that is at work, worked within the hour or has a message waiting is left alone. If GitHub doesn't answer, that is not taken for quiet: a reminder comes after four hours. The check ends when the thread is archived, deleted or taken off.
+
+The brief and the reminder are in [instructions](instructions), and two settings replace them with your own.
 
 ## Finding PRs and issues
 
@@ -84,11 +101,13 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 Under **Settings → Plugins → Decisions**. The ones Decisions adds to GTD Sidebar's:
 
-| Setting                                               | Default | Effect                                                                                                                                                                                                                 |
-| ----------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Let agents post decision cards (`agentDecisionCards`) | Off     | Offers `post_decision_card`, and `set_coordinator_status` to coordinators.                                                                                                                                             |
-| Decisions: idle minutes (`decisionIdleMinutes`)       | 30      | How long an unread turn without a card waits before it joins the Decisions list.                                                                                                                                       |
-| Coordinator status lines (`coordinatorStatusModel`)   | `off`   | `claude-haiku` rewrites a coordinator's last message into its status line with Claude Code's smallest model on the bb server's machine (no tools, settings or saved session). `off` uses the message's first sentence. |
+| Setting                                                  | Default | Effect                                                                                                                                                                                                                 |
+| -------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Let agents post decision cards (`agentDecisionCards`)    | Off     | Offers `post_decision_card`, and `set_coordinator_status` to coordinators.                                                                                                                                             |
+| Decisions: idle minutes (`decisionIdleMinutes`)          | 30      | How long an unread turn without a card waits before it joins the Decisions list.                                                                                                                                       |
+| Coordinator status lines (`coordinatorStatusModel`)      | `off`   | `claude-haiku` rewrites a coordinator's last message into its status line with Claude Code's smallest model on the bb server's machine (no tools, settings or saved session). `off` uses the message's first sentence. |
+| Brief for new coordinators (`coordinatorBrief`)          | Empty   | What `coordinator-brief` and `coordinatorSetup` give instead of the built-in brief. `{{project}}`, `{{projectId}}` and `{{repository}}` are filled in.                                                                 |
+| Hourly reminder for coordinators (`coordinatorReminder`) | Empty   | What the check sends instead of the built-in reminder. `{{projects}}` and `{{snoozeMinutes}}` are filled in.                                                                                                           |
 
 Coordinator rows read GitHub through the `gh` CLI on the bb server once an hour. A **Personal** coordinator covers Personal and every project without its own coordinator. Its open count and 14-day sparkline include both top-level threads and subthreads. Each thread counts toward its own project, whoever started it. Assigning a coordinator to a project removes that project's entire history from the Personal row.
 

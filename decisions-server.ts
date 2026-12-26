@@ -71,6 +71,7 @@ import {
 } from "./lib/repo-readings.ts";
 import {
   COORDINATOR_PROJECTS_KEY,
+  coveredProjects,
   describeProjects,
   groupProjects,
   parseProjectList,
@@ -99,6 +100,7 @@ import {
   resolveArchivedPulls,
 } from "./lib/archived-pulls.ts";
 import { hasLiveWork, threadFamilies } from "./lib/thread-families.ts";
+import { registerCoordinatorSetup } from "./coordinator-setup-server.ts";
 import { registerQueue } from "./queue-server.ts";
 import { registerSearch } from "./search-server.ts";
 import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
@@ -119,7 +121,10 @@ export interface DecisionDeps {
   settings(): Promise<{
     idleMinutes: number;
     statusModel: StatusModel;
+    brief: string;
+    reminder: string;
   }>;
+  text: Pick<InstructionFiles, "read">;
   gh(): Promise<GhRunner | null>;
   database: ReturnType<BbPluginApi["storage"]["database"]>;
   automationIds(): Promise<readonly string[]>;
@@ -737,6 +742,14 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         ? { threadId, remove: [COORDINATOR_OVERRIDE_KEY] }
         : { threadId, set: { [COORDINATOR_OVERRIDE_KEY]: value } },
     );
+    if (value === "off") {
+      // The next run of the check ends it too, so a failure here can wait.
+      await setup
+        .removeCheck(threadId)
+        .catch((error: unknown) =>
+          bb.log.warn(`decisions: ending the check of ${threadId} failed: ${String(error)}`),
+        );
+    }
     return explainCoordinator(threadId);
   };
 
@@ -799,6 +812,23 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     if (refreshing === null) scheduleCatchUp();
   };
 
+  /** Which bb projects each of these coordinators looks after, by thread id. */
+  const coverageOf = async (threads: readonly Thread[]) => {
+    const byProject = await projects(threads.map((thread) => thread.projectId));
+    const lists = new Map(
+      threads.map((thread) => {
+        const isPersonal = byProject.get(thread.projectId)?.kind === "personal";
+        return [thread.id, projectLists.get(thread.id) ?? (isPersonal ? [] : [thread.projectId])];
+      }),
+    );
+    const remotes = [...byProject.values()].flatMap(
+      ({ remote }) => githubRepoFromRemote(remote) ?? [],
+    );
+    const named = [...lists.values()].flat().filter((entry) => entry.includes("/"));
+    const repos = await repoReadings.read([...remotes, ...named].map(repoKey));
+    return coveredProjects(lists, byProject, repos);
+  };
+
   /** Resolve a list for the CLI against the projects as they are now. */
   const parseCoordinatorProjects = async (text: string) => {
     projectCache = null;
@@ -813,12 +843,21 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     );
   };
 
+  /** What one thread's metadata says about it as a coordinator, read now. */
+  const readCoordinatorMarks = async (threadId: string) => {
+    let marks: { override?: unknown; projects?: string[] | undefined } = {};
+    for await (const { metadata } of readMetadata([threadId])) {
+      marks = {
+        override: metadata[COORDINATOR_OVERRIDE_KEY],
+        projects: storedProjectsSchema.safeParse(metadata[COORDINATOR_PROJECTS_KEY]).data,
+      };
+    }
+    return marks;
+  };
+
   /** What `bb decisions coordinator` says about a thread's list; nothing without one. */
   const describeCoordinatorProjects = async (threadId: string): Promise<string[]> => {
-    let entries: string[] | undefined;
-    for await (const { metadata } of readMetadata([threadId])) {
-      entries = storedProjectsSchema.safeParse(metadata[COORDINATOR_PROJECTS_KEY]).data;
-    }
+    const { projects: entries } = await readCoordinatorMarks(threadId);
     if (entries === undefined) return [];
     const { projects: rows, projectIds, unread } = await rollUpList(entries);
     const isCoordinator = coordinatorIdSet.has(threadId);
@@ -943,7 +982,10 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const listCoordinators = async (): Promise<{ coordinators: CoordinatorRow[] }> => {
     const open = await listOpenThreads(bb, deps.signal);
     const threads = await coordinatorThreads(open);
-    const rollUps = await rollUpCoordinators(threads);
+    const [rollUps, coverage] = await Promise.all([
+      rollUpCoordinators(threads),
+      coverageOf(threads),
+    ]);
     const [{ metrics, scopes }, labelsRaw, { statusModel }] = await Promise.all([
       coordinatorMetrics(threads.filter((thread) => !rollUps.has(thread.id))),
       bb.storage.kv.get(LABELS_KEY),
@@ -1000,6 +1042,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       return {
         threadId: thread.id,
         projectId: thread.projectId,
+        projectIds: coverage.get(thread.id) ?? [],
         title: titleOf(thread),
         isWorking: isFamilyRunning(thread),
         headline,
@@ -1529,6 +1572,23 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     dismiss: handlers.dismissFailure,
   });
 
+  const setup = registerCoordinatorSetup(bb, {
+    signal: deps.signal,
+    text: deps.text,
+    settings: deps.settings,
+    gh: deps.gh,
+    projects,
+    coverage: async () => coverageOf(await coordinatorThreads()),
+    groups: async (threadId, projectId) => {
+      const { projects: entries } = await readCoordinatorMarks(threadId);
+      return (await groupsFor(entries ?? [projectId])).groups;
+    },
+    setCoordinator: setCoordinatorOverride,
+    isTakenOff: async (threadId) => (await readCoordinatorMarks(threadId)).override === "off",
+    titleOf,
+    sendToThread,
+  });
+
   const search = registerSearch(bb, {
     signal: deps.signal,
     database: deps.database,
@@ -1537,9 +1597,10 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   });
 
   return {
-    handlers: { ...handlers, ...queue.handlers, ...search.handlers },
+    handlers: { ...handlers, ...queue.handlers, ...search.handlers, ...setup.handlers },
     queue,
     search,
+    setup,
     registerTools,
     toolsFor,
     /** Whether a thread is a coordinator, as last decided. */

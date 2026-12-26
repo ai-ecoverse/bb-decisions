@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Start a coordinator in one go: `bb decisions coordinator <thread> --start` marks
+  the thread, names it "<project> Coordinator" and sets up an hourly check, a bb
+  automation of its own that can be paused. `bb decisions coordinator-brief
+  [<project>]` prints the brief to start it with, and an app uses
+  `coordinatorSetup` and `startCoordinator`. The check reminds the coordinator of
+  its rounds when people did something in its GitHub repositories or a worker is in
+  trouble, and once a day otherwise. It leaves a coordinator alone that is at work
+  or was within the hour, and ends with the thread. Two settings replace the brief
+  and the reminder.
+- `listCoordinators` says which bb projects each coordinator looks after
+  (`projectIds`).
 - Words typed about a next step reach the agent with the step they are about, and
   the step leaves the queue. Until now the agent got the bare words, and the step
   came back as if nothing had been said. The agent may offer it again.
