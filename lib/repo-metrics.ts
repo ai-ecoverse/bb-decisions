@@ -20,6 +20,7 @@ export const repoMeasurementSchema = z.object({
   prOpen: z.number(),
   prDraft: z.number(),
   prFailing: z.number(),
+  /** Open issues, like the closed ones below without Renovate's dashboard. */
   issuesOpen: z.number(),
   /** Issues closed in the last MTTR_DAYS days. */
   issuesClosed: z.number(),
