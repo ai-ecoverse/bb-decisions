@@ -98,6 +98,7 @@ import {
   reportPullLinks,
   resolveArchivedPulls,
 } from "./lib/archived-pulls.ts";
+import { hasLiveWork, threadFamilies } from "./lib/thread-families.ts";
 import { registerQueue } from "./queue-server.ts";
 import { registerSearch } from "./search-server.ts";
 import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
@@ -197,20 +198,6 @@ const parkingSignals = (thread: Thread): ThreadActivitySignals => ({
   isWorking: hasLiveWork(thread.activity),
   latestAttentionAt: thread.latestAttentionAt,
 });
-
-/**
- * Any live work on a thread. The parameter is optional because a host that
- * predates the field, and the SDK's own thread double, leave it off; a thread
- * with no counts to read is taken as quiet, the same as all-zero counts.
- */
-function hasLiveWork(activity: Thread["activity"] | undefined): boolean {
-  return (
-    (activity?.activeWorkflowCount ?? 0) > 0 ||
-    (activity?.activeBackgroundAgentCount ?? 0) > 0 ||
-    (activity?.activeBackgroundCommandCount ?? 0) > 0 ||
-    (activity?.activePlanModeCount ?? 0) > 0
-  );
-}
 
 /**
  * The threads on the Snoozed shelf, one per family, newest snooze first.
@@ -963,6 +950,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       deps.settings(),
     ]);
     const labels = labelsSchema.safeParse(labelsRaw).data ?? {};
+    const { isFamilyRunning } = threadFamilies(open);
     const archive = scopes.size > 0 ? await threadHistory.read() : undefined;
     const { totalsFor, personalOpen, personalArchive } = coordinatorThreadTotals(
       threads,
@@ -1012,6 +1000,8 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       return {
         threadId: thread.id,
         projectId: thread.projectId,
+        title: titleOf(thread),
+        isWorking: isFamilyRunning(thread),
         headline,
         headlineAt,
         ...totalsFor(thread),
@@ -1524,7 +1514,6 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     isOpenFailure,
     isFailed,
     titleOf,
-    hasLiveWork,
     coordinatorThreads,
     repoCounts: listedProjectCounts,
     parseQuestions,

@@ -298,6 +298,37 @@ describe("decision tools", () => {
     }
   });
 
+  it("name each coordinator, and say who is at work as the queue counts it", async () => {
+    const worker = (id: string, changes: Parameters<typeof makeThreadResponse>[0]) =>
+      makeThreadResponse({ id, projectId: "owned", status: "idle", ...changes });
+    const between = worker("between", { parentThreadId: "coord" });
+    const below = worker("below", { parentThreadId: "between", status: "active" });
+    const fork = worker("fork", {
+      parentThreadId: "coord",
+      originKind: "fork",
+      status: "active",
+    });
+    const { harness } = await loadSidebar(true, [], [between, below, fork]);
+    const read = async () => {
+      const { coordinators } = (await harness.behavior.callRpc("listCoordinators", {})) as {
+        coordinators: CoordinatorRow[];
+      };
+      const queue = (await harness.behavior.callRpc("listQueue", {})) as {
+        coordinators: { working: number };
+      };
+      assert.equal(queue.coordinators.working, coordinators.filter((row) => row.isWorking).length);
+      return coordinators.map(({ title, isWorking }) => ({ title, isWorking }));
+    };
+    try {
+      await harness.behavior.callRpc("setCoordinator", { threadId: "coord", value: "on" });
+      assert.deepEqual(await read(), [{ title: "slicc-bios", isWorking: true }]);
+      below.status = "idle";
+      assert.deepEqual(await read(), [{ title: "slicc-bios", isWorking: false }]);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
   it("are offered only with the setting on; the status tool only to threads that behave like coordinators", async () => {
     for (const enabled of [false, true]) {
       const { harness } = await loadSidebar(enabled);

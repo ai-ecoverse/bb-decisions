@@ -86,6 +86,9 @@ export type Decisions = z.output<typeof decisionsSchema>;
 export const coordinatorRowSchema = z.object({
   threadId: z.string(),
   projectId: z.string(),
+  title: z.string(),
+  /** Whether it or a thread below it runs, as the queue counts `coordinators.working`. */
+  isWorking: z.boolean(),
   headline: z.string().nullable(),
   headlineAt: z.number().nullable(),
   /** Open threads in scope, excluding coordinators. */
