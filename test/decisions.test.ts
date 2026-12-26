@@ -90,6 +90,10 @@ describe("decision cards", () => {
     expect(applyCardAction(card, "n0", { kind: "run" })!.message).toBe(
       "Go ahead: Land the retry fix",
     );
+    const words = applyCardAction(card, "n0", { kind: "answer", answer: "Only on main" })!;
+    expect(words.message).toBe("Answer to “Land the retry fix”: Only on main");
+    expect(words.card.items[1]!.state).toBe("answered");
+    expect(applyCardAction(card, "l0", { kind: "answer", answer: "Sure" })).toBeNull();
     const done = applyCardAction(card, "l0", { kind: "done" })!;
     expect(done.message).toBeNull();
     expect(applyCardAction(done.card, "l0", { kind: "reopen" })!.card.items[2]!.state).toBe("open");

@@ -593,6 +593,26 @@ describe("answers", () => {
   );
 
   it(
+    "takes words about a next step, which then is settled",
+    withApp(async (app) => {
+      app.add("cards");
+      app.card("cards", { summary: "s", nextSteps: ["Order seeds", "Dig a bed"] }, app.now);
+      const [order, dig] = (await app.queue()).entries;
+      const now = { holdSeconds: 0 };
+      assert.equal((await app.answer(order!.id, "ask", now)).ok, false);
+      assert.equal((await app.answer(order!.id, "ask", { ...now, text: "Only beans" })).ok, true);
+      assert.deepEqual(
+        app.calls.map(({ do: what, text }) => [what, text]),
+        [["send", "Answer to “Order seeds”: Only beans"]],
+      );
+      assert.deepEqual(
+        (await app.queue()).entries.map(({ id }) => id),
+        [dig!.id],
+      );
+    }),
+  );
+
+  it(
     "brings an item back when its time is over",
     withApp(async (app) => {
       app.add("cards");

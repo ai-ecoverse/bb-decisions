@@ -65,7 +65,7 @@ bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title
 | ----- | ---------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | 1     | `stuck`, `failed`                        | A thread that stands still, or whose last turn failed | `continue` (stuck), `retry` (failed), `ask` with text, `done` to leave it                           |
 | 2     | `question`, `secret`, `approval`, `plan` | An agent waits for an answer                          | `answer`; `allow`, `allowAlways`, `deny`; for a plan also `run`, or text to send it back; `decline` |
-| 3     | `ready`                                  | A next step from a decision card                      | `run`, `ask` with text, `handBack` for "not now"                                                    |
+| 3     | `ready`                                  | A next step from a decision card                      | `run`, `ask` with text that reaches the agent with the step's name, `handBack` for "not now"        |
 | 4     | `loose`                                  | Something only you can do                             | `done`, `handBack`                                                                                  |
 
 Within a group, the entry that holds up the most threads comes first, then the oldest. A `secret` entry only says that one is asked for; its value never goes through the queue. An `approval` without options has to be answered in its thread. bb can't pass words along with a refused plan, so the text follows as a message right after; the agent may still ask what to change before it reads it.

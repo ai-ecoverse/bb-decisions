@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Words typed about a next step reach the agent with the step they are about, and
+  the step leaves the queue. Until now the agent got the bare words, and the step
+  came back as if nothing had been said. The agent may offer it again.
 - `listCoordinators` names each coordinator (`title`) and says whether it or one of
   its workers is at work (`isWorking`), by the same rule as the queue's count. An app
   can list them without loading all threads.
