@@ -26,8 +26,8 @@ const repo = repos[slug.toLowerCase()];
 if (!repo || (search && repo.searchFails)) { console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
 if (search) {
   const issues = search[2] === "issue";
-  const nodes = (issues ? repo.closed : repo.merged).map(([createdAt, at]) =>
-    ({ createdAt, [issues ? "closedAt" : "mergedAt"]: at }));
+  const nodes = (issues ? repo.closed : repo.merged).map(([createdAt, at, id]) =>
+    ({ id, createdAt, [issues ? "closedAt" : "mergedAt"]: at }));
   console.log(JSON.stringify({ data: { search: {
     issueCount: nodes.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes } } }));
 } else {
@@ -38,7 +38,9 @@ if (search) {
     ...Array(repo.draft).fill(pull(true, "FAILURE")),
   ];
   console.log(JSON.stringify({ data: { repository: { nameWithOwner: slug,
-    pullRequests: { totalCount: nodes.length, nodes }, issues: { totalCount: repo.issues } } } }));
+    pullRequests: { totalCount: nodes.length, nodes }, issues: { totalCount: repo.issues },
+    renovateOpen: { nodes: repo.renovateOpen ?? [] },
+    renovateClosed: { nodes: repo.renovateClosed ?? [] } } } }));
 }
 `;
 
@@ -282,6 +284,62 @@ describe("coordinators of several projects", () => {
     const searches = readFileSync(join(dir, "log"), "utf8").match(/repo:\S+ is:issue/g);
     assert.equal(searches!.length, 2);
   });
+
+  const renovateIssue = (id: string, body: string) => ({ id, author: { login: "renovate" }, body });
+  const dashboard = (id: string) =>
+    renovateIssue(id, " - [ ] <!-- rebase-all-open-prs -->**Click on this checkbox**");
+  const configError = (id: string) =>
+    renovateIssue(id, "There is an error with this repository's Renovate configuration.");
+  const widgets = {
+    open: 0,
+    draft: 0,
+    issues: 5,
+    // The dashboard was open for 100 days; the config error took 2 hours to fix.
+    closed: [
+      [iso(4), iso(2), "I_error"],
+      [iso(2400), iso(1), "I_dashboard"],
+    ],
+    merged: [],
+    renovateOpen: [dashboard("I_open"), configError("I_open_error")],
+    renovateClosed: [dashboard("I_dashboard"), configError("I_error")],
+  };
+  const gadgets = { ...gamma, draft: 0, issues: 1, renovateOpen: [dashboard("I_gadgets")] };
+
+  withCoordinators(
+    "leaves Renovate's dashboard out of counts, estimate and sparkline",
+    async ({ bb, cli, row, refresh }) => {
+      setRepos({ "example-org/alpha": widgets, "acme/widgets": widgets, "acme/gadgets": gadgets });
+      const outdated = [
+        "decisions:coordinator-metrics:v1",
+        "decisions:repo-metrics:v1:acme/widgets",
+      ];
+      for (const key of outdated) await bb.storage.kv.set(key, {});
+      await refresh();
+      const own = (await row())!.metrics!;
+      assert.equal(own.issuesOpen, 4);
+      // One close in 14 days, not two.
+      assert.equal(own.drainDays, 56);
+      assert.equal(own.mttr[13], 2);
+      for (const key of outdated) assert.deepEqual(await bb.storage.kv.list(key), []);
+
+      await cli("--projects", "acme/widgets,acme/gadgets");
+      writeFileSync(join(dir, "log"), "");
+      await refresh();
+      const { metrics, projects } = (await row())!;
+      assert.deepEqual(
+        projects!.map(({ counts }) => [counts!.issuesOpen, counts!.issuesClosed]),
+        [
+          [4, 1],
+          [0, 0],
+        ],
+      );
+      assert.equal(metrics!.issuesOpen, 4);
+      assert.equal(metrics!.drainDays, 56);
+      assert.equal(metrics!.mttr[13], 2);
+      // Still one query for the counts and two searches per repository.
+      assert.equal(readFileSync(join(dir, "log"), "utf8").trim().split("\n").length, 6);
+    },
+  );
 
   withCoordinators(
     "says which repository is missing and still shows the others",

@@ -126,9 +126,11 @@ export interface DecisionDeps {
 }
 
 const DISMISSED_KEY = "decisions:dismissed-failures";
-const METRICS_KEY = "decisions:coordinator-metrics:v1";
+// v2 leaves out Renovate's dashboard. Numbers stored before are read afresh, not shown.
+const METRICS_KEY = "decisions:coordinator-metrics:v2";
 /** Per-repository and per-project readings, kept only for coordinators with a project list. */
-const REPO_READINGS_PREFIX = "decisions:repo-metrics:v1:";
+const REPO_READINGS_PREFIX = "decisions:repo-metrics:v2:";
+const OUTDATED_METRICS = ["decisions:coordinator-metrics:v1", "decisions:repo-metrics:v1:"];
 const WORKER_READINGS_PREFIX = "decisions:project-workers:v1:";
 const LABELS_KEY = "decisions:status-labels:v1";
 const VERDICTS_KEY = "decisions:coordinator-verdicts:v1";
@@ -1132,6 +1134,9 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
           reads,
         );
         await refreshListed(listed, reads);
+        for (const prefix of OUTDATED_METRICS) {
+          for (const key of await bb.storage.kv.list(prefix)) await bb.storage.kv.delete(key);
+        }
       } finally {
         refreshing = null;
       }

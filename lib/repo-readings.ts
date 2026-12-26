@@ -4,6 +4,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { MTTR_DAYS } from "./decisions.ts";
 import { githubGraphql, isRateLimited, type GhRunner } from "./gh-cli.ts";
+import { isRenovateDashboard, RENOVATE_CREATOR } from "./renovate-dashboard.ts";
 import type { ProjectWorkers, Reading, RepoMeasurement } from "./repo-metrics.ts";
 
 const DAY_MS = 86_400_000;
@@ -14,6 +15,7 @@ const searchPage = z.object({
   nodes: z.array(
     z
       .object({
+        id: z.string(),
         createdAt: z.string(),
         mergedAt: z.string().nullable().optional(),
         closedAt: z.string().nullable().optional(),
@@ -22,9 +24,16 @@ const searchPage = z.object({
   ),
 });
 
-async function searchAll(gh: GhRunner, query: string, maxPages: number) {
+/** Everything the search finds, without the issues in `excluded`. */
+async function searchAll(
+  gh: GhRunner,
+  query: string,
+  maxPages: number,
+  excluded: ReadonlySet<string> = new Set(),
+) {
   const resolutions: RepoMeasurement["resolutions"] = [];
   let total = 0;
+  let skipped = 0;
   let cursor: string | null = null;
   for (let page = 0; page < maxPages; page++) {
     const after: string = cursor === null ? "" : `, after: ${JSON.stringify(cursor)}`;
@@ -32,15 +41,19 @@ async function searchAll(gh: GhRunner, query: string, maxPages: number) {
       gh,
       `query { search(type: ISSUE, first: 100${after}, query: ${JSON.stringify(query)}) {
         issueCount pageInfo { hasNextPage endCursor }
-        nodes { ... on PullRequest { createdAt mergedAt } ... on Issue { createdAt closedAt } }
+        nodes { ... on PullRequest { createdAt mergedAt } ... on Issue { id createdAt closedAt } }
       } }`,
     );
     const parsed = searchPage.safeParse(
       (response.raw as { data?: { search?: unknown } } | null)?.data?.search,
     );
-    if (!parsed.success) return { total, resolutions, complete: false };
+    if (!parsed.success) return { total: total - skipped, resolutions, complete: false };
     total = parsed.data.issueCount;
     for (const node of parsed.data.nodes) {
+      if (node.id !== undefined && excluded.has(node.id)) {
+        skipped++;
+        continue;
+      }
       const resolved = node.mergedAt ?? node.closedAt;
       if (node.createdAt && resolved) {
         resolutions.push([Date.parse(node.createdAt), Date.parse(resolved)]);
@@ -49,8 +62,18 @@ async function searchAll(gh: GhRunner, query: string, maxPages: number) {
     if (!parsed.data.pageInfo.hasNextPage) break;
     cursor = parsed.data.pageInfo.endCursor;
   }
-  return { total, resolutions, complete: true };
+  return { total: total - skipped, resolutions, complete: true };
 }
+
+const renovateIssues = z.object({
+  nodes: z.array(
+    z.object({
+      id: z.string(),
+      author: z.object({ login: z.string() }).nullable(),
+      body: z.string(),
+    }),
+  ),
+});
 
 const repoSchema = z.object({
   nameWithOwner: z.string().optional(),
@@ -70,6 +93,8 @@ const repoSchema = z.object({
     ),
   }),
   issues: z.object({ totalCount: z.number() }),
+  renovateOpen: renovateIssues,
+  renovateClosed: renovateIssues,
 });
 
 /**
@@ -84,6 +109,11 @@ export async function measureRepo(
   const [owner, name] = repo.split("/");
   const now = Date.now();
   const since = new Date(now - MTTR_DAYS * DAY_MS).toISOString().slice(0, 10);
+  // Renovate has only a few issues of its own, so their bodies fit this query:
+  // finding its dashboard takes no further call and no paging through issues.
+  const renovate = (filter: string) =>
+    `first: 100, orderBy: { field: UPDATED_AT, direction: DESC },
+        filterBy: { createdBy: ${JSON.stringify(RENOVATE_CREATOR)}${filter} }`;
   const response = await githubGraphql(
     gh,
     `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
@@ -91,6 +121,9 @@ export async function measureRepo(
       pullRequests(states: OPEN, first: 100) { totalCount nodes { isDraft
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }
       issues(states: OPEN) { totalCount }
+      renovateOpen: issues(states: OPEN, ${renovate("")}) { nodes { id author { login } body } }
+      renovateClosed: issues(states: CLOSED, ${renovate(`, since: "${since}T00:00:00Z"`)}) {
+        nodes { id author { login } body } }
     } }`,
   );
   if (response.aborted) return null;
@@ -104,9 +137,13 @@ export async function measureRepo(
     return state === "FAILURE" || state === "ERROR";
   }).length;
   const drafts = pulls.filter((pull) => pull.isDraft).length;
+  const openDashboards = parsed.data.renovateOpen.nodes.filter(isRenovateDashboard).length;
+  const closedDashboards = new Set(
+    parsed.data.renovateClosed.nodes.filter(isRenovateDashboard).map((issue) => issue.id),
+  );
   const [merged, closed] = await Promise.all([
     searchAll(gh, `repo:${repo} is:pr is:merged merged:>=${since}`, 5),
-    searchAll(gh, `repo:${repo} is:issue is:closed closed:>=${since}`, 5),
+    searchAll(gh, `repo:${repo} is:issue is:closed closed:>=${since}`, 5, closedDashboards),
   ]);
   if (signal.aborted) return null;
   return {
@@ -115,7 +152,7 @@ export async function measureRepo(
       prOpen: parsed.data.pullRequests.totalCount - drafts,
       prDraft: drafts,
       prFailing: failing,
-      issuesOpen: parsed.data.issues.totalCount,
+      issuesOpen: parsed.data.issues.totalCount - openDashboards,
       issuesClosed: closed.total,
       resolutions: [...merged.resolutions, ...closed.resolutions],
       computedAt: now,
