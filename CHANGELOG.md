@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Rising topics and search suggestions, for an app's search screen. `listTopics` says
+  what you work on more this week than in the four weeks before, each topic with its
+  threads. `suggestSearch` completes what is typed, with topics and with phrases that
+  several threads share. From a terminal: `bb decisions topics` and
+  `bb decisions suggest "<letters>"`. Both are found once an hour on the bb server's
+  own machine, from titles, first messages and what you typed, and topics are named
+  with words of their titles. A setting that is off by default has Claude Code's
+  smallest model name them, for which it sends titles to Claude.
 - Covers: a colour and up to six small pictures for each thread, for apps to draw its
   header with. The pictures are those you sent, those the agent showed or looked at,
   and those of the project's readme; the colour comes from them, or from the name.

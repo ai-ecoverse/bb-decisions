@@ -14,6 +14,7 @@ describe("public feature opt-ins", () => {
       assert.equal(descriptors.gitButlerBranches?.default, false);
       assert.equal(descriptors.agentSelfSnooze?.default, false);
       assert.equal(descriptors.agentDecisionCards?.default, false);
+      assert.equal(descriptors.topicNames?.default, "off");
       assert.equal(
         harness.inspection.registrations.rpcMethods.includes("listEnvironmentBranches"),
         true,

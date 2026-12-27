@@ -5,6 +5,7 @@
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
 - **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. A question can carry one image per option, shown as a gallery with a full-size viewer.
 - **Covers.** Each thread's colour and pictures, for apps to draw its header with. See [Covers](#covers).
+- **Rising topics and search suggestions.** What you work on more than before, and phrases that complete a search of your threads, for an app's search screen. See [Rising topics](#rising-topics-and-search-suggestions).
 - **One queue for every device.** The same open items in one fixed order, for apps and widgets and on the command line, with answers you can take back for a few seconds. See [The queue](#the-queue).
 - **Coordinator rows.** Long-lived coordinator threads are recognised from how they behave: their age, the worker threads they dispatch, and how many of their turns automations and snooze wakes start. Each row shows open questions (a yellow `? 2`), open, draft and failing PRs, open issues with a drain estimate, a 14-day median time-to-resolution sparkline, and a status line. The hardest projects, by backlog and resolution time, sort to the top; quiet and snoozed ones fold into **More Coordinators**. Make any root thread a coordinator, or take one off, from its row or its thread menu.
 - **An action-oriented sidebar.** Threads grouped by who acts next: Pinned, Coordinators, Next Action, Waiting, Snoozed and Settled, with snooze, settle, PR badges and thread families. The sidebar comes from Scott Sunarto's [GTD Sidebar](https://github.com/smsunarto/bb-plugins/tree/main/plugins/gtd-sidebar); its full reference is in [docs/GTD_SIDEBAR.md](docs/GTD_SIDEBAR.md).
@@ -57,6 +58,8 @@ bb decisions undo <answer>                        # while the answer is still he
 bb decisions cover [<thread>] [--json]            # a thread's colour and pictures
 bb decisions cover <thread> --picture <file|hash|auto> --hue <0-359|auto>
 bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title or number
+bb decisions topics [--limit 8] [--refresh] [--json]  # what you work on more than before
+bb decisions suggest "<letters>" [--limit 6] [--json] # completes a search of your threads
 ```
 
 ## Starting a coordinator
@@ -76,6 +79,16 @@ The brief and the reminder are in [instructions](instructions), and two settings
 ## Finding PRs and issues
 
 `searchWork` finds pull requests and issues by the words in their title, or by number, in the GitHub repositories of your bb projects and nowhere else. Each comes with its state, its checks and the thread that works on it. The repositories of projects with open threads are searched first, up to 50 of them, and the others at the same time in searches of their own. The answer waits 2 seconds for the others, and 6 at most for the first ones. A number is only looked for in the first ones and in what the plugin knows already. If a part is missing, `failure` says so next to the results; ask again and the late ones are there. An answer is kept for a minute, and GitHub gets at most 60 searches a minute. Queries are never logged.
+
+## Rising topics and search suggestions
+
+For an app's search screen: `listTopics` returns the topics that rise this week, to show before anything is typed, and `suggestSearch` completes what is typed. Their cache tag is `topics`. Both answer from what was found last: once an hour, and a minute after the first start. Until then `foundAt` is null and there are no suggestions. Queries are never logged.
+
+**Topics.** A topic is at least four threads, open or settled, whose titles and first messages use the same words. Its name is what many of its titles have in common and few others have. It rises if it has a clearly larger share of your work this week than in the four weeks before, and at least three of its threads worked this week. `threadIds` lists its threads, so an app can show them without a search, `days` counts those that worked on each of the last 14 days, and `id` stays the same while most of the threads stay together. With fewer than 30 threads there are no topics. Coordinators' threads are in none, since they are about everything.
+
+**Suggestions.** Up to two topics come first, then phrases of one to four words that several threads share in their titles, their first messages or what you typed to them. A suggestion with a `topic` stands for that topic's threads; the `text` of any other is what to search for. What agents, automations and scripts write to a thread after its first message is left out, and so are rules that many threads are started with. The lists of words that are too common to suggest are English.
+
+**Where it happens.** In the plugin's worker on the bb server's own machine, from the visible threads with news in the last 90 days, 1,500 at most. The plugin's database keeps the first message of each (6,000 characters), what you typed to it (200 messages of 400 characters) and the hours it was given work in. Those of a deleted thread go at once. Nothing is sent anywhere, unless you choose `claude-haiku` for **Names of rising topics**: then up to 12 titles of each new topic and the names of its projects go to Claude Code's smallest model, once an hour at most. Its names read better, and topics that it finds mixed are left out.
 
 ## The queue
 
@@ -131,6 +144,7 @@ Under **Settings → Plugins → Decisions**. The ones Decisions adds to GTD Sid
 | Let agents post decision cards (`agentDecisionCards`)    | Off     | Offers `post_decision_card`, and `set_coordinator_status` to coordinators.                                                                                                                                             |
 | Decisions: idle minutes (`decisionIdleMinutes`)          | 30      | How long an unread turn without a card waits before it joins the Decisions list.                                                                                                                                       |
 | Coordinator status lines (`coordinatorStatusModel`)      | `off`   | `claude-haiku` rewrites a coordinator's last message into its status line with Claude Code's smallest model on the bb server's machine (no tools, settings or saved session). `off` uses the message's first sentence. |
+| Names of rising topics (`topicNames`)                    | `off`   | `claude-haiku` has Claude Code's smallest model name them, from up to 12 titles of each new topic and the names of its projects. `off` uses words that the titles share, and nothing leaves the bb server's machine.   |
 | Brief for new coordinators (`coordinatorBrief`)          | Empty   | What `coordinator-brief` and `coordinatorSetup` give instead of the built-in brief. `{{project}}`, `{{projectId}}` and `{{repository}}` are filled in.                                                                 |
 | Hourly reminder for coordinators (`coordinatorReminder`) | Empty   | What the check sends instead of the built-in reminder. `{{projects}}` and `{{snoozeMinutes}}` are filled in.                                                                                                           |
 

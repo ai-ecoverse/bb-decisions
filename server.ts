@@ -42,6 +42,7 @@ import {
   type SelfSnoozeInput,
 } from "./lib/self-snooze.ts";
 import { coverMigrations } from "./lib/cover-store.ts";
+import { topicMigrations } from "./lib/topic-store.ts";
 import { heldAnswersMigration } from "./lib/held-answers.ts";
 import { DECISION_TAGS } from "./lib/decisions-contract.ts";
 import { instructionFiles } from "./vendor/instructions/src/instructions.ts";
@@ -184,6 +185,7 @@ const forkMigrationOrder = [
   ...RETIRED_BOT_MIGRATIONS,
   heldAnswersMigration,
   ...coverMigrations,
+  ...topicMigrations,
 ];
 const upstreamMigrationOrder = [
   ...baseMigrations,
@@ -193,6 +195,7 @@ const upstreamMigrationOrder = [
   ...RETIRED_BOT_MIGRATIONS,
   heldAnswersMigration,
   ...coverMigrations,
+  ...topicMigrations,
 ];
 const currentUpstreamMigrationOrder = [
   ...baseMigrations,
@@ -202,6 +205,7 @@ const currentUpstreamMigrationOrder = [
   ...RETIRED_BOT_MIGRATIONS,
   heldAnswersMigration,
   ...coverMigrations,
+  ...topicMigrations,
 ];
 // Upstream then appended the retired Bots tables, so a pure upstream database
 // from after that has them where the fork's own tables would go.
@@ -213,6 +217,7 @@ const upstreamWithBotsMigrationOrder = [
   ...forkMigrations,
   heldAnswersMigration,
   ...coverMigrations,
+  ...topicMigrations,
 ];
 
 function migrationHash(statement: string): string {
@@ -422,6 +427,14 @@ export default async function plugin(bb: BbPluginApi) {
       options: ["off", "claude-haiku"],
       default: "off",
     },
+    topicNames: {
+      type: "select",
+      label: "Names of rising topics",
+      description:
+        "How the topics on an app's search screen get their names. 'off' uses words that their threads' titles share, and nothing leaves this machine. 'claude-haiku' sends up to 12 titles of each new topic, and its projects' names, to Claude Code's smallest model on the bb server's machine (no tools, no settings, no saved session), once an hour at most.",
+      options: ["off", "claude-haiku"],
+      default: "off",
+    },
     coordinatorBrief: {
       type: "string",
       experimental_multiline: true,
@@ -499,6 +512,7 @@ export default async function plugin(bb: BbPluginApi) {
       return {
         idleMinutes: Number.isFinite(idle) && idle >= 0 ? idle : 30,
         statusModel: values.coordinatorStatusModel === "claude-haiku" ? "claude-haiku" : "off",
+        topicNamer: values.topicNames === "claude-haiku" ? "claude-haiku" : "off",
         brief: values.coordinatorBrief ?? "",
         reminder: values.coordinatorReminder ?? "",
       };
@@ -2257,13 +2271,14 @@ export default async function plugin(bb: BbPluginApi) {
     defineCli({
       name: "decisions",
       summary:
-        "Answer what waits for you; find PRs and issues; snooze, shelve and rename threads; coordinators.",
+        "Answer what waits for you; find PRs, issues and topics; snooze, shelve and rename threads; coordinators.",
       usageErrorExitCode: 2,
       commands: {
         rename: renameCommand,
         ...decisions.queue.commands,
         ...decisions.search.commands,
         ...decisions.covers.commands,
+        ...decisions.topics.commands,
         ...decisions.setup.commands,
         coordinator: cliCommand({
           summary:
