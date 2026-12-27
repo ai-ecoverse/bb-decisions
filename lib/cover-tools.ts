@@ -9,6 +9,9 @@ import type { PictureType } from "./cover-image.ts";
 const TIMEOUT_MS = 10_000;
 const MAX_OUTPUT_BYTES = 32 * 1_048_576;
 
+/** The tool was stopped before it was done, as on a machine that is very busy. */
+export class ToolTimeout extends Error {}
+
 /** Runs a tool without a shell, the picture on its input; null if that fails. */
 function run(
   command: string,
@@ -16,7 +19,7 @@ function run(
   input: Buffer | null,
   signal: AbortSignal,
 ): Promise<Buffer | null> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     let child: ReturnType<typeof spawn>;
@@ -37,7 +40,12 @@ function run(
       else chunks.push(chunk);
     });
     child.on("error", () => resolve(null));
-    child.on("close", (code) => resolve(code === 0 ? Buffer.concat(chunks) : null));
+    child.on("close", (code, stoppedBy) => {
+      if (stoppedBy === "SIGKILL" && size <= MAX_OUTPUT_BYTES) {
+        return reject(new ToolTimeout(`${command} took too long`));
+      }
+      resolve(code === 0 ? Buffer.concat(chunks) : null);
+    });
     child.stdin!.on("error", () => undefined);
     child.stdin!.end(input ?? undefined);
   });

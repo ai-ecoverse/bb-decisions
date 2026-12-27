@@ -36,7 +36,7 @@ async function load() {
   const metadata = new Map<string, Record<string, unknown>>();
   const files = new Map<string, PictureCopy>();
   const asked: string[] = [];
-  const state = { isHostUp: true, readme: null as PictureCopy | null };
+  const state = { isHostUp: true, failures: 0, readme: null as PictureCopy | null };
   const add = (id: string, extra: Record<string, unknown> = {}) => {
     threads.set(
       id,
@@ -64,6 +64,10 @@ async function load() {
       }
       const name = path ?? Buffer.from(data!, "base64").toString();
       asked.push(name);
+      if (state.failures > 0) {
+        state.failures -= 1;
+        throw new Error("The worker took too long.");
+      }
       const copy = files.get(name);
       return copy ? { state: "copied", copy } : { state: "gone" };
     },
@@ -264,6 +268,39 @@ describe("covers", () => {
     assert.equal((await covers()).get("thr_a")!.total, null);
     state.isHostUp = true;
     assert.equal((await settle("thr_a")).get("thr_a")!.pictures.length, 1);
+  });
+
+  it("doesn't take a failed copy for no picture", async () => {
+    const { add, files, user, settle, state, covers, harness, asked } = await load();
+    add("thr_a");
+    files.set("rose.png", copyOf(40)).set("/tmp/plan.png", copyOf(200));
+    user("thr_a", 1, "rose.png");
+    state.failures = 1;
+    assert.equal((await settle("thr_a")).get("thr_a")!.pictures.length, 1);
+    assert.deepEqual(asked, ["rose.png", "rose.png"]);
+
+    add("thr_b");
+    user("thr_b", 1, "rose.png");
+    state.failures = 2;
+    await harness.runSchedule("covers");
+    const missed = (await covers()).get("thr_b")!;
+    assert.deepEqual([missed.pictures.length, missed.total, missed.hueFrom], [0, null, "name"]);
+    await harness.runSchedule("covers");
+    const found = (await covers()).get("thr_b")!;
+    assert.deepEqual([found.pictures[0]!.from, found.hue, found.total], ["user", 40, 1]);
+    assert.deepEqual(found.turns!.counts, [1]);
+  });
+
+  it("tells apps of many reads in one go, and of coordinators only if one was read", async () => {
+    const { add, metadata, settle, harness } = await load();
+    const told = () =>
+      harness.inspection.experimental_rpcInvalidations.filter((tags) => tags?.includes("covers"));
+    for (const id of ["thr_a", "thr_b", "thr_c"]) add(id);
+    await settle("thr_a", "thr_b", "thr_c");
+    assert.deepEqual(told(), [["covers"]]);
+    metadata.set("thr_c", { coordinatorOverride: "on" });
+    await harness.callRpc("setCover", { threadId: "thr_c", hue: 10 });
+    assert.deepEqual(told().slice(1), [["covers", "coordinators"]]);
   });
 
   it("lets the user choose a picture and a colour, and take both back", async () => {

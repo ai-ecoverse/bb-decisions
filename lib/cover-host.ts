@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { experimental_execHostFile as execFileAsync } from "@get-bb/plugin-sdk/process";
 import { copyPicture, MAX_FILE_BYTES } from "./cover-image.ts";
+import { ToolTimeout } from "./cover-tools.ts";
 import { fetchPicture } from "./cover-fetch.ts";
 import { isSign, readmePictures } from "./cover-readme.ts";
 import { COVER_TILES, type CopyResult, type PictureCopy } from "./covers-contract.ts";
@@ -120,7 +121,7 @@ export async function projectPictures(
   { cwd, known }: { cwd: string; known: string | null },
   work: Work,
 ): Promise<{
-  key: string;
+  key: string | null;
   pictures: Array<{ source: string; from: "readme" | "repo"; copy: PictureCopy }> | null;
 }> {
   const names = await readdir(cwd).catch((): string[] => []);
@@ -132,6 +133,7 @@ export async function projectPictures(
   if (key === known) return { key, pictures: null };
 
   const pictures: Array<{ source: string; from: "readme" | "repo"; copy: PictureCopy }> = [];
+  let isWhole = true;
   const add = async (
     source: string,
     from: "readme" | "repo",
@@ -140,7 +142,10 @@ export async function projectPictures(
     const copy = await inTurn(async () => {
       const read = await bytes();
       return read && copyPicture(read, work);
-    }).catch(() => null);
+    }).catch((error: unknown) => {
+      isWhole &&= !(error instanceof ToolTimeout);
+      return null;
+    });
     if (copy) pictures.push({ source, from, copy });
   };
   const fileBytes = async (path: string | null) => {
@@ -161,5 +166,5 @@ export async function projectPictures(
       await add(path, "repo", async () => fileBytes(await projectFile(cwd, path)));
     }
   }
-  return { key, pictures };
+  return { key: isWhole ? key : null, pictures };
 }

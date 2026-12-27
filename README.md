@@ -102,7 +102,7 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 ## Covers
 
-A cover is what an app draws a thread's header with: a colour, up to six small pictures, and when the thread worked. `listCovers` gives those of all open threads (cache tag `covers`), and each row of `listCoordinators` carries its own as `cover`. The record holds hashes only. A picture is at `picturePath` plus its hash and never changes, so it can be cached for good. With six pictures on each of 200 threads the list is 130 kB. The covers are read in the background, one thread at a time, 20 seconds after the plugin starts, after each turn and once an hour.
+A cover is what an app draws a thread's header with: a colour, up to six small pictures, and when the thread worked. `listCovers` gives those of all open threads (cache tag `covers`), and each row of `listCoordinators` carries its own as `cover`. The record holds hashes only. A picture is at `picturePath` plus its hash and never changes, so it can be cached for good. With six pictures on each of 200 threads the list is 130 kB. The covers are read in the background, one thread at a time, 20 seconds after the plugin starts, after each turn and once an hour. Apps are told of new ones at most every 10 seconds, and at once when you choose one.
 
 **Pictures.** The best come first, and the first stays first: one you chose, then those you sent, those the agent showed you, those it looked at, those of the project's readme, and the larger ones in its repository. Banners and plain grey pictures go last; badges, logos and icons are left out. `total` is how many the thread has, or null while older parts of it are unread.
 
@@ -120,7 +120,7 @@ A cover is what an app draws a thread's header with: a colour, up to six small p
 | Remembered pictures of a thread | 2000 names, without a copy                                                    |
 | An original                     | 25 MB and 50 megapixels at most, 500 × 200 pixels at least                    |
 
-**Reading them.** Files are read on the thread's machine, one at a time. PNG and JPEG need nothing else. For WebP, GIF, HEIC, AVIF and SVG the plugin uses `ffmpeg`, `rsvg-convert` or macOS's `sips` if they are there, for at most 10 seconds each, and leaves the picture out if not. An SVG becomes pixels without loading anything it refers to. A picture on the web is only fetched when the project's readme shows it: over `https`, from public addresses, with at most 3 redirects, 10 MB and 10 seconds.
+**Reading them.** Files are read on the thread's machine, one at a time. PNG and JPEG need nothing else. For WebP, GIF, HEIC, AVIF and SVG the plugin uses `ffmpeg`, `rsvg-convert` or macOS's `sips` if they are there, for at most 10 seconds each, and leaves the picture out if not. The same goes for interlaced PNGs. A copy that fails, as on a busy machine, is tried again at once and then each hour, ten times in all. An SVG becomes pixels without loading anything it refers to. A picture on the web is only fetched when the project's readme shows it: over `https`, from public addresses, with at most 3 redirects, 10 MB and 10 seconds.
 
 ## Settings
 

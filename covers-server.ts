@@ -2,6 +2,7 @@
 // threads show in the background, one thread at a time, and keeps small copies, since
 // many originals lie in temporary folders and are soon gone.
 import {
+  experimental_BbHttpError as BbHttpError,
   cliCommand,
   PluginCliError,
   type BbPluginApi,
@@ -52,6 +53,15 @@ const REQUEST_PAGES = 100;
 const TIMELINE = { first: 10, next: 1, turns: 20 } as const;
 /** How many pictures of one origin a read of a thread may try. */
 const TRIES_PER_READ = 16;
+/** Before a copy that failed is tried again; the machine may be busy. */
+const RETRY_MS = 2_000;
+/** After so many reads a picture that fails each time is left out for good. */
+const MOST_FAILURES = 10;
+const MOST_IN_A_READ = 3;
+/** Apps read all covers again when told of a change, so they aren't told of each one. */
+const TELL_MS = 10_000;
+/** `readAt` of a thread that was read, but for a picture that has to be tried again. */
+const INCOMPLETE = 0;
 const COPY_TIMEOUT_MS = 45_000;
 const PROJECT_TIMEOUT_MS = 180_000;
 const PROJECT_AGE_MS = 6 * 3_600_000;
@@ -61,7 +71,27 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   const store = createCoverStore(deps.database, () => bb.storage.experimental_directory());
   const pause = () => new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
 
-  const changed = () => bb.rpc.experimental_invalidate([COVER_TAG, DECISION_TAGS.coordinators]);
+  let toldAt = 0;
+  let telling: ReturnType<typeof setTimeout> | null = null;
+  let concernsCoordinators = false;
+  const tell = () => {
+    if (telling !== null) clearTimeout(telling);
+    telling = null;
+    toldAt = Date.now();
+    bb.rpc.experimental_invalidate(
+      concernsCoordinators ? [COVER_TAG, DECISION_TAGS.coordinators] : [COVER_TAG],
+    );
+    concernsCoordinators = false;
+  };
+  /** Tells the apps of a change, at once if a person made it. */
+  const changed = (ofCoordinator: boolean, isByHand = false) => {
+    concernsCoordinators ||= ofCoordinator;
+    const wait = toldAt + TELL_MS - Date.now();
+    if (isByHand || wait <= 0) return tell();
+    if (telling !== null || deps.signal.aborted) return;
+    telling = setTimeout(tell, wait);
+    telling.unref();
+  };
 
   type Project = Awaited<ReturnType<BbPluginApi["sdk"]["projects"]["list"]>>[number];
   let projectCache: { at: number; byId: Map<string, Project> } | null = null;
@@ -88,7 +118,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     coordinators = await deps.coordinatorIds(open);
     return open;
   };
-  const isCoordinator = (thread: Thread) => coordinators?.has(thread.id) ?? false;
+  const isCoordinator = (thread: { id: string }) => coordinators?.has(thread.id) ?? false;
 
   /** The covers of all coordinators there are. */
   const coversOfCoordinators = (threads: readonly Thread[]) => {
@@ -122,7 +152,8 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     for (const thread of pinned) {
       const row = rows.get(thread.id);
       // Before its first read it has yet to get the colour it would like.
-      if (!row || row.readAt === null || row.pinnedHue !== null || row.handHue !== null) continue;
+      const isRead = row !== undefined && row.readAt !== null && row.readAt !== INCOMPLETE;
+      if (!row || !isRead || row.pinnedHue !== null || row.handHue !== null) continue;
       row.pinnedHue = freeHue(ownHue(thread), taken);
       taken.push(row.pinnedHue);
       store.write(row);
@@ -174,7 +205,10 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
             hueFrom,
             // Until its own are looked at, a project's would only make place for them.
             pictures: (row?.readAt ?? null) === null ? [] : tiles.map(toTile),
-            total: row?.isWhole && row.readAt !== null ? (totals.get(thread.id) ?? 0) : null,
+            total:
+              row?.isWhole && row.readAt !== null && row.readAt !== INCOMPLETE
+                ? (totals.get(thread.id) ?? 0)
+                : null,
             turns: row?.turns ?? null,
           },
         ];
@@ -184,7 +218,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   const toTile = ({ hash, width, height, from }: CoverPicture) => ({ hash, width, height, from });
 
   /** Settles a thread's tiles and colour, and lets go of the copies that don't show. */
-  const settle = async (thread: Thread, row: CoverRow) => {
+  const settle = async (thread: Thread, row: CoverRow, isDone = true) => {
     const project = (await projects([thread.projectId])).get(thread.projectId);
     const pictures = store.pictures([thread.id, thread.projectId]);
     const own = pictures.get(thread.id) ?? [];
@@ -197,7 +231,8 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     const { tiles, settled } = pick(own);
     // What shows without the chosen picture stays too, for when it is taken back.
     const without = pick(own.filter(({ from }) => from !== "hand")).tiles;
-    row.settled = settled;
+    // While a better one may still come, neither the first picture nor the hue is fixed.
+    if (isDone) row.settled = settled;
     store.write(row);
     store.keepOnly(thread.id, new Set([...tiles, ...without].map(({ source }) => source)));
   };
@@ -219,7 +254,10 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     if (attachment === null) return deps.host.call("copyPicture", { path: source }, options);
     const file = await bb.sdk.projects.attachments
       .read({ ...attachment, signal: deps.signal })
-      .catch(() => null);
+      .catch((error: unknown) => {
+        if (error instanceof BbHttpError && error.status === 404) return null;
+        throw error;
+      });
     if (file === null) return { state: "gone" };
     if (file.sizeBytes > MAX_ATTACHMENT_BYTES) return { state: "no" };
     const data = Buffer.from(file.bytes).toString("base64");
@@ -254,7 +292,8 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
 
   const readAnswers = async (thread: Thread, row: CoverRow): Promise<FoundPicture[]> => {
     const found: FoundPicture[] = [];
-    const pages = row.readAt === null ? TIMELINE.first : TIMELINE.next;
+    const isFirst = row.readAt === null || row.readAt === INCOMPLETE;
+    const pages = isFirst ? TIMELINE.first : TIMELINE.next;
     let before: { beforeAnchorSeq: number; beforeAnchorId: string } | undefined;
     for (let page = 0; page < pages && !deps.signal.aborted; page++) {
       const { rows, timelinePage } = await bb.sdk.threads.timeline({
@@ -270,16 +309,17 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       before = { beforeAnchorSeq: older.anchorSeq, beforeAnchorId: older.anchorId };
       await pause();
     }
-    if (row.readAt === null) row.isWhole = false;
+    if (isFirst) row.isWhole = false;
     return found;
   };
 
-  const readProject = async (project: Project | undefined) => {
+  /** Answers whether the project's pictures are others than before. */
+  const readProject = async (project: Project | undefined): Promise<boolean> => {
     const source = project?.sources.find(({ isDefault }) => isDefault) ?? project?.sources[0];
-    if (!project || !source || project.kind === "personal") return;
+    if (!project || !source || project.kind === "personal") return false;
     const known = store.projectRead(project.id);
     const now = Date.now();
-    if (known !== null && now - known.readAt < PROJECT_AGE_MS) return;
+    if (known !== null && now - known.readAt < PROJECT_AGE_MS) return false;
     // Written first, so that one that fails isn't asked again at once.
     store.writeProject(project.id, known?.key ?? null, now);
     const { key, pictures } = await deps.host.call(
@@ -287,6 +327,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       { cwd: source.path, known: known?.key ?? null },
       { hostId: source.hostId, timeoutMs: PROJECT_TIMEOUT_MS, signal: deps.signal },
     );
+    const before = store.pictures([project.id]).size;
     if (pictures !== null) {
       store.dropPictures(project.id);
       for (const [index, picture] of pictures.entries()) {
@@ -294,10 +335,41 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       }
     }
     store.writeProject(project.id, key, now);
+    return pictures !== null && before + pictures.length > 0;
   };
 
-  /** Copies a thread's new pictures: the best first, and no more than can show. */
-  const copyNew = async (thread: Thread, news: readonly FoundPicture[]) => {
+  const failures = new Map<string, number>();
+  /** Null if it failed twice, which says nothing about the picture. */
+  const tryCopy = async (
+    thread: Thread,
+    source: string,
+    hostId: string,
+  ): Promise<CopyResult | null> => {
+    const id = `${thread.id} ${source}`;
+    try {
+      const result = await copy(thread, source, hostId).catch(async (error: unknown) => {
+        if (deps.signal.aborted) throw error;
+        await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+        return copy(thread, source, hostId);
+      });
+      failures.delete(id);
+      return result;
+    } catch (error) {
+      if (deps.signal.aborted) return null;
+      const count = (failures.get(id) ?? 0) + 1;
+      bb.log.warn(`covers: a picture of ${thread.id} could not be copied: ${String(error)}`);
+      if (count < MOST_FAILURES) failures.set(id, count);
+      else failures.delete(id);
+      return count < MOST_FAILURES ? null : { state: "no" };
+    }
+  };
+
+  /**
+   * Copies a thread's new pictures: the best first, and no more than can show.
+   * Answers whether all are dealt with.
+   */
+  const copyNew = async (thread: Thread, news: readonly FoundPicture[]): Promise<boolean> => {
+    let failed = 0;
     const good = (store.pictures([thread.id]).get(thread.id) ?? []).filter((one) => !isPoor(one));
     let hostId: string | null = null;
     for (const from of ["user", "shown", "agent"] as const) {
@@ -305,14 +377,20 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       let made = 0;
       let tries = 0;
       for (const picture of news.filter((one) => one.from === from)) {
-        let result: CopyResult = { state: "no" };
+        let result: CopyResult | null = { state: "no" };
         if (better + made < COVER_TILES && tries < TRIES_PER_READ) {
           hostId ??= await hostOf(thread);
           if (hostId === null) throw new Error("its machine is away");
           tries += 1;
-          result = await copy(thread, picture.source, hostId).catch(() => ({ state: "no" }));
-          if (deps.signal.aborted) return;
+          result = await tryCopy(thread, picture.source, hostId);
+          if (deps.signal.aborted) return false;
           await pause();
+          if (result === null) {
+            failed += 1;
+            // The next ones would each wait as long for a machine that doesn't answer.
+            if (failed === MOST_IN_A_READ) return false;
+            continue;
+          }
         }
         const copied = result.state === "copied" ? result.copy : null;
         await store.keep(thread.id, picture, copied);
@@ -323,23 +401,26 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
         }
       }
     }
+    return failed === 0;
   };
 
   /** Reads what's new in a thread. */
   const readThread = async (thread: Thread) => {
     const row = store.row(thread.id);
+    const { readSeq, turns } = row;
     if (row.readAt === thread.latestAttentionAt) return;
     const found = [...(await readRequests(thread, row)), ...(await readAnswers(thread, row))];
     if (deps.signal.aborted) return;
     const news = [...new Map(found.map((picture) => [picture.source, picture])).values()]
       .filter(({ source }) => !store.knows(thread.id, source))
       .sort((one, other) => other.at - one.at);
-    await copyNew(thread, news);
+    const isDone = await copyNew(thread, news);
     const project = (await projects([thread.projectId])).get(thread.projectId);
-    await readProject(project).catch((error: unknown) => {
+    const hasNewProject = await readProject(project).catch((error: unknown) => {
       if (!deps.signal.aborted) {
         bb.log.warn(`covers: pictures of ${thread.projectId} failed: ${String(error)}`);
       }
+      return false;
     });
     if (deps.signal.aborted) return;
     if (isGone) {
@@ -348,15 +429,18 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     }
     // What was chosen or pinned meanwhile stays.
     const { handHue, pinnedHue, settled } = store.row(thread.id);
-    await settle(thread, {
+    const read = {
       ...row,
       handHue,
       pinnedHue,
       settled,
       readAt: thread.latestAttentionAt,
       settledAt: thread.archivedAt,
-    });
-    changed();
+      // The next read, in an hour at the latest, finds all of it again.
+      ...(!isDone && { readSeq, turns, readAt: INCOMPLETE }),
+    };
+    await settle(thread, read, isDone);
+    changed(hasNewProject || isCoordinator(thread));
   };
 
   const waiting = new Set<string>();
@@ -422,7 +506,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     if (!store.rows([thread.id]).has(thread.id)) return;
     store.forgetThread(thread.id);
     void store.tidy(Date.now());
-    changed();
+    changed(isCoordinator(thread));
   });
   bb.background.schedule("covers", "41 * * * *", async () => {
     await catchUp();
@@ -434,7 +518,14 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     });
   }, 20_000);
   first.unref();
-  deps.signal.addEventListener("abort", () => clearTimeout(first), { once: true });
+  deps.signal.addEventListener(
+    "abort",
+    () => {
+      clearTimeout(first);
+      if (telling !== null) clearTimeout(telling);
+    },
+    { once: true },
+  );
 
   bb.http.route("GET", `/${COVER_PICTURE_PATH}`, async (c) => {
     const bytes = await store.read(c.req.query("hash") ?? "");
@@ -495,7 +586,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       }
       chosen = { source: `hand:${source}`, from: "hand", at: Date.now() };
     }
-    if (coordinators === null) await listOpen();
+    const open = await listOpen();
     const row = store.row(thread.id);
     if (input.picture !== undefined) {
       store.dropHand(thread.id);
@@ -504,8 +595,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     }
     if (input.hue !== undefined) row.handHue = input.hue;
     await settle(thread, row);
-    changed();
-    const open = await listOpen();
+    changed(isCoordinator(thread), true);
     return { ok: true, cover: (await coversOf([thread], open)).get(thread.id)! };
   };
 

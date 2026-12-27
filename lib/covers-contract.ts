@@ -101,8 +101,8 @@ export const coversHostContractEntries = {
   projectPictures: {
     input: z.object({ cwd: z.string().min(1), known: z.string().nullable() }).strict(),
     output: z.object({
-      /** Stands for the commit and the readme. */
-      key: z.string(),
+      /** Stands for the commit and the readme; null if a picture should be tried again. */
+      key: z.string().nullable(),
       /** Null when nothing changed since `known`. */
       pictures: z
         .array(

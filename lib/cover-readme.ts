@@ -1,8 +1,9 @@
-// Finds the pictures a readme shows.
-const CODE = /^(```|~~~)[\s\S]*?^\1|`[^`\n]*`|<!--[\s\S]*?-->/gmu;
+// Finds the pictures a readme shows. Whatever a pattern repeats is limited, or a file of
+// nothing but its beginnings would take minutes.
+const CODE = /^(```|~~~)[\s\S]*?^\1|`[^`\n]*`|<!--(?:(?!<!--)[\s\S])*?-->/gmu;
 const PICTURE =
-  /!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))[^)]*\)|!\[([^\]]*)\]\[([^\]]*)\]|<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/giu;
-const DEFINITION = /^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]+)>?/gmu;
+  /!\[[^[\]]{0,500}\]\(\s{0,20}(?:<([^<>\n]{1,2000})>|([^()\s]{1,2000})(?=[)\s]))[^)]{0,500}\)|!\[([^[\]]{0,500})\]\[([^[\]]{0,500})\]|<img\b[^<>]{0,2000}?\ssrc\s{0,20}=\s{0,20}(?:"([^"]{1,2000})"|'([^']{1,2000})'|([^\s>]{1,2000}))/giu;
+const DEFINITION = /^ {0,3}\[([^[\]\n]{1,500})\]:\s{0,20}<?([^\s>]{1,2000})>?/gmu;
 /** Badges, logos and icons say nothing about what a project looks like. */
 const SIGN =
   /(?:^|[/._-])(?:badges?|logos?|icons?|favicon|avatars?|sponsors?|wordmark|buttons?)(?:[/._-]|$)/iu;

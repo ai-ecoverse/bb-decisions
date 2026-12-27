@@ -24,6 +24,7 @@ import {
   orientationOf,
   pictureType,
   upright,
+  isPlainPng,
 } from "../lib/cover-image.ts";
 import { readmePictures } from "../lib/cover-readme.ts";
 import { dominantHue, hueDistance } from "../lib/oklch.ts";
@@ -254,6 +255,41 @@ describe("where pictures are named", () => {
       "docs/light.png",
     ]);
   });
+
+  it("takes no time over a megabyte of beginnings", () => {
+    const beginnings = [
+      "![",
+      "![a](",
+      "![a](/",
+      "![a](/b ",
+      "![a](<",
+      "![a][",
+      "<img ",
+      '<img src="',
+      "<img src='",
+      "<!--",
+      "[\n",
+      "[a]:\n",
+      "```",
+      "`",
+    ];
+    for (const beginning of beginnings) {
+      for (const filler of ["", "a", " "]) {
+        const text =
+          filler === ""
+            ? beginning.repeat(1_000_000 / beginning.length)
+            : beginning.repeat(1_000) + filler.repeat(1_000_000);
+        const started = performance.now();
+        readmePictures(text);
+        timelinePictures([{ kind: "conversation", role: "assistant", text }]);
+        const took = performance.now() - started;
+        assert.ok(
+          took < 1_500,
+          `${JSON.stringify(beginning)} and ${JSON.stringify(filler)}: ${took} ms`,
+        );
+      }
+    }
+  });
 });
 
 describe("a picture's web address", () => {
@@ -307,6 +343,19 @@ describe("a small copy", () => {
     const png = PNG.sync.write(new PNG({ width: 800, height: 600 }));
     assert.equal(await copyPicture(png.subarray(0, 60), work), null);
     assert.ok(await copyPicture(large, work));
+  });
+
+  it("unpacks only a PNG whose size its header limits", () => {
+    const png = PNG.sync.write(new PNG({ width: 800, height: 600 }));
+    assert.equal(isPlainPng(png), true);
+    const interlaced = Buffer.from(png);
+    interlaced[28] = 1;
+    assert.equal(isPlainPng(interlaced), false);
+    const header = png.subarray(8, 33);
+    const twice = Buffer.concat([png.subarray(0, 33), header, png.subarray(33)]);
+    assert.equal(isPlainPng(twice), false);
+    assert.equal(isPlainPng(Buffer.concat([png, header])), true);
+    assert.equal(isPlainPng(png.subarray(0, 20)), false);
   });
 
   it("refuses a PNG that would unpack to gigabytes before unpacking it", async () => {

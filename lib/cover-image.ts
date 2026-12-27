@@ -2,7 +2,7 @@
 // a tool of the machine, if there is one. Host only.
 import jpeg from "jpeg-js";
 import { PNG } from "pngjs";
-import { convertWithTool } from "./cover-tools.ts";
+import { convertWithTool, ToolTimeout } from "./cover-tools.ts";
 import { COPY_SIDE, type PictureCopy } from "./covers-contract.ts";
 import { dominantHue, isFlat, type Pixels } from "./oklch.ts";
 
@@ -166,9 +166,25 @@ export function upright(from: Pixels, orientation: number): Pixels {
   return { width, height, data };
 }
 
+/**
+ * Whether pngjs unpacks no more of a PNG than its header says: not if it is
+ * interlaced, and not if a second header follows the one that was checked.
+ */
+export function isPlainPng(bytes: Buffer): boolean {
+  if (bytes.length < 33 || bytes[28] !== 0) return false;
+  for (let at = 8, chunk = 0; at + 8 <= bytes.length; chunk++) {
+    const name = bytes.toString("latin1", at + 4, at + 8);
+    if ((name === "IHDR") !== (chunk === 0)) return false;
+    if (name === "IEND") return true;
+    at += 12 + bytes.readUInt32BE(at);
+  }
+  return true;
+}
+
 function unpack(bytes: Buffer, type: PictureType): Pixels | null {
   try {
     if (type === "png") {
+      if (!isPlainPng(bytes)) return null;
       const { width, height, data } = PNG.sync.read(bytes, { checkCRC: false });
       return { width, height, data };
     }
@@ -190,7 +206,10 @@ function unpack(bytes: Buffer, type: PictureType): Pixels | null {
 const isLargeEnough = (width: number, height: number) =>
   Math.min(width, height) >= MIN_SHORT && Math.max(width, height) >= MIN_LONG;
 
-/** A small copy of a picture, or null for what is none, or too small for a cover. */
+/**
+ * A small copy of a picture, or null for what is none, or too small for a cover.
+ * Throws when a tool took too long, which says nothing about the picture.
+ */
 export async function copyPicture(
   bytes: Buffer,
   tools: { tempDir: string; signal: AbortSignal },
@@ -205,7 +224,10 @@ export async function copyPicture(
   const isOwn = size !== null && size.width * size.height <= MAX_OWN_MEGAPIXELS * 1_000_000;
   let pixels = isOwn ? unpack(bytes, type) : null;
   if (pixels === null) {
-    const png = await convertWithTool(bytes, type, tools).catch(() => null);
+    const png = await convertWithTool(bytes, type, tools).catch((error: unknown) => {
+      if (error instanceof ToolTimeout) throw error;
+      return null;
+    });
     const made = png && headerSize(png, "png");
     if (!made || made.width * made.height > MAX_MEGAPIXELS * 1_000_000) return null;
     pixels = unpack(png, "png");

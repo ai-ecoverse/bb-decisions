@@ -220,7 +220,8 @@ export function requestPictures(data: unknown, projectId: string, at: number): F
   });
 }
 
-const IN_TEXT = /!\[[^\]]*\]\(\s*<?(\/[^)>\s]+)>?[^)]*\)/gu;
+/** Limited in all it repeats: it runs on the server, over whatever an agent wrote. */
+const IN_TEXT = /!\[[^[\]]{0,500}\]\(\s{0,20}<?(\/[^()>\s]{1,2000})(?=[)>\s])>?[^)]{0,500}\)/gu;
 const rowSchema = z.object({
   kind: z.string(),
   role: z.string().optional(),
