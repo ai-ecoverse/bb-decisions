@@ -3,7 +3,7 @@
 import jpeg from "jpeg-js";
 import { PNG } from "pngjs";
 import { convertWithTool, ToolTimeout } from "./cover-tools.ts";
-import { COPY_SIDE, type PictureCopy } from "./covers-contract.ts";
+import { COPY_SIDE, TILE_SIDES, type CopyUse, type PictureCopy } from "./covers-contract.ts";
 import { dominantHue, isFlat, type Pixels } from "./oklch.ts";
 
 export const MAX_FILE_BYTES = 25 * 1_048_576;
@@ -12,8 +12,11 @@ const MAX_MEGAPIXELS = 50;
 /** Above this a tool has to do it, as JavaScript takes too much memory. */
 const MAX_OWN_MEGAPIXELS = 26;
 const MAX_MEMORY_MB = 512;
-const MIN_SHORT = 200;
-const MIN_LONG = 500;
+const MIN_SIDES = {
+  cover: { short: 200, long: 500 },
+  tile: { short: 200, long: 500 },
+  icon: { short: 32, long: 32 },
+} as const;
 const QUALITY = 80;
 
 export type PictureType = "jpeg" | "png" | "svg" | "other";
@@ -110,8 +113,28 @@ export function orientationOf(exif: Uint8Array | undefined): number {
   return 1;
 }
 
-/** Makes a picture smaller, each new pixel the mean of those it stands for, on white. */
-export function shrink(from: Pixels, side: number): Pixels {
+type Ground = readonly [red: number, green: number, blue: number];
+const WHITE: Ground = [255, 255, 255];
+const DARK: Ground = [36, 41, 47];
+/** So many pixels say enough about a whole picture. */
+const SAMPLES = 100_000;
+
+/** What a see-through picture shows best on: white, unless it's mostly drawn in white. */
+export function groundFor({ width, height, data }: Pixels): Ground {
+  const step = Math.max(1, Math.floor((width * height) / SAMPLES));
+  let [ink, light, dark] = [0, 0, 0];
+  for (let at = 0; at < width * height * 4; at += 4 * step) {
+    const alpha = data[at + 3]! / 255;
+    const shade = (0.299 * data[at]! + 0.587 * data[at + 1]! + 0.114 * data[at + 2]!) / 255;
+    ink += alpha;
+    if (shade > 0.85) light += alpha;
+    if (shade < 0.25) dark += alpha;
+  }
+  return light > dark && light > 0.3 * ink ? DARK : WHITE;
+}
+
+/** Makes a picture smaller, each new pixel the mean of those it stands for. */
+export function shrink(from: Pixels, side: number, ground: Ground = WHITE): Pixels {
   const scale = Math.min(1, side / Math.max(from.width, from.height));
   const width = Math.max(1, Math.round(from.width * scale));
   const height = Math.max(1, Math.round(from.height * scale));
@@ -127,9 +150,9 @@ export function shrink(from: Pixels, side: number): Pixels {
         for (let column = left; column < right; column++) {
           const at = (row * from.width + column) * 4;
           const alpha = from.data[at + 3]! / 255;
-          red += from.data[at]! * alpha + 255 * (1 - alpha);
-          green += from.data[at + 1]! * alpha + 255 * (1 - alpha);
-          blue += from.data[at + 2]! * alpha + 255 * (1 - alpha);
+          red += from.data[at]! * alpha + ground[0] * (1 - alpha);
+          green += from.data[at + 1]! * alpha + ground[1] * (1 - alpha);
+          blue += from.data[at + 2]! * alpha + ground[2] * (1 - alpha);
         }
       }
       const count = (bottom - top) * (right - left);
@@ -203,8 +226,15 @@ function unpack(bytes: Buffer, type: PictureType): Pixels | null {
   }
 }
 
-const isLargeEnough = (width: number, height: number) =>
-  Math.min(width, height) >= MIN_SHORT && Math.max(width, height) >= MIN_LONG;
+const isLargeEnough = (width: number, height: number, use: CopyUse) =>
+  Math.min(width, height) >= MIN_SIDES[use].short && Math.max(width, height) >= MIN_SIDES[use].long;
+
+function copyOf(pixels: Pixels, use: CopyUse): Pixels {
+  if (use === "cover") return shrink(pixels, COPY_SIDE);
+  const [short, long] = [pixels.width, pixels.height].sort((one, other) => one - other);
+  const side = Math.min(TILE_SIDES.long, Math.round((TILE_SIDES.short * long!) / short!));
+  return shrink(pixels, side, groundFor(pixels));
+}
 
 /**
  * A small copy of a picture, or null for what is none, or too small for a cover.
@@ -213,12 +243,13 @@ const isLargeEnough = (width: number, height: number) =>
 export async function copyPicture(
   bytes: Buffer,
   tools: { tempDir: string; signal: AbortSignal },
+  use: CopyUse = "cover",
 ): Promise<PictureCopy | null> {
   const type = bytes.length > MAX_FILE_BYTES ? null : pictureType(bytes);
   if (type === null) return null;
   const size = headerSize(bytes, type);
   if (type !== "svg") {
-    if (size === null || !isLargeEnough(size.width, size.height)) return null;
+    if (size === null || !isLargeEnough(size.width, size.height, use)) return null;
     if (size.width * size.height > MAX_MEGAPIXELS * 1_000_000) return null;
   }
   const isOwn = size !== null && size.width * size.height <= MAX_OWN_MEGAPIXELS * 1_000_000;
@@ -233,8 +264,8 @@ export async function copyPicture(
     pixels = unpack(png, "png");
   }
   // A drawing has any size it is asked for, so only its shape can speak against it.
-  if (pixels === null || !isLargeEnough(pixels.width, pixels.height)) return null;
-  const copy = shrink(pixels, COPY_SIDE);
+  if (pixels === null || !isLargeEnough(pixels.width, pixels.height, use)) return null;
+  const copy = copyOf(pixels, use);
   const isSideways = size !== null && size.width > size.height !== pixels.width > pixels.height;
   return {
     jpeg: jpeg

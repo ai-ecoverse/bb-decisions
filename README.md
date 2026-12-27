@@ -135,6 +135,14 @@ A cover is what an app draws a thread's header with: a colour, up to six small p
 
 **Reading them.** Files are read on the thread's machine, one at a time. PNG and JPEG need nothing else. For WebP, GIF, HEIC, AVIF and SVG the plugin uses `ffmpeg`, `rsvg-convert` or macOS's `sips` if they are there, for at most 10 seconds each, and leaves the picture out if not. The same goes for interlaced PNGs. A copy that fails, as on a busy machine, is tried again at once and then each hour, ten times in all. An SVG becomes pixels without loading anything it refers to. A picture on the web is only fetched when the project's readme shows it: over `https`, from public addresses, with at most 3 redirects, 10 MB and 10 seconds.
 
+## Pictures of projects
+
+`listProjectPictures` gives an app's lists a small picture for each project (cache tag `project-pictures`): its `hash`, its size, and whether it is a `picture` or an `icon`. It comes from the same place as a cover's, `picturePath` plus the hash. A project without any is left out.
+
+In this order: the social preview its repository's owner uploaded on GitHub (the one GitHub makes up by itself doesn't count), the first picture of the readme in the project's folder that isn't a badge, a logo, a banner or grey, and the icon of the repository's owner. A project without GitHub has its readme's or none.
+
+They are found in the background, 40 seconds after the plugin starts and then as needed, looked at each hour. GitHub is asked through `gh` at most once a day for each repository, for up to 100 of them in one question, so private repositories work too. An owner's icon is loaded once for all projects. While GitHub or a machine doesn't answer, the pictures stay as they are, and it is asked again in the next hour. The same goes for a picture that doesn't load. Copies are JPEG files with a short side of 200 pixels and a long one of at most 600; a see-through logo gets a white ground, or a dark one if it is drawn in white. All else is as with covers.
+
 ## Settings
 
 Under **Settings → Plugins → Decisions**. The ones Decisions adds to GTD Sidebar's:

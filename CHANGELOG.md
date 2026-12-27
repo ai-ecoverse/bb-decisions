@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `listProjectPictures` gives each project a small picture for an app's lists: the
+  social preview of its GitHub repository, else the first picture of its readme, else
+  the icon of the repository's owner. GitHub is asked once a day, for all repositories
+  together.
 - Rising topics and search suggestions, for an app's search screen. `listTopics` says
   what you work on more this week than in the four weeks before, each topic with its
   threads. `suggestSearch` completes what is typed, with topics and with phrases that

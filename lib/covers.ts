@@ -72,7 +72,12 @@ export const ORIGIN_ORDER: Readonly<Record<PictureOrigin, number>> = {
 const WIDEST = 2.4;
 
 /** Banners and pages of grey text only stand in where there's nothing else. */
-export const isPoor = ({ width, height, hue, isFlat }: CoverPicture) =>
+export const isPoor = ({
+  width,
+  height,
+  hue,
+  isFlat,
+}: Pick<CoverPicture, "width" | "height" | "hue" | "isFlat">) =>
   Math.max(width / height, height / width) > WIDEST || (isFlat && hue === null);
 const isOfProject = ({ from }: CoverPicture) => from === "readme" || from === "repo";
 

@@ -69,6 +69,14 @@ export interface CoverRow {
   settledAt: number | null;
 }
 
+/** Whose own small picture it is: a project's, or a repository owner's icon. */
+export interface TileCopy {
+  source: string;
+  hash: string;
+  width: number;
+  height: number;
+}
+
 interface DbCover {
   thread_id: string;
   read_seq: number;
@@ -218,7 +226,7 @@ export function createCoverStore(db: Database, folder: () => string) {
     /** Keeps a copy, or, without one, that there is none to be had. */
     keep(
       owner: string,
-      { source, from, at }: { source: string; from: PictureOrigin; at: number },
+      { source, from, at }: { source: string; from: PictureOrigin | "social" | "icon"; at: number },
       copy: PictureCopy | null,
     ): Promise<string | null> {
       return inTurn(async () => {
@@ -281,6 +289,44 @@ export function createCoverStore(db: Database, folder: () => string) {
       db.prepare(
         `INSERT OR REPLACE INTO cover_projects (project_id, key, read_at) VALUES (?, ?, ?)`,
       ).run(projectId, key, readAt);
+    },
+    /** The one picture of each owner that has one. */
+    tiles(owners: readonly string[]): Map<string, TileCopy> {
+      const found = all<TileCopy & { owner: string }>(
+        (marks) =>
+          `SELECT owner, source, hash, width, height FROM cover_pictures
+           WHERE owner IN (${marks}) AND hash IS NOT NULL ORDER BY at`,
+        owners,
+      );
+      return new Map(found.map(({ owner, ...tile }) => [owner, tile]));
+    },
+    /** Keeps this one alone; the one before goes only once it's there. */
+    async replaceTile(
+      owner: string,
+      picture: { source: string; from: "social" | "readme" | "icon"; at: number },
+      copy: PictureCopy,
+    ): Promise<string | null> {
+      const hash = await store.keep(owner, picture, copy);
+      db.prepare(`DELETE FROM cover_pictures WHERE owner = ? AND source != ?`).run(
+        owner,
+        picture.source,
+      );
+      return hash;
+    },
+    /** Forgets all whose name begins so, but for these. */
+    keepOwners(prefix: string, owners: ReadonlySet<string>) {
+      const begins = `substr(%, 1, ${prefix.length}) = ?`;
+      const kept = db
+        .prepare(
+          `SELECT owner FROM cover_pictures WHERE ${begins.replace("%", "owner")}
+           UNION SELECT project_id FROM cover_projects WHERE ${begins.replace("%", "project_id")}`,
+        )
+        .all(prefix, prefix) as Array<{ owner: string }>;
+      for (const { owner } of kept) {
+        if (owners.has(owner)) continue;
+        store.dropPictures(owner);
+        db.prepare(`DELETE FROM cover_projects WHERE project_id = ?`).run(owner);
+      }
     },
     dropPictures(owner: string) {
       db.prepare(`DELETE FROM cover_pictures WHERE owner = ?`).run(owner);
