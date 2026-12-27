@@ -4,8 +4,9 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { MTTR_DAYS } from "./decisions.ts";
 import { githubGraphql, isRateLimited, type GhRunner } from "./gh-cli.ts";
-import { isRenovateDashboard, RENOVATE_CREATOR } from "./renovate-dashboard.ts";
+import { isByRenovate, isRenovateDashboard, RENOVATE_CREATOR } from "./renovate-dashboard.ts";
 import type { ProjectWorkers, Reading, RepoMeasurement } from "./repo-metrics.ts";
+import { openedTimes, type RepoWork, type Span } from "./work.ts";
 
 const DAY_MS = 86_400_000;
 
@@ -19,12 +20,24 @@ const searchPage = z.object({
         createdAt: z.string(),
         mergedAt: z.string().nullable().optional(),
         closedAt: z.string().nullable().optional(),
+        author: z.object({ login: z.string() }).nullable(),
       })
       .partial(),
   ),
 });
 
-/** Everything the search finds, without the issues in `excluded`. */
+type Resolved = z.output<typeof searchPage>["nodes"][number];
+
+/** Undefined for one that isn't finished. */
+function resolvedSpan({ createdAt, mergedAt, closedAt }: Resolved): [number, number] | undefined {
+  const finished = mergedAt ?? closedAt;
+  return createdAt && finished ? [Date.parse(createdAt), Date.parse(finished)] : undefined;
+}
+
+/**
+ * Everything the search finds, without the issues in `excluded`: the medians count what
+ * was resolved, and the backlog also what was dropped, but nothing of Renovate's.
+ */
 async function searchAll(
   gh: GhRunner,
   query: string,
@@ -32,6 +45,8 @@ async function searchAll(
   excluded: ReadonlySet<string> = new Set(),
 ) {
   const resolutions: RepoMeasurement["resolutions"] = [];
+  const done: Span[] = [];
+  const dropped: Span[] = [];
   let total = 0;
   let skipped = 0;
   let cursor: string | null = null;
@@ -41,28 +56,33 @@ async function searchAll(
       gh,
       `query { search(type: ISSUE, first: 100${after}, query: ${JSON.stringify(query)}) {
         issueCount pageInfo { hasNextPage endCursor }
-        nodes { ... on PullRequest { createdAt mergedAt } ... on Issue { id createdAt closedAt } }
+        nodes { ... on PullRequest { createdAt mergedAt closedAt author { login } }
+          ... on Issue { id createdAt closedAt } }
       } }`,
     );
     const parsed = searchPage.safeParse(
       (response.raw as { data?: { search?: unknown } } | null)?.data?.search,
     );
-    if (!parsed.success) return { total: total - skipped, resolutions, complete: false };
+    if (!parsed.success) {
+      return { total: total - skipped, resolutions, done, dropped, complete: false };
+    }
     total = parsed.data.issueCount;
     for (const node of parsed.data.nodes) {
       if (node.id !== undefined && excluded.has(node.id)) {
         skipped++;
         continue;
       }
-      const resolved = node.mergedAt ?? node.closedAt;
-      if (node.createdAt && resolved) {
-        resolutions.push([Date.parse(node.createdAt), Date.parse(resolved)]);
-      }
+      const span = resolvedSpan(node);
+      if (span === undefined) continue;
+      // Only a pull request has `mergedAt`, null if it was closed without a merge.
+      const isDropped = node.mergedAt === null;
+      if (!isDropped) resolutions.push(span);
+      if (!isByRenovate(node)) (isDropped ? dropped : done).push(span);
     }
     if (!parsed.data.pageInfo.hasNextPage) break;
     cursor = parsed.data.pageInfo.endCursor;
   }
-  return { total: total - skipped, resolutions, complete: true };
+  return { total: total - skipped, resolutions, done, dropped, complete: true };
 }
 
 const renovateIssues = z.object({
@@ -75,6 +95,9 @@ const renovateIssues = z.object({
   ),
 });
 
+const opened = { id: z.string(), createdAt: z.string() };
+const openIssues = z.object({ totalCount: z.number(), nodes: z.array(z.object(opened)) });
+
 const repoSchema = z.object({
   nameWithOwner: z.string().optional(),
   pullRequests: z.object({
@@ -82,6 +105,8 @@ const repoSchema = z.object({
     nodes: z.array(
       z.object({
         isDraft: z.boolean(),
+        createdAt: z.string(),
+        author: z.object({ login: z.string() }).nullable(),
         commits: z.object({
           nodes: z.array(
             z.object({
@@ -92,7 +117,8 @@ const repoSchema = z.object({
       }),
     ),
   }),
-  issues: z.object({ totalCount: z.number() }),
+  issues: openIssues,
+  newestIssues: openIssues.pick({ nodes: true }),
   renovateOpen: renovateIssues,
   renovateClosed: renovateIssues,
 });
@@ -105,7 +131,7 @@ export async function measureRepo(
   gh: GhRunner,
   repo: string,
   signal: AbortSignal,
-): Promise<{ measurement: RepoMeasurement; complete: boolean } | null> {
+): Promise<{ measurement: RepoMeasurement; work: RepoWork; complete: boolean } | null> {
   const [owner, name] = repo.split("/");
   const now = Date.now();
   const since = new Date(now - MTTR_DAYS * DAY_MS).toISOString().slice(0, 10);
@@ -118,9 +144,12 @@ export async function measureRepo(
     gh,
     `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
       nameWithOwner
-      pullRequests(states: OPEN, first: 100) { totalCount nodes { isDraft
+      pullRequests(states: OPEN, first: 100) { totalCount nodes { isDraft createdAt author { login }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }
-      issues(states: OPEN) { totalCount }
+      issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
+        totalCount nodes { id createdAt } }
+      newestIssues: issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
+        nodes { id createdAt } }
       renovateOpen: issues(states: OPEN, ${renovate("")}) { nodes { id author { login } body } }
       renovateClosed: issues(states: CLOSED, ${renovate(`, since: "${since}T00:00:00Z"`)}) {
         nodes { id author { login } body } }
@@ -137,22 +166,54 @@ export async function measureRepo(
     return state === "FAILURE" || state === "ERROR";
   }).length;
   const drafts = pulls.filter((pull) => pull.isDraft).length;
-  const openDashboards = parsed.data.renovateOpen.nodes.filter(isRenovateDashboard).length;
+  const openDashboards = new Set(
+    parsed.data.renovateOpen.nodes.filter(isRenovateDashboard).map((issue) => issue.id),
+  );
   const closedDashboards = new Set(
     parsed.data.renovateClosed.nodes.filter(isRenovateDashboard).map((issue) => issue.id),
   );
   const [merged, closed] = await Promise.all([
-    searchAll(gh, `repo:${repo} is:pr is:merged merged:>=${since}`, 5),
-    searchAll(gh, `repo:${repo} is:issue is:closed closed:>=${since}`, 5, closedDashboards),
+    searchAll(gh, `repo:${repo} is:pr is:closed closed:>=${since} sort:updated-desc`, 5),
+    searchAll(
+      gh,
+      `repo:${repo} is:issue is:closed closed:>=${since} sort:updated-desc`,
+      5,
+      closedDashboards,
+    ),
   ]);
   if (signal.aborted) return null;
+  const issuesOpen = parsed.data.issues.totalCount - openDashboards.size;
+  const openedOf = (issues: z.output<typeof openIssues>["nodes"]) =>
+    issues.flatMap(({ id, createdAt }) =>
+      openDashboards.has(id) ? [] : [{ id, openedAt: Date.parse(createdAt) }],
+    );
+  const stillOpen = (openedAt: number): Span => [openedAt, null];
   return {
+    work: {
+      repo: parsed.data.nameWithOwner ?? repo,
+      issues: [
+        ...openedTimes(
+          openedOf(parsed.data.issues.nodes),
+          openedOf(parsed.data.newestIssues.nodes),
+          issuesOpen,
+        ).map(stillOpen),
+        ...closed.done,
+      ],
+      pulls: [
+        ...pulls
+          .filter((pull) => !isByRenovate(pull))
+          .map((pull) => stillOpen(Date.parse(pull.createdAt))),
+        ...merged.done,
+      ],
+      dropped: merged.dropped,
+      readAt: now,
+    },
     measurement: {
       repo: parsed.data.nameWithOwner ?? repo,
       prOpen: parsed.data.pullRequests.totalCount - drafts,
       prDraft: drafts,
       prFailing: failing,
-      issuesOpen: parsed.data.issues.totalCount - openDashboards,
+      issuesOpen,
       issuesClosed: closed.total,
       resolutions: [...merged.resolutions, ...closed.resolutions],
       computedAt: now,

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `listWork` says when every issue, pull request and thread of the last week opened and
+  was finished, and which coordinator looks after it, for an app to draw the backlog
+  from. It comes from the hourly reading of GitHub, without a call more, and is made for
+  slow connections: 3,500 items take about 30 KB, and an app that has the latest is
+  told so. Renovate's pull requests and dashboards are left out.
 - Rising topics and search suggestions, for an app's search screen. `listTopics` says
   what you work on more this week than in the four weeks before, each topic with its
   threads. `suggestSearch` completes what is typed, with topics and with phrases that

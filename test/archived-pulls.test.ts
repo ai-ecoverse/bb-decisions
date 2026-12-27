@@ -12,6 +12,7 @@ const branch: ArchiveEntry = {
   projectId: "proj",
   parentThreadId: "root",
   environmentBranchName: "bb/work",
+  visibility: "visible",
   openedAt: 1000,
   resolvedAt: 3000,
 };

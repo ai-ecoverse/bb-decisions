@@ -5,7 +5,7 @@ import { MTTR_DAYS, mttrSeries, type Resolution } from "./decisions.ts";
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
 export type ThreadScope = NonNullable<CoordinatorRow["threadStats"]>["scope"];
 export type ArchiveEntry = Resolution &
-  Pick<Thread, "id" | "projectId" | "parentThreadId" | "environmentBranchName">;
+  Pick<Thread, "id" | "projectId" | "parentThreadId" | "environmentBranchName" | "visibility">;
 const WINDOW_MS = MTTR_DAYS * 86_400_000;
 const PAGE_SIZE = 500;
 
@@ -29,7 +29,7 @@ function recordThread(
   archive: Map<string, ArchiveEntry>,
   thread: Pick<
     Thread,
-    "id" | "parentThreadId" | "projectId" | "createdAt" | "archivedAt" | "deletedAt"
+    "id" | "parentThreadId" | "projectId" | "createdAt" | "archivedAt" | "deletedAt" | "visibility"
   > & { environmentBranchName?: string | null },
 ) {
   const { id, parentThreadId, projectId, createdAt, archivedAt, deletedAt } = thread;
@@ -41,6 +41,7 @@ function recordThread(
     id,
     projectId,
     parentThreadId,
+    visibility: thread.visibility,
     environmentBranchName: thread.environmentBranchName ?? null,
     openedAt: createdAt,
     resolvedAt: archivedAt,

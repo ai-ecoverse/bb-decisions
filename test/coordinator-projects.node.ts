@@ -27,18 +27,19 @@ if (!repo || (search && repo.searchFails)) { console.error("gh: Not Found (HTTP 
 if (search) {
   const issues = search[2] === "issue";
   const nodes = (issues ? repo.closed : repo.merged).map(([createdAt, at, id]) =>
-    ({ id, createdAt, [issues ? "closedAt" : "mergedAt"]: at }));
+    ({ id, createdAt, closedAt: at, ...(issues ? {} : { mergedAt: at, author: null }) }));
   console.log(JSON.stringify({ data: { search: {
     issueCount: nodes.length, pageInfo: { hasNextPage: false, endCursor: null }, nodes } } }));
 } else {
   const pull = (isDraft, state) =>
-    ({ isDraft, commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] } });
+    ({ isDraft, createdAt: "2026-01-01T00:00:00Z", author: null, commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] } });
   const nodes = [
     ...Array(repo.open).fill(pull(false, "SUCCESS")),
     ...Array(repo.draft).fill(pull(true, "FAILURE")),
   ];
   console.log(JSON.stringify({ data: { repository: { nameWithOwner: slug,
-    pullRequests: { totalCount: nodes.length, nodes }, issues: { totalCount: repo.issues },
+    pullRequests: { totalCount: nodes.length, nodes }, issues: { totalCount: repo.issues, nodes: [] },
+    newestIssues: { nodes: [] },
     renovateOpen: { nodes: repo.renovateOpen ?? [] },
     renovateClosed: { nodes: repo.renovateClosed ?? [] } } } }));
 }

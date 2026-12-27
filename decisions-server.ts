@@ -111,6 +111,7 @@ import { registerCovers, type CoverDeps } from "./covers-server.ts";
 import { registerQueue } from "./queue-server.ts";
 import { registerSearch } from "./search-server.ts";
 import { registerTopics } from "./topics-server.ts";
+import { registerWork } from "./work-server.ts";
 import type { TopicNamer } from "./lib/topic-names.ts";
 import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
 import { z } from "zod";
@@ -748,6 +749,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     else ids.delete(threadId);
     coordinatorIdSet = ids;
     invalidateCoordinators();
+    work.invalidate();
     return { verdict, override, isCoordinator };
   };
 
@@ -890,7 +892,22 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const readMetrics = async () =>
     metricsStoreSchema.safeParse(await bb.storage.kv.get(METRICS_KEY)).data ?? {};
 
-  const threadHistory = createCoordinatorHistory(bb, deps.signal, invalidateCoordinators);
+  const threadHistory = createCoordinatorHistory(bb, deps.signal, () => {
+    invalidateCoordinators();
+    work.invalidate();
+  });
+  const work = registerWork(bb, {
+    openThreads: () => listOpenThreads(bb, deps.signal),
+    archive: () => threadHistory.read(),
+    coordinators: (open) => coordinatorThreads(open),
+    projects: (needed) => projects(needed),
+    coverage: (threads) => coverageOf(threads),
+    listedRepos: async (threadId) => {
+      const entries = projectLists.get(threadId);
+      return entries ? (await groupsFor(entries)).groups.flatMap((group) => group.repos) : null;
+    },
+    readSoon: () => catchUpUnread(),
+  });
 
   // ── Status lines from a small model ───────────────────────────────────────
   const labeler = createStatusLabeler(deps.signal, (message) => bb.log.warn(message));
@@ -1105,6 +1122,12 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   };
 
   let refreshing: Promise<void> | null = null;
+  /** A repository's numbers. What the backlog is drawn from is kept on the way. */
+  const readRepo = async (github: GhRunner, repo: string) => {
+    const read = await measureRepo(github, repo, deps.signal);
+    if (!deps.signal.aborted) await work.keep(repo, read?.complete ? read.work : null);
+    return read;
+  };
   /**
    * Read GitHub and the worker threads for one refresh. However many rows ask
    * for a repository or a project, it is read once.
@@ -1116,7 +1139,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     return {
       repo(repo: string) {
         const key = repoKey(repo);
-        const read = repos.get(key) ?? measureRepo(github, repo, deps.signal);
+        const read = repos.get(key) ?? readRepo(github, repo);
         repos.set(key, read);
         return read;
       },
@@ -1125,6 +1148,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         workers.set(projectId, read);
         return read;
       },
+      repoKeys: () => repos.keys(),
     };
   };
   type RefreshReads = ReturnType<typeof refreshReads>;
@@ -1205,13 +1229,16 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
           reads,
         );
         await refreshListed(listed, reads);
+        if (!deps.signal.aborted) await work.keepOnly(reads.repoKeys());
         for (const prefix of OUTDATED_METRICS) {
           for (const key of await bb.storage.kv.list(prefix)) await bb.storage.kv.delete(key);
         }
       } finally {
         refreshing = null;
       }
-      if (!deps.signal.aborted) invalidateCoordinators();
+      if (deps.signal.aborted) return;
+      invalidateCoordinators();
+      work.invalidate();
     })();
     return refreshing;
   };
@@ -1645,6 +1672,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       ...search.handlers,
       ...setup.handlers,
       ...topics.handlers,
+      ...work.handlers,
     },
     queue,
     search,
