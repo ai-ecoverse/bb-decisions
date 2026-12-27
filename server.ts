@@ -41,6 +41,7 @@ import {
   selfSnoozeWake,
   type SelfSnoozeInput,
 } from "./lib/self-snooze.ts";
+import { coverMigrations } from "./lib/cover-store.ts";
 import { heldAnswersMigration } from "./lib/held-answers.ts";
 import { DECISION_TAGS } from "./lib/decisions-contract.ts";
 import { instructionFiles } from "./vendor/instructions/src/instructions.ts";
@@ -182,6 +183,7 @@ const forkMigrationOrder = [
   ...RETIRED_PROJECT_MIGRATIONS,
   ...RETIRED_BOT_MIGRATIONS,
   heldAnswersMigration,
+  ...coverMigrations,
 ];
 const upstreamMigrationOrder = [
   ...baseMigrations,
@@ -190,6 +192,7 @@ const upstreamMigrationOrder = [
   ...RETIRED_PROJECT_MIGRATIONS,
   ...RETIRED_BOT_MIGRATIONS,
   heldAnswersMigration,
+  ...coverMigrations,
 ];
 const currentUpstreamMigrationOrder = [
   ...baseMigrations,
@@ -198,6 +201,7 @@ const currentUpstreamMigrationOrder = [
   ...forkMigrations,
   ...RETIRED_BOT_MIGRATIONS,
   heldAnswersMigration,
+  ...coverMigrations,
 ];
 // Upstream then appended the retired Bots tables, so a pure upstream database
 // from after that has them where the fork's own tables would go.
@@ -208,6 +212,7 @@ const upstreamWithBotsMigrationOrder = [
   ...RETIRED_BOT_MIGRATIONS,
   ...forkMigrations,
   heldAnswersMigration,
+  ...coverMigrations,
 ];
 
 function migrationHash(statement: string): string {
@@ -456,6 +461,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.onDispose(() => shutdownForDecisions.abort());
   let decisionsGhPath: string | null | undefined;
   const decisions = registerDecisions(bb, {
+    host,
     // Both times, because the Snoozed roll-up needs `snoozedAt` to tell a live
     // snooze from one that later activity already woke. The columns stay
     // nullable because migrations are append-only, so a row an older build
@@ -2257,6 +2263,7 @@ export default async function plugin(bb: BbPluginApi) {
         rename: renameCommand,
         ...decisions.queue.commands,
         ...decisions.search.commands,
+        ...decisions.covers.commands,
         ...decisions.setup.commands,
         coordinator: cliCommand({
           summary:

@@ -2,11 +2,19 @@ import { experimental_execHostFile as execFileAsync } from "@get-bb/plugin-sdk/p
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { parseGitButlerBranchSummary } from "./lib/gitbutler.ts";
 import { parseGithubRemote } from "./lib/github-repo.ts";
+import { copyFrom, projectPictures } from "./lib/cover-host.ts";
 import { gitButlerHostContract } from "./lib/gitbutler-contract.ts";
 
 export default experimental_defineHostEntry({
   contract: gitButlerHostContract,
   handlers: {
+    copyPicture: (input, context) =>
+      copyFrom(input, { tempDir: context.experimental_paths.tempDir, signal: context.signal }),
+    projectPictures: (input, context) =>
+      projectPictures(input, {
+        tempDir: context.experimental_paths.tempDir,
+        signal: context.signal,
+      }),
     async branchSummary({ cwd }, context) {
       try {
         const { stdout } = await execFileAsync("but", ["status", "--json"], {

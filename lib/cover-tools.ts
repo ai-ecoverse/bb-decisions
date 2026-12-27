@@ -1,0 +1,85 @@
+// Has a tool of the machine read what plain JavaScript can't: WebP, GIF, HEIC and AVIF,
+// and drawings in SVG. None of them has to be there. Host only.
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { COPY_SIDE } from "./covers-contract.ts";
+import type { PictureType } from "./cover-image.ts";
+
+const TIMEOUT_MS = 10_000;
+const MAX_OUTPUT_BYTES = 32 * 1_048_576;
+
+/** Runs a tool without a shell, the picture on its input; null if that fails. */
+function run(
+  command: string,
+  args: readonly string[],
+  input: Buffer | null,
+  signal: AbortSignal,
+): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(command, args, {
+        shell: false,
+        stdio: ["pipe", "pipe", "ignore"],
+        signal,
+        timeout: TIMEOUT_MS,
+        killSignal: "SIGKILL",
+      });
+    } catch {
+      return resolve(null);
+    }
+    child.stdout!.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_OUTPUT_BYTES) child.kill("SIGKILL");
+      else chunks.push(chunk);
+    });
+    child.on("error", () => resolve(null));
+    child.on("close", (code) => resolve(code === 0 ? Buffer.concat(chunks) : null));
+    child.stdin!.on("error", () => undefined);
+    child.stdin!.end(input ?? undefined);
+  });
+}
+
+/**
+ * The picture as a PNG. An SVG comes in on standard input, so it has no place from
+ * which it could load anything.
+ */
+export async function convertWithTool(
+  bytes: Buffer,
+  type: PictureType,
+  { tempDir, signal }: { tempDir: string; signal: AbortSignal },
+): Promise<Buffer | null> {
+  const side = String(2 * COPY_SIDE);
+  if (type === "svg") {
+    return run(
+      "rsvg-convert",
+      ["--format", "png", "--keep-aspect-ratio", "--width", side, "--height", side],
+      bytes,
+      signal,
+    );
+  }
+  const scale = `scale='min(${side},iw)':'min(${side},ih)':force_original_aspect_ratio=decrease`;
+  const made = await run(
+    "ffmpeg",
+    // prettier-ignore
+    ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0",
+     "-frames:v", "1", "-vf", scale, "-f", "image2pipe", "-c:v", "png", "pipe:1"],
+    bytes,
+    signal,
+  );
+  if (made !== null && made.length > 0) return made;
+  if (process.platform !== "darwin") return null;
+  const folder = await mkdtemp(join(tempDir, "cover-"));
+  try {
+    const [from, to] = [join(folder, "in"), join(folder, "out.png")];
+    await writeFile(from, bytes, { mode: 0o600 });
+    const args = ["--resampleHeightWidthMax", side, "-s", "format", "png", from, "--out", to];
+    const done = await run("/usr/bin/sips", args, null, signal);
+    return done === null ? null : await readFile(to).catch(() => null);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}

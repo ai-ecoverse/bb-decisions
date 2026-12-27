@@ -4,6 +4,7 @@
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
 - **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. A question can carry one image per option, shown as a gallery with a full-size viewer.
+- **Covers.** Each thread's colour and pictures, for apps to draw its header with. See [Covers](#covers).
 - **One queue for every device.** The same open items in one fixed order, for apps and widgets and on the command line, with answers you can take back for a few seconds. See [The queue](#the-queue).
 - **Coordinator rows.** Long-lived coordinator threads are recognised from how they behave: their age, the worker threads they dispatch, and how many of their turns automations and snooze wakes start. Each row shows open questions (a yellow `? 2`), open, draft and failing PRs, open issues with a drain estimate, a 14-day median time-to-resolution sparkline, and a status line. The hardest projects, by backlog and resolution time, sort to the top; quiet and snoozed ones fold into **More Coordinators**. Make any root thread a coordinator, or take one off, from its row or its thread menu.
 - **An action-oriented sidebar.** Threads grouped by who acts next: Pinned, Coordinators, Next Action, Waiting, Snoozed and Settled, with snooze, settle, PR badges and thread families. The sidebar comes from Scott Sunarto's [GTD Sidebar](https://github.com/smsunarto/bb-plugins/tree/main/plugins/gtd-sidebar); its full reference is in [docs/GTD_SIDEBAR.md](docs/GTD_SIDEBAR.md).
@@ -53,6 +54,8 @@ bb decisions answer <entry> --value <option> [--text "<words>"] [--picture <file
 bb decisions answer <entry> --action run|done|handBack|retry|continue|ask|allow|allowAlways|deny|decline
 bb decisions answer <entry> --action later --until <time>  # puts one item of a card off
 bb decisions undo <answer>                        # while the answer is still held
+bb decisions cover [<thread>] [--json]            # a thread's colour and pictures
+bb decisions cover <thread> --picture <file|hash|auto> --hue <0-359|auto>
 bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title or number
 ```
 
@@ -96,6 +99,28 @@ Within a group, the entry that holds up the most threads comes first, then the o
 **`waiting`.** The open threads below the one that asks, at any depth, that stand idle with work of their own left (their last message says so), ask nothing themselves and have no snooze, automation or queued message to wait for.
 
 `short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `mergedLastHour` is null for now: GitHub is read once an hour, which is too coarse for it.
+
+## Covers
+
+A cover is what an app draws a thread's header with: a colour, up to six small pictures, and when the thread worked. `listCovers` gives those of all open threads (cache tag `covers`), and each row of `listCoordinators` carries its own as `cover`. The record holds hashes only. A picture is at `picturePath` plus its hash and never changes, so it can be cached for good. With six pictures on each of 200 threads the list is 130 kB. The covers are read in the background, one thread at a time, 20 seconds after the plugin starts, after each turn and once an hour.
+
+**Pictures.** The best come first, and the first stays first: one you chose, then those you sent, those the agent showed you, those it looked at, those of the project's readme, and the larger ones in its repository. Banners and plain grey pictures go last; badges, logos and icons are left out. `total` is how many the thread has, or null while older parts of it are unread.
+
+**Colour.** `hue` is an OKLCH hue from 0 to 359; an app picks the lightness and chroma, so that text stays readable on it. It comes from the first picture with a colour, else from the name of the project, or of the thread in Personal. Threads of one project that share its picture or name get neighbouring hues. Once set it stays, unless a picture of the thread's own takes the place of the project's or the name's. Pinned coordinators are kept at least 30° apart for as long as they are pinned, or less when there are more than twelve. `hueFrom` says where it comes from.
+
+**By hand.** `setCover`, or `bb decisions cover <thread> --picture <file> --hue 210`. `auto` goes back to what the plugin picks.
+
+**What it keeps.** Copies are JPEG files with a longest side of 900 pixels, without the original's metadata, in the plugin's data folder:
+
+| Limit                           | Value                                                                         |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| Pictures of a thread            | 6, and with a chosen one 7                                                    |
+| All copies together             | 150 MB; the longest settled, then the longest quiet threads lose theirs first |
+| After a thread is settled       | 90 days; with a deleted thread they go at once                                |
+| Remembered pictures of a thread | 2000 names, without a copy                                                    |
+| An original                     | 25 MB and 50 megapixels at most, 500 × 200 pixels at least                    |
+
+**Reading them.** Files are read on the thread's machine, one at a time. PNG and JPEG need nothing else. For WebP, GIF, HEIC, AVIF and SVG the plugin uses `ffmpeg`, `rsvg-convert` or macOS's `sips` if they are there, for at most 10 seconds each, and leaves the picture out if not. An SVG becomes pixels without loading anything it refers to. A picture on the web is only fetched when the project's readme shows it: over `https`, from public addresses, with at most 3 redirects, 10 MB and 10 seconds.
 
 ## Settings
 

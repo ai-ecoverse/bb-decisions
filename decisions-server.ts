@@ -107,6 +107,7 @@ import {
 } from "./lib/archived-pulls.ts";
 import { hasLiveWork, threadFamilies } from "./lib/thread-families.ts";
 import { registerCoordinatorSetup } from "./coordinator-setup-server.ts";
+import { registerCovers, type CoverDeps } from "./covers-server.ts";
 import { registerQueue } from "./queue-server.ts";
 import { registerSearch } from "./search-server.ts";
 import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
@@ -135,6 +136,7 @@ export interface DecisionDeps {
   database: ReturnType<BbPluginApi["storage"]["database"]>;
   automationIds(): Promise<readonly string[]>;
   signal: AbortSignal;
+  host: CoverDeps["host"];
 }
 
 const DISMISSED_KEY = "decisions:dismissed-failures";
@@ -989,6 +991,14 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     return { statuses, asked, personalQuestions };
   };
 
+  const covers = registerCovers(bb, {
+    host: deps.host,
+    database: deps.database,
+    coordinatorIds: async (open) =>
+      new Set((await coordinatorThreads([...open])).map((thread) => thread.id)),
+    signal: deps.signal,
+  });
+
   const listCoordinators = async (): Promise<{ coordinators: CoordinatorRow[] }> => {
     const open = await listOpenThreads(bb, deps.signal);
     const threads = await coordinatorThreads(open);
@@ -1014,6 +1024,11 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     );
     const archivedPulls = personalArchive && archivedPullCounts(personalArchive);
     const { statuses, asked, personalQuestions } = await coordinatorDetails(threads, personalOpen);
+    // A row without its cover is better than no rows.
+    const coverOf = await covers.coversOfCoordinators(threads).catch((error: unknown) => {
+      bb.log.warn(`decisions: covers failed: ${String(error)}`);
+      return null;
+    });
     /** The total over a coordinator's list, or its own project's numbers. */
     const numbersFor = (thread: Thread) => {
       const rolledUp = rollUps.get(thread.id);
@@ -1061,6 +1076,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         openQuestions: (asked.get(thread.id) ?? 0) + (personal ? personalQuestions : 0),
         ...(personal && archivedPulls && { archivedPulls }),
         ...numbers,
+        ...(coverOf?.has(thread.id) && { cover: coverOf.get(thread.id)! }),
       };
     });
     if (labelQueue.size > 0) void drainLabels();
@@ -1457,6 +1473,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const handlers = {
     listDecisions,
     listCoordinators,
+    ...covers.handlers,
     async setCoordinator({ threadId, value }: { threadId: string; value: "on" | "off" | "auto" }) {
       try {
         const result = await setCoordinatorOverride(threadId, value);
@@ -1614,6 +1631,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     queue,
     search,
     setup,
+    covers,
     registerTools,
     toolsFor,
     /** Whether a thread is a coordinator, as last decided. */

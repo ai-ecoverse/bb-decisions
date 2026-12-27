@@ -24,6 +24,7 @@
   "include": [
     "app.tsx",
     "components",
+    "covers-server.ts",
     "decisions-server.ts",
     "hooks",
     "host.ts",
