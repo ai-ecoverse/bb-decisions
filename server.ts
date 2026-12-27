@@ -469,7 +469,22 @@ export default async function plugin(bb: BbPluginApi) {
     },
     agentSnoozedIds: async () => {
       const stored = agentWakesSchema.safeParse(await bb.storage.kv.get(AGENT_WAKES_KEY));
-      return new Set(stored.success ? stored.data.map((wake) => wake.threadId) : []);
+      // An agent's snooze takes its subthreads along, and only the agent itself
+      // is owed a wake. Their questions still wait for the user.
+      const covered = db
+        .prepare(
+          `SELECT thread_id FROM thread_lifecycle AS row
+           WHERE EXISTS (
+             SELECT 1 FROM snooze_history AS past
+             WHERE past.thread_id = row.thread_id
+               AND past.snoozed_until = row.snoozed_until
+               AND past.kind = 'agent')`,
+        )
+        .all() as Array<{ thread_id: string }>;
+      return new Set([
+        ...(stored.success ? stored.data.map((wake) => wake.threadId) : []),
+        ...covered.map((row) => row.thread_id),
+      ]);
     },
     unsnoozeThenSend: (threadId, send) => unsnoozeThenSend(threadId, send),
     settings: async () => {

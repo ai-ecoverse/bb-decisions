@@ -96,7 +96,7 @@ async function load({ automations }: { automations?: () => unknown } = {}) {
   };
   const { bb, harness } = createFakePluginHost({
     pluginId: "decisions",
-    settings: { agentDecisionCards: true },
+    settings: { agentDecisionCards: true, agentSelfSnooze: true },
     agentSkillIds: ["configure-gtd-naming"],
     sdk: {
       subscribe: () => () => {},
@@ -232,6 +232,27 @@ const asked = async (app: App) => {
 };
 
 describe("the queue", () => {
+  it(
+    "keeps a worker's question when its coordinator snoozes itself, not when the user snoozes both",
+    withApp(async (app) => {
+      app.add("coord");
+      app.add("worker", { parentThreadId: "coord" });
+      app.card("worker", { summary: "s", questions: [{ question: "Which hose?" }] }, app.now);
+      const asked = [["question", "worker"]];
+      await app.harness.behavior.callAgentTool(
+        "snooze_this_thread",
+        { minutes: 45 },
+        { threadId: "coord", projectId: "proj_garden" },
+      );
+      assert.deepEqual(await app.kinds(), asked);
+      await app.harness.behavior.callRpc("snooze", {
+        threadId: "coord",
+        snoozedUntil: app.now + HOUR,
+      });
+      assert.deepEqual(await app.kinds(), []);
+    }),
+  );
+
   it(
     "lists every kind in one order with its thread, project and coordinator",
     withApp(async (app) => {
