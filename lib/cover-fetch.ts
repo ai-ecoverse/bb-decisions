@@ -7,6 +7,8 @@ import { BlockList, isIP, type LookupFunction } from "node:net";
 const MAX_REDIRECTS = 3;
 const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 10 * 1_048_576;
+/** GitHub gives some previews no better type; what they are is checked by their bytes. */
+const PICTURE_TYPE = /^(?:image\/|(?:binary|application)\/octet-stream)/iu;
 
 const blocked = new BlockList();
 for (const [address, bits] of [
@@ -89,7 +91,7 @@ function ask(url: URL, agent: Agent, signal: AbortSignal): Promise<Answer> {
         }
         const type = response.headers["content-type"] ?? "";
         const announced = Number(response.headers["content-length"] ?? 0);
-        if (status !== 200 || !/^image\//iu.test(type) || announced > MAX_BYTES) {
+        if (status !== 200 || !PICTURE_TYPE.test(type) || announced > MAX_BYTES) {
           return finish(null);
         }
         const chunks: Buffer[] = [];

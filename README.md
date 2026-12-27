@@ -92,7 +92,7 @@ Pass the `key` of the last answer as `known`, and `work` is null if nothing chan
 
 For an app's search screen: `listTopics` returns the topics that rise this week, to show before anything is typed, and `suggestSearch` completes what is typed. Their cache tag is `topics`. Both answer from what was found last: once an hour, and a minute after the first start. Until then `foundAt` is null and there are no suggestions. Queries are never logged.
 
-**Topics.** A topic is at least four threads, open or settled, whose titles and first messages use the same words. Its name is what many of its titles have in common and few others have. It rises if it has a clearly larger share of your work this week than in the four weeks before, and at least three of its threads worked this week. `threadIds` lists its threads, so an app can show them without a search, `days` counts those that worked on each of the last 14 days, and `id` stays the same while most of the threads stay together. With fewer than 30 threads there are no topics. Coordinators' threads are in none, since they are about everything.
+**Topics.** A topic is at least four threads, open or settled, whose titles and first messages use the same words. Its name is what many of its titles have in common and few others have. Topics that the same words tell from all other threads are one, and a topic is left out if no name stands in at least a third of its titles. It rises if it has a clearly larger share of your work this week than in the four weeks before, and at least three of its threads worked this week. `threadIds` lists its threads, so an app can show them without a search, `days` counts those that worked on each of the last 14 days, and `id` stays the same while most of the threads stay together. With fewer than 30 threads there are no topics. Coordinators' threads are in none, since they are about everything.
 
 **Suggestions.** Up to two topics come first, then phrases of one to four words that several threads share in their titles, their first messages or what you typed to them. A suggestion with a `topic` stands for that topic's threads; the `text` of any other is what to search for. What agents, automations and scripts write to a thread after its first message is left out, and so are rules that many threads are started with. The lists of words that are too common to suggest are English.
 
@@ -142,6 +142,14 @@ A cover is what an app draws a thread's header with: a colour, up to six small p
 | An original                     | 25 MB and 50 megapixels at most, 500 × 200 pixels at least                    |
 
 **Reading them.** Files are read on the thread's machine, one at a time. PNG and JPEG need nothing else. For WebP, GIF, HEIC, AVIF and SVG the plugin uses `ffmpeg`, `rsvg-convert` or macOS's `sips` if they are there, for at most 10 seconds each, and leaves the picture out if not. The same goes for interlaced PNGs. A copy that fails, as on a busy machine, is tried again at once and then each hour, ten times in all. An SVG becomes pixels without loading anything it refers to. A picture on the web is only fetched when the project's readme shows it: over `https`, from public addresses, with at most 3 redirects, 10 MB and 10 seconds.
+
+## Pictures of projects
+
+`listProjectPictures` gives an app's lists a small picture for each project (cache tag `project-pictures`): its `hash`, its size, and whether it is a `picture` or an `icon`. It comes from the same place as a cover's, `picturePath` plus the hash. A project without any is left out.
+
+In this order: the social preview its repository's owner uploaded on GitHub (the one GitHub makes up by itself doesn't count), the first picture of the readme in the project's folder that isn't a badge, a logo, a banner or grey, and the icon of the repository's owner. A project without GitHub has its readme's or none.
+
+They are found in the background, 40 seconds after the plugin starts and then as needed, looked at each hour. GitHub is asked through `gh` at most once a day for each repository, for up to 100 of them in one question, so private repositories work too. An owner's icon is loaded once for all projects. While GitHub or a machine doesn't answer, the pictures stay as they are, and it is asked again in the next hour. The same goes for a picture that doesn't load. Copies are JPEG files with a short side of 200 pixels and a long one of at most 600; a see-through logo gets a white ground, or a dark one if it is drawn in white. All else is as with covers.
 
 ## Settings
 

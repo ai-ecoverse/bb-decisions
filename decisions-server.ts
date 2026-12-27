@@ -108,6 +108,7 @@ import {
 import { hasLiveWork, threadFamilies } from "./lib/thread-families.ts";
 import { registerCoordinatorSetup } from "./coordinator-setup-server.ts";
 import { registerCovers, type CoverDeps } from "./covers-server.ts";
+import { registerProjectPictures } from "./project-pictures-server.ts";
 import { registerQueue } from "./queue-server.ts";
 import { registerSearch } from "./search-server.ts";
 import { registerTopics } from "./topics-server.ts";
@@ -1019,6 +1020,12 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     coordinatorIds,
     signal: deps.signal,
   });
+  const projectPictures = registerProjectPictures(bb, {
+    host: deps.host,
+    gh: deps.gh,
+    store: covers.store,
+    signal: deps.signal,
+  });
   const topics = registerTopics(bb, {
     host: deps.host,
     database: deps.database,
@@ -1673,6 +1680,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       ...setup.handlers,
       ...topics.handlers,
       ...work.handlers,
+      ...projectPictures.handlers,
     },
     queue,
     search,

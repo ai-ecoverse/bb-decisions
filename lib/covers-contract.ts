@@ -4,11 +4,14 @@
 import { z } from "zod";
 
 export const COVER_TAG = "covers";
+export const PROJECT_PICTURES_TAG = "project-pictures";
 export const COVER_PICTURE_PATH = "cover-picture";
 /** The most pictures a cover shows; the first is the one its colour comes from. */
 export const COVER_TILES = 6;
 /** The long side of a copy, in pixels. */
 export const COPY_SIDE = 900;
+/** A copy for a small square: how long its short side is, and its long one at most. */
+export const TILE_SIDES = { short: 200, long: 600 } as const;
 /** How large a copy may come back from the host. */
 const MAX_COPY_BASE64 = 2 * 1_048_576;
 
@@ -37,6 +40,17 @@ export const coverSchema = z.object({
 });
 export type Cover = z.output<typeof coverSchema>;
 
+export const projectPictureSchema = z.object({
+  projectId: z.string(),
+  hash: z.string(),
+  /** The copy's size. A picture isn't always square. */
+  width: z.number(),
+  height: z.number(),
+  /** `icon` is that of the repository's owner, which many projects may share. */
+  kind: z.enum(["picture", "icon"]),
+});
+export type ProjectPicture = z.output<typeof projectPictureSchema>;
+
 const threadId = z.string().trim().min(1);
 
 export const coversContractEntries = {
@@ -46,6 +60,13 @@ export const coversContractEntries = {
     input: z.object({ threadIds: z.array(threadId).max(500).optional() }).strict(),
     output: z.object({ picturePath: z.string(), covers: z.array(coverSchema) }),
     tags: () => [COVER_TAG],
+  },
+  listProjectPictures: {
+    experimental_description:
+      "A small picture for each project that has one: its own, or the icon of its repository's owner. A picture is at picturePath plus its hash.",
+    input: z.object({}).strict(),
+    output: z.object({ picturePath: z.string(), projects: z.array(projectPictureSchema) }),
+    tags: () => [PROJECT_PICTURES_TAG],
   },
   setCover: {
     experimental_description:
@@ -87,6 +108,10 @@ const copyResultSchema = z.discriminatedUnion("state", [
 ]);
 export type CopyResult = z.output<typeof copyResultSchema>;
 
+/** What a copy is for: a thread's cover, or the small square of a project. */
+const copyUseSchema = z.enum(["cover", "tile", "icon"]);
+export type CopyUse = z.output<typeof copyUseSchema>;
+
 export const coversHostContractEntries = {
   copyPicture: {
     input: z
@@ -94,6 +119,9 @@ export const coversHostContractEntries = {
         path: z.string().min(1).optional(),
         /** The picture itself, for one that lies on the server. */
         data: z.string().optional(),
+        /** On the web. Loaded as safely as those of a readme. */
+        url: z.string().min(1).max(2048).optional(),
+        use: copyUseSchema.optional(),
       })
       .strict(),
     output: copyResultSchema,
@@ -114,6 +142,15 @@ export const coversHostContractEntries = {
         )
         .max(COVER_TILES)
         .nullable(),
+    }),
+  },
+  readmePicture: {
+    input: z.object({ cwd: z.string().min(1), known: z.string().nullable() }).strict(),
+    output: z.object({
+      /** Stands for the commit and the readme; null if it should be read again. */
+      key: z.string().nullable(),
+      isNew: z.boolean(),
+      picture: z.object({ source: z.string(), copy: pictureCopySchema }).nullable(),
     }),
   },
 } as const;
