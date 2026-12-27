@@ -1,6 +1,7 @@
 // RPC methods behind the homepage Decisions section and the sidebar's
 // coordinator rows. Spread into `gtdSidebarRpcContract`.
 import { z } from "zod";
+import { coverSchema, coversContractEntries } from "./covers-contract.ts";
 import { cardItemSchema, coordinatorMetricsSchema } from "./decisions.ts";
 import { rolledUpProjectSchema } from "./coordinator-projects.ts";
 
@@ -94,6 +95,8 @@ export const coordinatorRowSchema = z.object({
     .object({ open: z.number(), draft: z.number(), merged: z.number(), closed: z.number() })
     .optional(),
   metrics: coordinatorMetricsSchema.nullable(),
+  /** Its pictures and its colour, as `listCovers` has them. */
+  cover: coverSchema.optional(),
   /** With a project list: what each project adds to `metrics`, and which are missing from it. */
   projects: z.array(rolledUpProjectSchema).optional(),
   /** Personal covers projects without their own coordinator. Other non-GitHub rows use direct workers. */
@@ -266,6 +269,7 @@ export type AnswerQueueInput = z.output<typeof answerQueueInputSchema>;
 const ok = z.object({ ok: z.boolean(), reason: z.string().optional() });
 
 export const decisionsContractEntries = {
+  ...coversContractEntries,
   listDecisions: {
     experimental_description:
       "Threads that need the user: failures, open questions, decision cards, and unread turns, with the snoozed threads alongside as context.",

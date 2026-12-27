@@ -3,8 +3,8 @@
 The plugin's own code is MIT, Copyright (c) 2026 Scott Sunarto and Lars Trieloff. See [LICENSE](LICENSE). Decisions is forked from Scott Sunarto's GTD Sidebar.
 
 This package also ships code and artwork from the projects below, under their own
-terms. Every entry is MIT licensed; the licence text is given once at the end and
-applies to each copyright notice listed here.
+terms. All but `jpeg-js` are MIT licensed; that licence text is given once at the end
+and applies to each of their copyright notices.
 
 ---
 
@@ -90,6 +90,91 @@ Source: <https://github.com/TanStack/virtual>
 
 ---
 
+## pngjs
+
+MIT License, Copyright (c) 2015 Luke Page & Original Contributors, and for the
+original work Copyright (c) 2012 Kuba Niegowski.
+
+Reads PNG files for covers. Compiled into `dist/host.js`.
+
+Source: <https://github.com/pngjs/pngjs>
+
+---
+
+## jpeg-js
+
+Reads and writes JPEG files for covers. Compiled into `dist/host.js`.
+
+- The package: BSD 3-Clause, Copyright (c) 2014 Eugene Ware.
+- Its encoder: BSD 3-Clause, Copyright (c) 2008 Adobe Systems Incorporated, ported by
+  Andreas Ritter.
+- Its decoder: Apache License 2.0, Copyright 2011 notmasteryet. The text is in
+  [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
+
+Source: <https://github.com/jpeg-js/jpeg-js>
+
+```
+Copyright (c) 2014, Eugene Ware
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of Eugene Ware nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY EUGENE WARE ''AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL EUGENE WARE BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+```
+Copyright (c) 2008, Adobe Systems Incorporated
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+* Redistributions of source code must retain the above copyright notice,
+  this list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the distribution.
+
+* Neither the name of Adobe Systems Incorporated nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+---
+
 ## Not shipped here
 
 React, `clsx`, `tailwind-merge`, `@radix-ui/react-select`,
@@ -101,7 +186,7 @@ licences travel with bb, not with this plugin.
 
 ## MIT License
 
-The following text applies to every entry above, together with that entry's own
+The following text applies to every entry above but `jpeg-js`, together with that entry's own
 copyright notice.
 
 ```

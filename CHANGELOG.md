@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Covers: a colour and up to six small pictures for each thread, for apps to draw its
+  header with. The pictures are those you sent, those the agent showed or looked at,
+  and those of the project's readme; the colour comes from them, or from the name.
+  Pinned coordinators get colours that can be told apart. `listCovers` lists them,
+  each coordinator row has its own as `cover`, and `setCover` or
+  `bb decisions cover <thread> --picture <file> --hue <0-359>` chooses them by hand.
 - A question of a worker stays in the queue while its coordinator snoozes itself.
   The snooze takes the workers along, and the queue took that for a snooze of the
   user's.
