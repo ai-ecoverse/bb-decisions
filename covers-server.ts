@@ -683,5 +683,5 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     }),
   };
 
-  return { handlers, commands, coversOfCoordinators };
+  return { handlers, commands, coversOfCoordinators, store };
 }
