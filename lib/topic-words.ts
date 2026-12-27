@@ -32,6 +32,20 @@ const WORK = new Set(
    testing thing things time times updated updates version work working works worktree write
    written`.split(/\s+/u),
 );
+/**
+ * Words that say what is done or how something is, but not what it is about: no
+ * names. In the form that `singular` gives them.
+ */
+const VAGUE = new Set(
+  `accept address adjust adopt allow audit automatic avoid bad better block build bump change clean
+   compare configure create cut deep default define detect different empty enable exact explain
+   explore extend extra fail failed failure fast full group handle hang high implement improve
+   investigate kind large late limit list load local lose lost low missing mode move old open order
+   output pin prepare prevent private process processe promise public quiet recover reduce refresh refuse
+   remaining remove rename repeat replace restore retry rewrite same save second separate short
+   single skip slow small stale support switch third total tool try unblock verify wait whole
+   wrong`.split(/\s+/u),
+);
 
 const CODE = /```[\s\S]*?(?:```|$)/gu;
 const NOISE = [
@@ -133,6 +147,9 @@ const singular = (word: string): string =>
     ? word.replace(/ies$/u, "y").replace(/(?<![sui])s$/u, "")
     : word;
 const stem = (word: string): string => singular(word).replace(/(?<=^\p{L}{4,})(?:ing|ed)$/u, "");
+
+/** Whether this basic form of a phrase is one word that can't name a topic. */
+export const isVague = (key: string): boolean => VAGUE.has(key) || isCommon(key);
 
 /** The words of a plain text that can tell its topic, each in one basic form. */
 export function topicWords(text: string): string[] {
