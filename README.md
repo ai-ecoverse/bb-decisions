@@ -80,6 +80,14 @@ The brief and the reminder are in [instructions](instructions), and two settings
 
 `searchWork` finds pull requests and issues by the words in their title, or by number, in the GitHub repositories of your bb projects and nowhere else. Each comes with its state, its checks and the thread that works on it. The repositories of projects with open threads are searched first, up to 50 of them, and the others at the same time in searches of their own. The answer waits 2 seconds for the others, and 6 at most for the first ones. A number is only looked for in the first ones and in what the plugin knows already. If a part is missing, `failure` says so next to the results; ask again and the late ones are there. An answer is kept for a minute, and GitHub gets at most 60 searches a minute. Queries are never logged.
 
+## The backlog over time
+
+For an app that draws the backlog: `listWork` returns when every issue, pull request and thread opened and was finished. All that are open are there, however old, and those finished in the last seven days. Its cache tag is `work`.
+
+The times are pairs of minutes: from the opening before to this one, and from this opening until it was finished, or `-1` while it's open. The first counts from `start`. `groups` holds them by kind: `issues`, `pulls` (open or merged), `dropped` (pull requests closed without a merge) and `threads`. Everything is in one group only, so the groups add up to the whole backlog, and `coordinators` says which groups each one looks after. Two coordinators can share a repository. A thread belongs to the coordinator it works for, else to the one that looks after its project, else to Personal.
+
+Pass the `key` of the last answer as `known`, and `work` is null if nothing changed. Issues and pull requests come from the hourly reading of GitHub and threads from bb as they are now; `readAt` says how old the oldest reading is. `key` is null until GitHub was read once. Left out are coordinators' own threads, hidden threads, and Renovate's pull requests and dashboards. One reading has the dates of 200 open issues for each repository, the oldest and the newest; those between are spread evenly. It has the 500 pull requests and the 500 issues that were finished last in two weeks.
+
 ## Rising topics and search suggestions
 
 For an app's search screen: `listTopics` returns the topics that rise this week, to show before anything is typed, and `suggestSearch` completes what is typed. Their cache tag is `topics`. Both answer from what was found last: once an hour, and a minute after the first start. Until then `foundAt` is null and there are no suggestions. Queries are never logged.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `listWork` says when every issue, pull request and thread of the last week opened and
+  was finished, and which coordinator looks after it, for an app to draw the backlog
+  from. It comes from the hourly reading of GitHub, without a call more, and is made for
+  slow connections: 3,500 items take about 30 KB, and an app that has the latest is
+  told so. Renovate's pull requests and dashboards are left out.
 - `listProjectPictures` gives each project a small picture for an app's lists: the
   social preview of its GitHub repository, else the first picture of its readme, else
   the icon of the repository's owner. GitHub is asked once a day, for all repositories

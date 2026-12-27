@@ -17,6 +17,9 @@ const DASHBOARD_CONTENT = [
   /<!-- (?:manual job|create-config-migration-pr|[a-z]+(?:-[a-z]+)*-branch=[^>]+|(?:approve|create|rebase)-all-[a-z-]+) -->/,
 ];
 
+export const isByRenovate = ({ author }: { author?: { login: string } | null | undefined }) =>
+  author != null && RENOVATE_LOGINS.has(author.login);
+
 /**
  * Whether an issue is Renovate's dashboard. Neither the author nor the title
  * decides it: Renovate also reports configuration errors, which someone has to
@@ -26,7 +29,7 @@ export function isRenovateDashboard(issue: {
   author: { login: string } | null;
   body: string;
 }): boolean {
-  if (issue.author === null || !RENOVATE_LOGINS.has(issue.author.login)) return false;
+  if (!isByRenovate(issue)) return false;
   return DASHBOARD_CONTENT.some((content) =>
     typeof content === "string" ? issue.body.includes(content) : content.test(issue.body),
   );
