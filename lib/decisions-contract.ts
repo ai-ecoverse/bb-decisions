@@ -4,6 +4,7 @@ import { z } from "zod";
 import { coverSchema, coversContractEntries } from "./covers-contract.ts";
 import { cardItemSchema, coordinatorMetricsSchema } from "./decisions.ts";
 import { rolledUpProjectSchema } from "./coordinator-projects.ts";
+import { topicsContractEntries } from "./topics-contract.ts";
 
 export const DECISION_TAGS = {
   decisions: "decisions",
@@ -270,6 +271,7 @@ const ok = z.object({ ok: z.boolean(), reason: z.string().optional() });
 
 export const decisionsContractEntries = {
   ...coversContractEntries,
+  ...topicsContractEntries,
   listDecisions: {
     experimental_description:
       "Threads that need the user: failures, open questions, decision cards, and unread turns, with the snoozed threads alongside as context.",

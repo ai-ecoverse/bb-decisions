@@ -110,6 +110,8 @@ import { registerCoordinatorSetup } from "./coordinator-setup-server.ts";
 import { registerCovers, type CoverDeps } from "./covers-server.ts";
 import { registerQueue } from "./queue-server.ts";
 import { registerSearch } from "./search-server.ts";
+import { registerTopics } from "./topics-server.ts";
+import type { TopicNamer } from "./lib/topic-names.ts";
 import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
 import { z } from "zod";
 
@@ -128,6 +130,7 @@ export interface DecisionDeps {
   settings(): Promise<{
     idleMinutes: number;
     statusModel: StatusModel;
+    topicNamer: TopicNamer;
     brief: string;
     reminder: string;
   }>;
@@ -991,11 +994,20 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     return { statuses, asked, personalQuestions };
   };
 
+  const coordinatorIds: CoverDeps["coordinatorIds"] = async (open) =>
+    new Set((await coordinatorThreads([...open])).map((thread) => thread.id));
   const covers = registerCovers(bb, {
     host: deps.host,
     database: deps.database,
-    coordinatorIds: async (open) =>
-      new Set((await coordinatorThreads([...open])).map((thread) => thread.id)),
+    coordinatorIds,
+    signal: deps.signal,
+  });
+  const topics = registerTopics(bb, {
+    host: deps.host,
+    database: deps.database,
+    coordinatorIds,
+    namer: async () => (await deps.settings()).topicNamer,
+    text: deps.text,
     signal: deps.signal,
   });
 
@@ -1627,11 +1639,18 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   });
 
   return {
-    handlers: { ...handlers, ...queue.handlers, ...search.handlers, ...setup.handlers },
+    handlers: {
+      ...handlers,
+      ...queue.handlers,
+      ...search.handlers,
+      ...setup.handlers,
+      ...topics.handlers,
+    },
     queue,
     search,
     setup,
     covers,
+    topics,
     registerTools,
     toolsFor,
     /** Whether a thread is a coordinator, as last decided. */
