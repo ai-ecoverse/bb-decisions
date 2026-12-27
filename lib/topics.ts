@@ -2,6 +2,7 @@
 // and which phrases complete what somebody types. Pure: the same threads and the same
 // time give the same answer.
 import { groupDocuments, type Breathe } from "./topic-groups.ts";
+import { commonForm, Titles } from "./topic-titles.ts";
 import {
   phraseKey,
   phrasesOf,
@@ -60,62 +61,6 @@ function riseOf(topic: Work, all: Work): number {
   return (odds(week, all.week) - odds(before, all.before)) / Math.sqrt(1 / week + 1 / before);
 }
 
-// ── Names ───────────────────────────────────────────────────────────────────
-/** What a phrase of one to four words is worth as a name. */
-const WORTH = [0, 0.8, 1.15, 1.2, 1];
-const wordsIn = (key: string) => key.split(" ").length;
-
-/** The form that is used most, and without the capital that only starts a sentence. */
-function commonForm(forms: ReadonlyMap<string, number>): string {
-  const [most] = [...forms].reduce((best, next) => (next[1] > best[1] ? next : best));
-  const small = most.charAt(0).toLowerCase() + most.slice(1);
-  return forms.has(small) ? small : most;
-}
-
-/** With a capital, unless it's a name such as "left-pad" or "iOS". */
-const asName = (phrase: string) =>
-  /^\p{Ll}+(?: |$)/u.test(phrase) ? phrase.charAt(0).toUpperCase() + phrase.slice(1) : phrase;
-
-type TitlePhrases = ReadonlyArray<ReadonlyMap<string, string>>;
-
-/** Names a topic with what many of its titles have in common and few others have. */
-function nameTopic(group: readonly number[], titles: TitlePhrases, counts: Map<string, number>) {
-  const found = new Map<string, { forms: Map<string, number>; threads: Set<number> }>();
-  for (const index of group) {
-    for (const [key, form] of titles[index]!) {
-      const entry = found.get(key) ?? { forms: new Map(), threads: new Set() };
-      entry.forms.set(form, (entry.forms.get(form) ?? 0) + 1);
-      entry.threads.add(index);
-      found.set(key, entry);
-    }
-  }
-  const others = Math.max(1, titles.length - group.length);
-  const ranked = [...found]
-    .filter(([, { threads }]) => threads.size > 1)
-    .map(([key, { forms, threads }]) => {
-      const inside = threads.size / group.length;
-      const outside = (counts.get(key)! - threads.size) / others;
-      const score = inside * Math.log((inside + 0.01) / (outside + 0.002)) * WORTH[wordsIn(key)]!;
-      return { key, forms, threads, score };
-    })
-    .sort((one, other) => other.score - one.score);
-  const first = ranked[0];
-  if (first === undefined) return null;
-  // A second phrase joins if it stands for threads that the first one leaves out.
-  const second = ranked.find(
-    ({ key, threads }) =>
-      !key.includes(first.key) &&
-      !first.key.includes(key) &&
-      [...threads].filter((index) => !first.threads.has(index)).length >=
-        Math.max(2, group.length * 0.15),
-  );
-  const phrase = commonForm(first.forms);
-  return {
-    phrase,
-    name: second ? `${asName(phrase)}, ${commonForm(second.forms)}` : asName(phrase),
-  };
-}
-
 // ── Topics ──────────────────────────────────────────────────────────────────
 /** The words of a thread that can tell its topic; its title counts the most. */
 function wordWeights({ project, title, brief }: Told): Map<string, number> {
@@ -140,22 +85,12 @@ function wordWeights({ project, title, brief }: Told): Map<string, number> {
 async function topicsOf(threads: readonly Told[], breathe: Breathe): Promise<FoundTopic[]> {
   if (threads.length < LEAST_DOCUMENTS) return [];
   const groups = await groupDocuments(threads.map(wordWeights), { cut: CUT, breathe });
-  const titles = threads.map(({ title, project }) => {
-    const phrases = new Map(phrasesOf(title).map((phrase) => [phraseKey(phrase), phrase]));
-    // A project's name says nothing about a topic in it.
-    phrases.delete(phraseKey(project));
-    return phrases;
-  });
-  const counts = new Map<string, number>();
-  for (const key of titles.flatMap((phrases) => [...phrases.keys()])) {
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
+  const titles = new Titles(threads);
   const all = workOf(threads);
-  return groups
-    .filter((group) => group.length >= LEAST_THREADS)
+  return titles
+    .join(groups.filter((group) => group.length >= LEAST_THREADS))
     .flatMap((group): FoundTopic[] => {
-      const named = nameTopic(group, titles, counts);
-      // Titles without a word in common are no topic that anybody would look for.
+      const named = titles.name(group);
       if (named === null) return [];
       const own = group.map((index) => threads[index]!);
       const on = (day: number) => own.filter(({ days }) => days.has(day)).length;
@@ -173,6 +108,7 @@ async function topicsOf(threads: readonly Told[], breathe: Breathe): Promise<Fou
 }
 
 // ── Phrases ─────────────────────────────────────────────────────────────────
+const wordsIn = (key: string) => key.split(" ").length;
 /** What a phrase counts for each thread that has it, by the best place it has there. */
 const FROM = { title: 3, typed: 2, brief: 1 } as const;
 /** A phrase that more of the threads have finds too much to be of use, if there are many. */
