@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A question of a worker stays in the queue while its coordinator snoozes itself.
+  The snooze takes the workers along, and the queue took that for a snooze of the
+  user's.
 - Start a coordinator in one go: `bb decisions coordinator <thread> --start` marks
   the thread, names it "<project> Coordinator" and sets up an hourly check, a bb
   automation of its own that can be paused. `bb decisions coordinator-brief
