@@ -105,6 +105,7 @@ import {
   reportPullLinks,
   resolveArchivedPulls,
 } from "./lib/archived-pulls.ts";
+import { pictureSize, type PictureSize } from "./lib/picture-header.ts";
 import { hasLiveWork, threadFamilies } from "./lib/thread-families.ts";
 import { registerCoordinatorSetup } from "./coordinator-setup-server.ts";
 import { registerCovers, type CoverDeps } from "./covers-server.ts";
@@ -1328,9 +1329,13 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   bb.http.route("GET", "/decision-image", async (c) => {
     const threadId = c.req.query("threadId") ?? "";
     const itemId = c.req.query("itemId") ?? "";
-    const index = Number(c.req.query("index"));
+    const contextIndex = c.req.query("contextIndex");
     const card = threadId.length > 0 ? await readCard(threadId) : null;
-    const ref = card?.items.find((item) => item.id === itemId)?.images?.[index];
+    const item = card?.items.find((candidate) => candidate.id === itemId);
+    const ref =
+      contextIndex === undefined
+        ? item?.images?.[Number(c.req.query("index"))]
+        : item?.contextImages?.[Number(contextIndex)]?.image;
     if (ref === undefined || isImageUrl(ref)) return c.text("Not found", 404);
     const image = await readImageFile(threadId, ref).catch(() => null);
     if (image === null) return c.text("Not found", 404);
@@ -1384,13 +1389,15 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       async execute(input, ctx) {
         // Every image file must be readable now, so a typo fails here rather
         // than as a broken tile on the user's homepage.
-        const files = (input.questions ?? []).flatMap((question) =>
-          (question.images ?? []).filter((ref) => !isImageUrl(ref)),
-        );
+        const files = (input.questions ?? [])
+          .flatMap(({ contextImages = [], images = [] }) => contextImages.concat(images))
+          .filter((ref) => !isImageUrl(ref));
         const unreadable: string[] = [];
+        const sizes = new Map<string, PictureSize | null>();
         for (const path of files) {
           const image = await readImageFile(ctx.threadId, path).catch(() => null);
           if (image === null) unreadable.push(path);
+          else sizes.set(path, pictureSize(image.bytes));
         }
         if (unreadable.length > 0) {
           return {
@@ -1405,7 +1412,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         }
         const now = Date.now();
         const { card: current, finished, rejected } = await readCardState(ctx.threadId);
-        const card = cardFromInput(withRelisted(input), now);
+        const card = cardFromInput(withRelisted(input), now, sizes);
         const confirmed = confirmedItems(input);
         const repeats = findRepeats(card, current, finished, confirmed);
         if (repeats.length > 0 && !isUnchangedRepost(rejected, card, repeats, now)) {

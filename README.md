@@ -3,7 +3,7 @@
 **A decision inbox for bb.** Your threads keep working; Decisions shows you only the ones waiting on you, and lets you clear them where you see them.
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
-- **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. A question can carry one image per option, shown as a gallery with a full-size viewer.
+- **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. A question can show up to four pictures of what it is about above its answers, such as the screens to approve, and carry one image per option, shown as a gallery. All of them open full size.
 - **Covers.** Each thread's colour and pictures, for apps to draw its header with. See [Covers](#covers).
 - **Rising topics and search suggestions.** What you work on more than before, and phrases that complete a search of your threads, for an app's search screen. See [Rising topics](#rising-topics-and-search-suggestions).
 - **One queue for every device.** The same open items in one fixed order, for apps and widgets and on the command line, with answers you can take back for a few seconds. See [The queue](#the-queue).
@@ -110,6 +110,8 @@ For an app's search screen: `listTopics` returns the topics that rise this week,
 | 4     | `loose`                                  | Something only you can do                             | `done`, `handBack`                                                                                  |
 
 Within a group, the entry that holds up the most threads comes first, then the oldest. A `secret` entry only says that one is asked for; its value never goes through the queue. An `approval` without options has to be answered in its thread. bb can't pass words along with a refused plan, so the text follows as a message right after; the agent may still ask what to change before it reads it.
+
+**Pictures.** `contextImages` are pictures of what a question is about, to show above its options, each with its `image` and its `size` in pixels, or null where that isn't known. An option can have an `image` of its own. An `image` is a web address or the path of a file. A file is loaded from `/api/v1/plugins/decisions/http/decision-image`, with the entry's `threadId`, its `source.itemId` as `itemId`, and `contextIndex` for the place in `contextImages` or `index` for that of the option. Add `since` as `v`, because a new card uses the same ids again.
 
 **Later.** `later` with an `until` puts one item of a decision card off: a question, a step or a loose end. The thread and the rest of its card stay where they are. Until then the item is under `later` instead of `entries`, also when the agent lists it again in the same words. `now` brings it back early. Anything else is put off by snoozing its thread.
 

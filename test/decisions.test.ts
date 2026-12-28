@@ -567,6 +567,63 @@ describe("gallery questions", () => {
   });
 });
 
+describe("pictures of what a question is about", () => {
+  const parse = (question: Record<string, unknown>) =>
+    decisionCardInputSchema.safeParse({
+      summary: "s",
+      questions: [{ question: "Are these screens right?", ...question }],
+    });
+  const screens = ["/x/list.jpg", "/x/card.jpg", "https://e.com/closed.png"];
+
+  test("their number has nothing to do with the options", () => {
+    expect(parse({ options: ["Approve", "Not yet"], contextImages: screens }).success).toBe(true);
+    expect(parse({ options: ["Approve", "Not yet"], contextImages: ["/x/a.png"] }).success).toBe(
+      true,
+    );
+    expect(parse({ contextImages: screens }).success).toBe(true);
+    expect(
+      parse({ options: ["A", "B"], images: ["/x/a.png", "/x/b.png"], contextImages: screens })
+        .success,
+    ).toBe(true);
+  });
+
+  test("they are one to four image files or URLs", () => {
+    expect(parse({ contextImages: [] }).success).toBe(false);
+    expect(parse({ contextImages: [...screens, "/x/4.png", "/x/5.png"] }).success).toBe(false);
+    expect(parse({ contextImages: ["list.jpg"] }).success).toBe(false);
+    expect(parse({ contextImages: ["/x/notes.md"] }).success).toBe(false);
+  });
+
+  test("an agent that sends them as the options' images is told where they go", () => {
+    const refused = parse({ options: ["Approve", "Not yet"], images: screens });
+    expect(refused.error?.issues.map((issue) => issue.message).join()).toContain("contextImages");
+  });
+
+  test("the card keeps them, with their sizes, apart from the options' images", () => {
+    const card = cardFromInput(
+      {
+        summary: "s",
+        questions: [
+          { question: "q", options: ["Approve", "Not yet"], contextImages: screens },
+          { question: "r", options: ["Yes", "No"] },
+        ],
+      },
+      1,
+      new Map([
+        ["/x/list.jpg", { width: 1280, height: 720 }],
+        ["/x/card.jpg", null],
+      ]),
+    );
+    expect(card.items[0]!.contextImages).toEqual([
+      { image: "/x/list.jpg", size: { width: 1280, height: 720 } },
+      { image: "/x/card.jpg", size: null },
+      { image: "https://e.com/closed.png", size: null },
+    ]);
+    expect(card.items[0]!.images).toBeUndefined();
+    expect(card.items[1]).not.toHaveProperty("contextImages");
+  });
+});
+
 describe("coordinator difficulty", () => {
   const row = (backlog: number, mttr: Array<number | null>) => ({
     openThreads: 0,

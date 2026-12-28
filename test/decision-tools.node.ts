@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { PNG } from "pngjs";
 import {
   createFakePluginHost,
   makePluginAgentConfigurationContext,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
-import type { CoordinatorRow } from "../lib/decisions-contract.ts";
+import type { CoordinatorRow, Queue } from "../lib/decisions-contract.ts";
 import { cardFromInput, DECISION_CARD_KEY } from "../lib/decisions.ts";
 
 const DAY = 86_400_000;
+/** The image files on the threads' machine. */
+const IMAGE_FILES: Record<string, Buffer> = {
+  "/work/a.png": Buffer.from("PNGDATA"),
+  "/work/screen.png": PNG.sync.write(new PNG({ width: 64, height: 36 })),
+};
 
 async function loadSidebar(
   agentDecisionCards: boolean,
@@ -67,9 +73,10 @@ async function loadSidebar(
       },
       files: {
         read: async ({ path }) => {
-          if (path !== "/work/a.png") throw new Error("ENOENT");
+          const file = IMAGE_FILES[path];
+          if (file === undefined) throw new Error("ENOENT");
           return {
-            content: Buffer.from("PNGDATA").toString("base64"),
+            content: file.toString("base64"),
             contentEncoding: "base64",
           } as never;
         },
@@ -788,6 +795,58 @@ describe("decision tools", () => {
         "/decision-image?threadId=coord&itemId=q0&index=7",
       );
       assert.equal(other.status, 404);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("serves the pictures of what a question is about apart from its options' images", async () => {
+    const { harness } = await loadSidebar(true);
+    const post = (contextImages: string[]) =>
+      harness.behavior.callAgentTool(
+        "post_decision_card",
+        {
+          summary: "The screens are redesigned.",
+          questions: [
+            { question: "Are they right now?", options: ["Approve", "Not yet"], contextImages },
+          ],
+        },
+        { threadId: "coord", projectId: "project" },
+      );
+    const status = async (query: string) =>
+      (
+        await harness.behavior.fetchHttp(
+          "GET",
+          `/decision-image?threadId=coord&itemId=q0&v=1&${query}`,
+        )
+      ).status;
+    try {
+      const refused = await post(["/work/a.png", "/work/missing.png"]);
+      assert.equal(typeof refused === "object" && refused.isError, true);
+      assert.match(JSON.stringify(refused), /missing\.png/);
+
+      assert.match(
+        JSON.stringify(await post(["https://example.com/list.png", "/work/screen.png"])),
+        /Posted/,
+      );
+      const queue = (await harness.behavior.callRpc("listQueue", {})) as Queue;
+      assert.deepEqual(queue.entries.find((entry) => entry.threadId === "coord")?.contextImages, [
+        { image: "https://example.com/list.png", size: null },
+        { image: "/work/screen.png", size: { width: 64, height: 36 } },
+      ]);
+      const served = await harness.behavior.fetchHttp(
+        "GET",
+        "/decision-image?threadId=coord&itemId=q0&contextIndex=1",
+      );
+      assert.equal(served.status, 200);
+      assert.equal(served.headers.get("content-type"), "image/png");
+      const bytes = Buffer.from(await served.arrayBuffer());
+      assert.deepEqual(bytes, IMAGE_FILES["/work/screen.png"]);
+      // A URL is shown as given, never fetched through the route.
+      assert.equal(await status("contextIndex=0"), 404);
+      assert.equal(await status("contextIndex=2"), 404);
+      // The options have no images, so none is taken for another.
+      assert.equal(await status("index=1"), 404);
     } finally {
       await harness.lifecycle.dispose();
     }

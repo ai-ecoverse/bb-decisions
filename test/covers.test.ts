@@ -19,14 +19,8 @@ import {
   type CoverPicture,
 } from "../lib/covers.ts";
 import { isPublicAddress, publicUrl } from "../lib/cover-fetch.ts";
-import {
-  copyPicture,
-  headerSize,
-  orientationOf,
-  pictureType,
-  upright,
-  isPlainPng,
-} from "../lib/cover-image.ts";
+import { copyPicture, orientationOf, upright, isPlainPng } from "../lib/cover-image.ts";
+import { headerSize, pictureSize, pictureType } from "../lib/picture-header.ts";
 import { readmePictures } from "../lib/cover-readme.ts";
 import { dominantHue, hueDistance } from "../lib/oklch.ts";
 
@@ -385,6 +379,17 @@ describe("a small copy", () => {
     assert.equal(pictureType(Buffer.from('<?xml version="1.0"?>\n<svg xmlns="x"></svg>')), "svg");
     assert.equal(pictureType(Buffer.from("RIFF0000WEBPVP8 0000")), "other");
     assert.equal(pictureType(Buffer.from("<html><svg></svg></html>")), null);
+  });
+
+  it("says how large a picture is, or that its file doesn't", () => {
+    const png = PNG.sync.write(new PNG({ width: 30, height: 20 }));
+    assert.deepEqual(pictureSize(png), { width: 30, height: 20 });
+    const jpg = jpeg.encode({ width: 16, height: 24, data: Buffer.alloc(16 * 24 * 4) }, 50).data;
+    assert.deepEqual(pictureSize(jpg), { width: 16, height: 24 });
+    assert.equal(pictureSize(Buffer.from('<svg xmlns="x" width="10"></svg>')), null);
+    assert.equal(pictureSize(Buffer.from("PNGDATA")), null);
+    png.writeUInt32BE(0, 20);
+    assert.equal(pictureSize(png), null);
   });
 
   it("stands upright however the camera was held", () => {

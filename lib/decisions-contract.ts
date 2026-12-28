@@ -2,7 +2,7 @@
 // coordinator rows. Spread into `gtdSidebarRpcContract`.
 import { z } from "zod";
 import { coverSchema, coversContractEntries } from "./covers-contract.ts";
-import { cardItemSchema, coordinatorMetricsSchema } from "./decisions.ts";
+import { cardItemSchema, contextImageSchema, coordinatorMetricsSchema } from "./decisions.ts";
 import { rolledUpProjectSchema } from "./coordinator-projects.ts";
 import { topicsContractEntries } from "./topics-contract.ts";
 import { workContractEntries } from "./work-contract.ts";
@@ -136,6 +136,8 @@ export const queueEntrySchema = z.object({
   text: z.string(),
   short: z.string().max(32).nullable(),
   detail: z.string().nullable(),
+  /** Pictures of what a question is about, to show above its options. */
+  contextImages: z.array(contextImageSchema),
   options: z.array(
     z.object({
       value: z.string(),
