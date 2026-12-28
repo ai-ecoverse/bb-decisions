@@ -54,6 +54,8 @@ export function registerSearch(bb: BbPluginApi, deps: SearchDeps) {
       number: row.number,
       title: row.title,
       state: row.state,
+      inMergeQueue: row.state === "open" && row.attention === "queued",
+      reason: null,
       checks:
         row.attention === "checks_failed"
           ? "failing"
@@ -166,7 +168,12 @@ export function registerSearch(bb: BbPluginApi, deps: SearchDeps) {
   const describe = (item: WorkItem) => {
     const checks = item.checks === null ? "" : `, checks ${item.checks}`;
     const thread = item.threadId === null ? "" : ` · ${item.threadId}`;
-    return `${item.kind === "pull" ? "PR" : "issue"} ${item.repo}#${item.number} (${item.state}${checks}) ${item.title}\n  ${item.url}${thread}`;
+    const state = item.inMergeQueue
+      ? "in the merge queue"
+      : item.reason === "not_planned"
+        ? "closed as not planned"
+        : item.state;
+    return `${item.kind === "pull" ? "PR" : "issue"} ${item.repo}#${item.number} (${state}${checks}) ${item.title}\n  ${item.url}${thread}`;
   };
 
   const commands = {

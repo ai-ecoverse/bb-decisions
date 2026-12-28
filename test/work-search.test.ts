@@ -31,6 +31,8 @@ const known: FoundItem = {
   number: 7,
   title: "Darker cart",
   state: "merged",
+  inMergeQueue: false,
+  reason: null,
   checks: null,
   url: "https://github.com/example/shop/pull/7",
   updatedAt: null,
@@ -119,6 +121,20 @@ test("reads states and checks", () => {
     ["issue", "closed", null],
   ]);
   expect(parseFound({})).toBeNull();
+});
+
+test("tells what waits in the merge queue, and why an issue was closed", () => {
+  const queued = (extra: Record<string, unknown>) => parseFound(node(1, "a", extra))!.inMergeQueue;
+  expect(queued({ isInMergeQueue: true })).toBe(true);
+  expect([queued({}), queued({ isInMergeQueue: false })]).toEqual([false, false]);
+  expect(queued({ state: "MERGED", isInMergeQueue: true })).toBe(false);
+  const reason = (extra: Record<string, unknown>) =>
+    parseFound(node(1, "a", { __typename: "Issue", state: "CLOSED", ...extra }))!.reason;
+  expect(
+    ["COMPLETED", "NOT_PLANNED", "DUPLICATE", null].map((stateReason) => reason({ stateReason })),
+  ).toEqual(["completed", "not_planned", "not_planned", "completed"]);
+  expect(reason({ state: "OPEN", stateReason: "REOPENED" })).toBeNull();
+  expect(parseFound(node(1, "a", { state: "CLOSED" }))!.reason).toBeNull();
 });
 
 test("adds what was known to what GitHub found, and asks once for the same words", async () => {
