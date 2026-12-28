@@ -21,6 +21,7 @@ For every item, ask: if the user ignores it, does work stall, or does a risk sta
   - Give both as absolute file paths on this machine or http(s) URLs. A path that cannot be read refuses the card, so fix it and call again.
 - `nextSteps`: work you propose but will not start without the user's go-ahead, because it is costly, risky, irreversible, or outside what they asked for, such as merging, deploying, deleting, or a new piece of work. Write each as one action you will take when the user clicks Run.
 - `looseEnds`: things only the user can do, or must knowingly accept: a check that needs their device, account, or access; a risk they take on by moving on, such as a path nobody verified. Start each with what the user does, for example "Test Spaces sync on two devices" or "Accept shipping without a live Signal Desktop run".
+  - Checking a loose end off sends you nothing by default. When you will go on once it is done, also quote it in `notifyWhenDone`, exactly as you list it: you then get the message "Done: …" when the user checks it off, and "Not done after all: …" if they uncheck it. Leave out items you have nothing to do after. Every new card replaces the old one, so quote the item again as long as you wait for it.
 
 ITEMS THE USER FINISHED
 
@@ -42,4 +43,4 @@ INPUTS
 - With nothing left for the user, call it with only `summary`. That clears the card; then say "Nothing needs you" in your reply.
 
 RETURNS
-Each call replaces this thread's previous card, so list everything that is still open and nothing the user finished. Answers, "Run" on a next step, and hand-backs arrive here as new messages; treat each as the user's instruction. A checked-off loose end sends no message; the reply to your next post names it. A rejected call changes nothing: fix the card and call again.
+Each call replaces this thread's previous card, so list everything that is still open and nothing the user finished. Answers, "Run" on a next step, and hand-backs arrive here as new messages; treat each as the user's instruction. A checked-off loose end sends a message only if you quoted it in `notifyWhenDone`; otherwise the reply to your next post names it. A rejected call changes nothing: fix the card and call again.

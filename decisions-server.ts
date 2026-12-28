@@ -44,6 +44,7 @@ import {
   REJECTED_CARD_KEY,
   rejectedCard,
   rememberFinished,
+  unmatchedNotify,
   withRelisted,
   type FinishedItem,
   type FinishedState,
@@ -1413,6 +1414,20 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         const now = Date.now();
         const { card: current, finished, rejected } = await readCardState(ctx.threadId);
         const card = cardFromInput(withRelisted(input), now, sizes);
+        // Dropping one silently would leave the agent waiting for a message that never comes.
+        const unmatched = unmatchedNotify(input, card);
+        if (unmatched.length > 0) {
+          const named = unmatched.map((text) => `“${text}”`).join("; ");
+          return {
+            content: [
+              {
+                type: "text",
+                text: `Not posted: \`notifyWhenDone\` must quote items of \`looseEnds\` or \`relistLooseEnds\` exactly, and these match none: ${named}. Fix them and call the tool again.`,
+              },
+            ],
+            isError: true,
+          };
+        }
         const confirmed = confirmedItems(input);
         const repeats = findRepeats(card, current, finished, confirmed);
         if (repeats.length > 0 && !isUnchangedRepost(rejected, card, repeats, now)) {

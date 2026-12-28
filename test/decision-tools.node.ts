@@ -594,6 +594,33 @@ describe("decision tools", () => {
       }
     });
 
+    it("reaches the agent at once when it asked to be notified", async () => {
+      const { harness, sent, post, act } = await withCard({
+        looseEnds: [git, "Sign the CLA"],
+        notifyWhenDone: [git],
+      });
+      try {
+        await act("l1", "done");
+        assert.equal(sent.length, 0);
+        await act("l0", "done");
+        assert.equal(sent.length, 1);
+        assert.ok(JSON.stringify(sent[0]).includes(`Done: ${git}`));
+        // Only the silent one is still news.
+        const reply = await post({ looseEnds: ["Buy a domain"] });
+        assert.match(reply.text, /already checked off: “Sign the CLA”\./);
+        const wrong = await post({ looseEnds: ["Buy a domain"], notifyWhenDone: ["Buy domains"] });
+        assert.equal(wrong.isError, true);
+        assert.match(wrong.text, /match none: “Buy domains”/);
+        // A relisted loose end can be waited for too.
+        const again = await post({ relistLooseEnds: [git], notifyWhenDone: [git] });
+        assert.equal(again.isError, false, again.text);
+        await act("l0", "done");
+        assert.equal(sent.length, 2);
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+
     it("does not reject an item that is still open on the current card", async () => {
       const { harness, post, act, states } = await withCard({
         questions: [beta],

@@ -147,8 +147,8 @@ function finishedItem(item: CardItem, at: number): FinishedItem | null {
     state: item.state,
     at,
     ...(item.answer === undefined ? {} : { answer: clip(item.answer, MAX_ANSWER) }),
-    // Checking a loose end off is the one action that sends the agent nothing.
-    told: item.state !== "done",
+    // Checking a loose end off sends the agent nothing, unless it asked for that.
+    told: item.state !== "done" || item.notifyWhenDone === true,
   };
 }
 
@@ -209,6 +209,12 @@ export function withRelisted(input: DecisionCardInput): DecisionCardInput {
   );
   return { ...input, looseEnds: [...listed, ...added] };
 }
+
+/** Entries of `notifyWhenDone` that quote no loose end of the card. */
+export const unmatchedNotify = (input: DecisionCardInput, card: StoredCard): string[] =>
+  (input.notifyWhenDone ?? []).filter(
+    (text) => !card.items.some((item) => item.kind === "loose" && item.text === text),
+  );
 
 /** A new card with what the user put off on the current one still put off. */
 export function keepPutOff(card: StoredCard, current: StoredCard | null, now: number): StoredCard {
