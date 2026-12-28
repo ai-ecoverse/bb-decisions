@@ -17,6 +17,8 @@ export const repoWorkSchema = z.object({
   issues: z.array(spanSchema),
   pulls: z.array(spanSchema),
   dropped: z.array(spanSchema),
+  /** The user can't push or triage there. Absent where GitHub didn't say. */
+  isReadOnly: z.boolean().optional(),
   readAt: z.number(),
 });
 export type RepoWork = z.output<typeof repoWorkSchema>;

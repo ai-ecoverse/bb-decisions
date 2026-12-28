@@ -1608,8 +1608,12 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     },
   };
 
+  /** Without repositories the user can only read: the queue's totals are the user's own work. */
   const listedProjectCounts = async (coordinators: readonly Thread[]) => {
-    const metrics = await readMetrics();
+    const [metrics, readOnly] = await Promise.all([
+      readMetrics(),
+      work.readOnlyRepos(coordinators),
+    ]);
     const counts = new Map<
       string,
       { prOpen: number; prDraft: number; prFailing: number; issuesOpen: number }
@@ -1626,7 +1630,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         }
       } else if (own !== undefined) counts.set(repoKey(own.repo), own);
     }
-    return [...counts.values()];
+    return [...counts].flatMap(([repo, count]) => (readOnly.has(repo) ? [] : [count]));
   };
 
   const queue = registerQueue(bb, {

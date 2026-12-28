@@ -100,6 +100,7 @@ const openIssues = z.object({ totalCount: z.number(), nodes: z.array(z.object(op
 
 const repoSchema = z.object({
   nameWithOwner: z.string().optional(),
+  viewerPermission: z.string().nullish(),
   pullRequests: z.object({
     totalCount: z.number(),
     nodes: z.array(
@@ -143,7 +144,7 @@ export async function measureRepo(
   const response = await githubGraphql(
     gh,
     `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) {
-      nameWithOwner
+      nameWithOwner viewerPermission
       pullRequests(states: OPEN, first: 100) { totalCount nodes { isDraft createdAt author { login }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } }
       issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) {
@@ -206,6 +207,7 @@ export async function measureRepo(
         ...merged.done,
       ],
       dropped: merged.dropped,
+      isReadOnly: parsed.data.viewerPermission === "READ",
       readAt: now,
     },
     measurement: {
