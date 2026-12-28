@@ -53,7 +53,10 @@ export function registerWork(bb: BbPluginApi, deps: WorkDeps) {
     return owners;
   };
 
-  /** Each repository once, however it is spelled, with the coordinators that have it. */
+  /**
+   * Each repository once, however it is spelled, with the coordinators that have it.
+   * Those the user can only read are apart: their backlog is someone else's.
+   */
   const repoSources = async (coordinators: readonly Thread[], projects: Projects) => {
     const owners = await ownersOfRepos(coordinators, projects);
     const read = await readings.read(owners.keys());
@@ -71,7 +74,13 @@ export function registerWork(bb: BbPluginApi, deps: WorkDeps) {
       else for (const id of ids) known.coordinators.add(id);
     }
     if (isUnread) deps.readSoon();
-    return { sources: [...sources.values()], isEmpty: sources.size === 0 && owners.size > 0 };
+    return {
+      sources: [...sources.values()].filter(({ repo }) => repo.isReadOnly !== true),
+      readOnly: new Set(
+        [...sources].flatMap(([name, { repo }]) => (repo.isReadOnly === true ? [name] : [])),
+      ),
+      isEmpty: sources.size === 0 && owners.size > 0,
+    };
   };
 
   const threadSources = async (
@@ -151,6 +160,11 @@ export function registerWork(bb: BbPluginApi, deps: WorkDeps) {
       if (work !== null) return readings.write(key, { value: work });
       const last = (await readings.read([key])).get(key)?.value;
       await readings.write(key, { value: last, failedAt: Date.now() });
+    },
+    /** Which of the coordinators' repositories the user can only read, by `repoKey`. */
+    async readOnlyRepos(coordinators: readonly Thread[]): Promise<ReadonlySet<string>> {
+      const projects = await deps.projects(coordinators.map((thread) => thread.projectId));
+      return (await repoSources(coordinators, projects)).readOnly;
     },
     keepOnly: (repos: Iterable<string>) => readings.keepOnly(new Set(repos)),
   };

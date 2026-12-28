@@ -25,7 +25,7 @@ if (!repo) { console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
 const answer = search
   ? { search: { issueCount: 9, pageInfo: { hasNextPage: false, endCursor: null },
       nodes: search[2] === "pr" ? repo.closedPulls : repo.closedIssues } }
-  : { repository: { nameWithOwner: repo.name,
+  : { repository: { nameWithOwner: repo.name, viewerPermission: repo.permission,
       pullRequests: { totalCount: repo.openPulls.length, nodes: repo.openPulls },
       issues: { totalCount: repo.openIssues.length, nodes: repo.openIssues },
       newestIssues: { nodes: repo.openIssues },
@@ -230,6 +230,39 @@ it("keeps what it had of a repository that stops answering", async () => {
     setRepos({ "example-org/beta": beta });
     await refresh();
     assert.deepEqual(countsOf((await work()).work!, "coord").slice(0, 3), [3, 2, 1]);
+  } finally {
+    await harness.lifecycle.dispose();
+  }
+});
+
+it("leaves out repositories that the user can only read, but not from their row", async () => {
+  const { harness, work, countsOf, on, refresh } = await load();
+  try {
+    setRepos({
+      "example-org/alpha": { ...alpha, permission: "READ" },
+      "example-org/beta": { ...beta, openIssues: [alpha.openIssues[2]], permission: "TRIAGE" },
+    });
+    await on("coord");
+    await on("other");
+    // Named with another spelling, by a coordinator that has both.
+    await harness.behavior.runCli(
+      ["coordinator", "--projects", "example-org/ALPHA,example-org/beta"],
+      { threadId: "coord" },
+    );
+    await refresh();
+    assert.deepEqual(countsOf((await work()).work!, "coord").slice(0, 3), [1, 1, 0]);
+    const queue = (await harness.behavior.callRpc("listQueue", {})) as {
+      issues: number;
+      pulls: { open: number };
+    };
+    assert.equal(queue.pulls.open, 0);
+    // The fake lists one dashboard for every repository, which counts as none of its issues.
+    assert.equal(queue.issues, 0);
+    const { coordinators } = (await harness.behavior.callRpc("listCoordinators", {})) as {
+      coordinators: Array<{ threadId: string; metrics: { issuesOpen: number; prOpen: number } }>;
+    };
+    const row = coordinators.find(({ threadId }) => threadId === "coord")!.metrics;
+    assert.deepEqual([row.issuesOpen, row.prOpen], [2, 2]);
   } finally {
     await harness.lifecycle.dispose();
   }
