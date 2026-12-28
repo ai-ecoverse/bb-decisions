@@ -24,7 +24,7 @@ function asStatus(value: unknown): WebhookTunnelStatus | null {
 
 function statusCopy(status: WebhookTunnelStatus, enabled: boolean): string {
   if (!enabled) {
-    return "Turn this on to check for cloudflared and open a trycloudflare HTTPS tunnel to a webhook-only local port. GitHub cannot use bb connect URLs, and the bb API port is never exposed.";
+    return "Off";
   }
   switch (status.state) {
     case "checking":

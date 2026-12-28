@@ -176,7 +176,7 @@ test("doesn't wait long for the others, and has their answer the next time", asy
     found([node(document.includes("example/s0") ? 8 : 5, "Dark theme")]);
   const early = await app.find("dark");
   expect(numbers(early)).toEqual([5]);
-  expect(early.failure).toBe(`Not all repositories were searched. ${SEARCH_FAILURES.slow}`);
+  expect(early.failure).toBe(SEARCH_FAILURES.slow);
   app.release();
   const whole = await app.find("dark");
   expect([numbers(whole), whole.failure]).toEqual([[8, 5], null]);
@@ -191,7 +191,7 @@ test("lists the rest and says so when GitHub refuses a part", async () => {
       : found([node(5, "Dark theme")]);
   const answer = await app.find("dark");
   expect(numbers(answer)).toEqual([5]);
-  expect(answer.failure).toBe(`Not all repositories were searched. ${SEARCH_FAILURES.refused}`);
+  expect(answer.failure).toBe(SEARCH_FAILURES.refused);
 });
 
 test("looks for a number in the repositories in use, the likeliest first", async () => {
@@ -241,7 +241,7 @@ test("counts searches, and keeps the last ones for the repositories in use", asy
   for (let index = 0; index < 11; index++) await app.find(`dark ${index}x`);
   expect(app.documents).toHaveLength(44);
   const short = await app.find("dark last");
-  expect(short.failure).toBe(`Not all repositories were searched. ${SEARCH_FAILURES.often}`);
+  expect(short.failure).toBe(SEARCH_FAILURES.often);
   expect(app.documents).toHaveLength(45);
   for (let index = 0; index < 15; index++) await app.find(`theme ${index}x`);
   expect(app.documents).toHaveLength(SEARCHES_PER_MINUTE);
