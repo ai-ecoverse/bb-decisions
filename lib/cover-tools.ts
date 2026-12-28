@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { COPY_SIDE } from "./covers-contract.ts";
-import type { PictureType } from "./cover-image.ts";
+import type { PictureType } from "./picture-header.ts";
 
 const TIMEOUT_MS = 10_000;
 const MAX_OUTPUT_BYTES = 32 * 1_048_576;

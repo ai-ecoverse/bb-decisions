@@ -6,6 +6,7 @@
  * GitHub; the browser reads the RPC answers. Both share these shapes.
  */
 import { z } from "zod";
+import type { PictureSize } from "./picture-header.ts";
 
 /** Plugin metadata key holding a thread's decision card. */
 export const DECISION_CARD_KEY = "decisionCard";
@@ -70,13 +71,21 @@ export const decisionCardInputSchema = z.strictObject({
           recommended: text(60)
             .optional()
             .describe("The option you would pick; must equal one of `options`."),
+          contextImages: z
+            .array(imageRefSchema)
+            .min(1)
+            .max(4)
+            .optional()
+            .describe(
+              "Pictures of what the question is about, shown above its options. Add them whenever you ask the user to approve or judge something visual. Absolute file paths on this thread's machine (png, jpg, gif, webp or svg) or http(s) URLs.",
+            ),
           images: z
             .array(imageRefSchema)
             .min(2)
             .max(4)
             .optional()
             .describe(
-              "One image per option, in the same order as `options`: an absolute file path on this thread's machine (png, jpg, gif, webp or svg) or an http(s) URL. The options then show as a gallery of images.",
+              "Only when the options are themselves pictures to choose from: one image per option, in the same order as `options`, given like `contextImages`. The options then show as a gallery of images.",
             ),
         })
         .refine(
@@ -84,7 +93,7 @@ export const decisionCardInputSchema = z.strictObject({
             question.images === undefined || question.images.length === question.options?.length,
           {
             message:
-              "`images` needs `options`, with exactly one image per option, in the same order.",
+              "`images` needs `options`, with exactly one image per option, in the same order. Pictures of what the question is about go in `contextImages`.",
           },
         ),
     )
@@ -128,6 +137,14 @@ export const coordinatorStatusInputSchema = z.strictObject({
   ),
 });
 
+/** A picture of what a question is about: a URL, or a file on the thread's machine. */
+export const contextImageSchema = z.object({
+  image: z.string(),
+  /** In pixels. Null if the file doesn't say, and for a URL. */
+  size: z.object({ width: z.number(), height: z.number() }).nullable(),
+});
+export type ContextImage = z.output<typeof contextImageSchema>;
+
 export const cardItemSchema = z.object({
   id: z.string(),
   kind: z.enum(["question", "next", "loose"]),
@@ -136,6 +153,8 @@ export const cardItemSchema = z.object({
   recommended: z.string().optional(),
   /** One image per option, for a gallery: URLs or file paths on the thread's machine. */
   images: z.array(z.string()).optional(),
+  /** What the question is about, shown above its options. */
+  contextImages: z.array(contextImageSchema).optional(),
   state: z.enum(["open", "answered", "sent", "done", "handedBack"]),
   answer: z.string().optional(),
   /** The user put an open item off until then. The rest of the card stays. */
@@ -153,8 +172,15 @@ export type StoredCard = z.output<typeof storedCardSchema>;
 
 export const storedStatusSchema = z.object({ headline: z.string(), updatedAt: z.number() });
 
-/** A card from the tool's input; ids are stable positions within the card. */
-export function cardFromInput(input: DecisionCardInput, postedAt: number): StoredCard {
+/**
+ * A card from the tool's input; ids are stable positions within the card. `sizes` has
+ * those of its image files, by path.
+ */
+export function cardFromInput(
+  input: DecisionCardInput,
+  postedAt: number,
+  sizes: ReadonlyMap<string, PictureSize | null> = new Map(),
+): StoredCard {
   const items: CardItem[] = [];
   input.questions?.forEach((question, index) => {
     const options = question.options;
@@ -169,6 +195,14 @@ export function cardFromInput(input: DecisionCardInput, postedAt: number): Store
       ...(options ? { options } : {}),
       ...(recommended ? { recommended } : {}),
       ...(question.images ? { images: question.images } : {}),
+      ...(question.contextImages
+        ? {
+            contextImages: question.contextImages.map((image) => ({
+              image,
+              size: sizes.get(image) ?? null,
+            })),
+          }
+        : {}),
       state: "open",
     });
   });

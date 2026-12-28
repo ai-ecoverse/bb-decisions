@@ -1,6 +1,6 @@
 // A decision card's questions, next steps and loose ends with their actions.
 // Shared by the Decisions list and the context row above a thread's composer.
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import {
   experimental_ImageLightbox as ImageLightbox,
   experimental_useRpcMutation as useRpcMutation,
@@ -9,7 +9,7 @@ import { Checkbox } from "../../vendor/ui/src/checkbox.tsx";
 import { cn } from "../../vendor/ui/src/utils.ts";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
-import { isPutOff, type CardItem } from "../../lib/decisions";
+import { isPutOff, type CardItem, type ContextImage } from "../../lib/decisions";
 import { formatWakeTime } from "../../lib/lifecycle";
 import { report } from "./report";
 import { ActionButton, Caption, Icon, ReplyBox, Settled } from "./decision-ui";
@@ -45,7 +45,11 @@ export function CardItems({
         <CardQuestion
           key={item.id}
           item={item}
-          imageSrc={(index) => cardImageSrc(threadId, item, index, postedAt)}
+          imageSrc={(index) => cardImageSrc(threadId, item, "index", index, postedAt)}
+          contextPictures={(item.contextImages ?? []).map(({ size }, index) => ({
+            src: cardImageSrc(threadId, item, "contextIndex", index, postedAt),
+            size,
+          }))}
           pending={act.isPending}
           onAnswer={(answer) => run(item, "answer", answer)}
         />
@@ -194,11 +198,13 @@ function ItemLine({
 function CardQuestion({
   item,
   imageSrc,
+  contextPictures,
   pending,
   onAnswer,
 }: {
   item: CardItem;
   imageSrc: (index: number) => string | null;
+  contextPictures: readonly ContextPicture[];
   pending: boolean;
   onAnswer: (answer: string) => void;
 }) {
@@ -222,6 +228,9 @@ function CardQuestion({
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <span className="font-medium text-foreground">{item.text}</span>
+      {contextPictures.length > 0 ? (
+        <ContextPictures question={item.text} pictures={contextPictures} />
+      ) : null}
       {item.images && item.options ? (
         <OptionGallery
           options={item.options}
@@ -261,23 +270,86 @@ function CardQuestion({
   );
 }
 
-/** A card image's source: a URL as given, or the plugin route for a file the card lists. */
-export function cardImageSrc(
+/**
+ * A card image's source: a URL as given, or the plugin route for a file the card lists, by
+ * its `index` in `images` or its `contextIndex` in `contextImages`.
+ */
+function cardImageSrc(
   threadId: string,
   item: CardItem,
+  by: "index" | "contextIndex",
   index: number,
   postedAt: number,
 ): string | null {
-  const ref = item.images?.[index];
+  const ref = by === "index" ? item.images?.[index] : item.contextImages?.[index]?.image;
   if (ref === undefined) return null;
   if (/^https?:\/\//i.test(ref)) return ref;
   const query = new URLSearchParams({
     threadId,
     itemId: item.id,
-    index: String(index),
+    [by]: String(index),
     v: String(postedAt),
   });
   return `/api/v1/plugins/decisions/http/decision-image?${query}`;
+}
+
+type ContextPicture = { src: string | null; size: ContextImage["size"] };
+
+/** Stands in for a size that isn't known. The picture is fitted in, never cut. */
+const UNKNOWN_SIZE = { width: 1200, height: 900 };
+
+/**
+ * Pictures of one row get the same height, each in its own shape, and take their place
+ * before they load, so the answers below never move. None is higher than 20rem or larger
+ * than its file. Of three or more, one left over for the last row stays as small as those
+ * above it.
+ */
+function contextPictureStyle(size: ContextPicture["size"], count: number): CSSProperties {
+  const { width, height } = size ?? UNKNOWN_SIZE;
+  // Narrower would be a sliver, as with a whole web page.
+  const shape = Math.max(width / height, 0.4);
+  const leftOver = count > 2 ? ", max(50% - 0.25rem, 21rem)" : "";
+  return {
+    aspectRatio: shape,
+    flex: `${shape} 1 ${shape * 10}rem`,
+    maxWidth: `min(${shape * 20}rem, ${width}px${leftOver})`,
+  };
+}
+
+/** What a question is about, such as the screens to approve. A click shows one full size. */
+function ContextPictures({
+  question,
+  pictures,
+}: {
+  question: string;
+  pictures: readonly ContextPicture[];
+}) {
+  const [zoomed, setZoomed] = useState<number | null>(null);
+  const count = pictures.length;
+  const shown = pictures.map((picture, index) => ({
+    ...picture,
+    title: question,
+    alt: count === 1 ? "Picture" : `Picture ${index + 1} of ${count}`,
+  }));
+  return (
+    <>
+      <ul className="flex min-w-0 flex-wrap items-start gap-2">
+        {shown.map(({ src, size, alt }, index) => (
+          <li key={src} className="min-w-0" style={contextPictureStyle(size, count)}>
+            <button
+              type="button"
+              aria-label={`View ${alt.toLowerCase()} full size`}
+              onClick={() => setZoomed(index)}
+              className="block size-full cursor-zoom-in overflow-hidden rounded-md ring-1 ring-border outline-none transition-shadow hover:ring-foreground/30 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <TileImage src={src} alt={alt} className="aspect-auto h-full" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <PictureViewer pictures={shown} zoomed={zoomed} onZoom={setZoomed} />
+    </>
+  );
 }
 
 /**
@@ -337,31 +409,66 @@ function OptionGallery({
           </li>
         ))}
       </ul>
-      {zoomed !== null ? (
-        <ImageLightbox
-          isOpen
-          title={options[zoomed] ?? ""}
-          imageAlt={options[zoomed] ?? ""}
-          imageSrc={src(zoomed)}
-          hasMultipleImages={options.length > 1}
-          previousDisabled={zoomed === 0}
-          nextDisabled={zoomed === options.length - 1}
-          navigationStatus={`${zoomed + 1} of ${options.length}`}
-          onPrevious={() => setZoomed((index) => (index === null ? null : Math.max(0, index - 1)))}
-          onNext={() =>
-            setZoomed((index) => (index === null ? null : Math.min(options.length - 1, index + 1)))
-          }
-          onClose={() => setZoomed(null)}
-        />
-      ) : null}
+      <PictureViewer
+        pictures={options.map((option, index) => ({
+          src: src(index),
+          title: option,
+          alt: option,
+        }))}
+        zoomed={zoomed}
+        onZoom={setZoomed}
+      />
     </>
   );
 }
 
-function TileImage({ src, alt }: { src: string | null; alt: string }) {
+/** One picture full size, with the others of its question to step through. */
+function PictureViewer({
+  pictures,
+  zoomed,
+  onZoom,
+}: {
+  pictures: ReadonlyArray<{ src: string | null; title: string; alt: string }>;
+  /** The picture to show, or null for none. */
+  zoomed: number | null;
+  onZoom: (index: number | null) => void;
+}) {
+  const picture = zoomed === null ? undefined : pictures[zoomed];
+  if (zoomed === null || picture === undefined) return null;
+  return (
+    <ImageLightbox
+      isOpen
+      title={picture.title}
+      imageAlt={picture.alt}
+      imageSrc={picture.src}
+      hasMultipleImages={pictures.length > 1}
+      previousDisabled={zoomed === 0}
+      nextDisabled={zoomed === pictures.length - 1}
+      navigationStatus={`${zoomed + 1} of ${pictures.length}`}
+      onPrevious={() => onZoom(Math.max(0, zoomed - 1))}
+      onNext={() => onZoom(Math.min(pictures.length - 1, zoomed + 1))}
+      onClose={() => onZoom(null)}
+    />
+  );
+}
+
+function TileImage({
+  src,
+  alt,
+  className,
+}: {
+  src: string | null;
+  alt: string;
+  className?: string;
+}) {
   const [failed, setFailed] = useState(false);
   return (
-    <span className="flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-muted/40">
+    <span
+      className={cn(
+        "flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-muted/40",
+        className,
+      )}
+    >
       {src === null || failed ? (
         <span className="text-[11px] text-muted-foreground">Image unavailable</span>
       ) : (

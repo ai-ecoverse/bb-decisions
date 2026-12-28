@@ -322,6 +322,33 @@ describe("cards in the queue", () => {
         ["B", null],
       ],
     );
+    assert.deepEqual(entries[0]!.contextImages, []);
+  });
+
+  it("passes on the pictures of what a question is about, apart from its options", () => {
+    const screens = ["/x/list.jpg", "https://e.com/card.png"];
+    const card = cardFromInput(
+      {
+        summary: "s",
+        questions: [
+          { question: "Right now?", options: ["Approve", "Not yet"], contextImages: screens },
+        ],
+        nextSteps: ["Ship it"],
+      },
+      1,
+    );
+    const entries = cardItems(base, card).map(({ entry }) => queueEntrySchema.parse(entry));
+    assert.deepEqual(
+      entries.map((entry) => entry.contextImages.map(({ image }) => image)),
+      [screens, []],
+    );
+    assert.deepEqual(
+      entries[0]!.options.map(({ value, image }) => [value, image]),
+      [
+        ["Approve", null],
+        ["Not yet", null],
+      ],
+    );
   });
 
   it("keeps an entry's id when the agent posts the same item again elsewhere on the card", () => {

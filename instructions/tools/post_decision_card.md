@@ -15,7 +15,10 @@ CHOOSING BETWEEN TOOLS
 WHAT BELONGS IN EACH LIST
 For every item, ask: if the user ignores it, does work stall, or does a risk stay unaccepted? If neither, leave it out.
 
-- `questions`: choices only the user can make, such as scope, naming, licensing, priorities, or which of two agents' conflicting calls holds. Give 2 to 4 short `options` when the answers are predictable, and `recommended` for the one you would pick. For a visual choice, such as layouts, mockups, icons or screenshots, add `images`: one per option, in the same order, as absolute file paths on this machine or http(s) URLs. The options then show as a gallery the user can enlarge; a path that cannot be read refuses the card, so fix it and call again.
+- `questions`: choices only the user can make, such as scope, naming, licensing, priorities, or which of two agents' conflicting calls holds. Give 2 to 4 short `options` when the answers are predictable, and `recommended` for the one you would pick. The user often answers away from this thread and sees only the card, so attach what they have to look at:
+  - `contextImages`: up to 4 pictures of what the question is about, shown above the options. Always add them when you ask the user to approve or judge something visual, such as screens, a design, an icon or a chart, even if your reply shows them too.
+  - `images`: only when the options are themselves pictures to choose from, such as three layouts: one per option, in the same order. The options then show as a gallery.
+  - Give both as absolute file paths on this machine or http(s) URLs. A path that cannot be read refuses the card, so fix it and call again.
 - `nextSteps`: work you propose but will not start without the user's go-ahead, because it is costly, risky, irreversible, or outside what they asked for, such as merging, deploying, deleting, or a new piece of work. Write each as one action you will take when the user clicks Run.
 - `looseEnds`: things only the user can do, or must knowingly accept: a check that needs their device, account, or access; a risk they take on by moving on, such as a path nobody verified. Start each with what the user does, for example "Test Spaces sync on two devices" or "Accept shipping without a live Signal Desktop run".
 

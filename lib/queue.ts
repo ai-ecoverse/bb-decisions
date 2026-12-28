@@ -79,6 +79,7 @@ export interface PendingLike {
 const blank = {
   short: null,
   detail: null,
+  contextImages: [],
   options: [],
   recommended: null,
   multiSelect: false,
@@ -344,6 +345,7 @@ export function cardItems(base: EntryBase, card: StoredCard): QueueItem[] {
           text: item.text,
           short: shortText(item.text),
           detail: card.summary || null,
+          contextImages: item.contextImages ?? [],
           options: (item.options ?? []).map((option, index) => ({
             value: option,
             label: option,

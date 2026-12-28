@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A question on a decision card can show pictures of what it is about above its
+  answers, such as the screens to approve: up to four files or web addresses, as
+  `contextImages`. Until now a card took pictures only as answers, one for each.
+  Agents are told to attach them when they ask you to approve something visual, and
+  the queue passes them on to apps.
 - Shorter texts in the settings and in what the plugin says when something is no longer
   open or a search is incomplete. The public address for GitHub webhooks has to be one
   of your own: bb connect addresses (`*.getbb.app`) can't receive them.
