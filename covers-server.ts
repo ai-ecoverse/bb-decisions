@@ -23,6 +23,7 @@ import {
   freeHue,
   hueOfName,
   hueWithin,
+  isNewer,
   isPoor,
   ORIGIN_ORDER,
   readAttachment,
@@ -372,11 +373,11 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     let failed = 0;
     const good = (store.pictures([thread.id]).get(thread.id) ?? []).filter((one) => !isPoor(one));
     let hostId: string | null = null;
-    for (const from of ["user", "shown", "agent"] as const) {
-      const better = good.filter((one) => ORIGIN_ORDER[one.from] < ORIGIN_ORDER[from]).length;
+    for (const place of [ORIGIN_ORDER.shown, ORIGIN_ORDER.agent]) {
+      const better = good.filter((one) => ORIGIN_ORDER[one.from] < place).length;
       let made = 0;
       let tries = 0;
-      for (const picture of news.filter((one) => one.from === from)) {
+      for (const picture of news.filter((one) => ORIGIN_ORDER[one.from] === place)) {
         let result: CopyResult | null = { state: "no" };
         if (better + made < COVER_TILES && tries < TRIES_PER_READ) {
           hostId ??= await hostOf(thread);
@@ -393,6 +394,8 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
           }
         }
         const copied = result.state === "copied" ? result.copy : null;
+        // One shown again whose file is gone by now stays as it was.
+        if (copied === null && store.known(thread.id, picture.source) !== null) continue;
         await store.keep(thread.id, picture, copied);
         if (copied !== null) {
           made += 1;
@@ -411,9 +414,12 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     if (row.readAt === thread.latestAttentionAt) return;
     const found = [...(await readRequests(thread, row)), ...(await readAnswers(thread, row))];
     if (deps.signal.aborted) return;
-    const news = [...new Map(found.map((picture) => [picture.source, picture])).values()]
-      .filter(({ source }) => !store.knows(thread.id, source))
-      .sort((one, other) => other.at - one.at);
+    const bySource = new Map<string, FoundPicture>();
+    for (const picture of found) {
+      const known = bySource.get(picture.source) ?? store.known(thread.id, picture.source);
+      if (known === null || isNewer(picture, known)) bySource.set(picture.source, picture);
+    }
+    const news = [...bySource.values()].sort((one, other) => other.at - one.at);
     const isDone = await copyNew(thread, news);
     const project = (await projects([thread.projectId])).get(thread.projectId);
     const hasNewProject = await readProject(project).catch((error: unknown) => {

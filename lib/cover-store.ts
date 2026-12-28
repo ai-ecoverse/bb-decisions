@@ -47,6 +47,17 @@ export const coverMigrations = [
   `CREATE INDEX IF NOT EXISTS cover_pictures_hash ON cover_pictures (hash)`,
 ];
 
+/**
+ * What an agent showed used to be left without a copy where the user had sent enough,
+ * however old. Open threads are read once more for it; until then they keep what they have.
+ */
+export const newestCoversMigrations = [
+  `DELETE FROM cover_pictures WHERE hash IS NULL AND origin IN ('user', 'shown')
+     AND owner IN (SELECT thread_id FROM covers WHERE settled_at IS NULL)`,
+  `UPDATE covers SET read_seq = 0, read_at = 0, turns = NULL
+     WHERE settled_at IS NULL AND read_at IS NOT NULL`,
+];
+
 export const COVER_LIMITS = {
   /** All copies together. */
   bytes: 150 * 1_048_576,
@@ -216,12 +227,12 @@ export function createCoverStore(db: Database, folder: () => string) {
       );
       return new Map(found.map(({ owner, total }) => [owner, total]));
     },
-    knows(owner: string, source: string): boolean {
-      return (
-        db
-          .prepare(`SELECT 1 FROM cover_pictures WHERE owner = ? AND source = ?`)
-          .get(owner, source) != null
-      );
+    /** What is known of a picture, copied or not. */
+    known(owner: string, source: string): Pick<CoverPicture, "from" | "at"> | null {
+      const row = db
+        .prepare(`SELECT origin, at FROM cover_pictures WHERE owner = ? AND source = ?`)
+        .get(owner, source) as Pick<DbPicture, "origin" | "at"> | undefined;
+      return row == null ? null : { from: row.origin, at: row.at };
     },
     /** Keeps a copy, or, without one, that there is none to be had. */
     keep(

@@ -9,6 +9,7 @@ import {
   freeHue,
   hueOfName,
   hueWithin,
+  isNewer,
   PINNED_GAP,
   rankPictures,
   readAttachment,
@@ -89,15 +90,15 @@ describe("a cover's colour", () => {
 });
 
 describe("a cover's pictures", () => {
-  it("puts the user's before the agent's and the project's", () => {
+  it("puts the newest sent or shown before those looked at and the project's", () => {
     const ranked = rankPictures([
       picture("readme", { from: "readme", at: 0 }),
-      picture("made", { from: "agent" }),
-      picture("shown"),
+      picture("made", { from: "agent", at: 12 }),
+      picture("shown", { at: 11 }),
       picture("shot", { from: "user", isFlat: true, at: 9 }),
       picture("photo", { from: "user" }),
     ]);
-    assert.deepEqual(sources(ranked), ["photo", "shot", "shown", "made", "readme"]);
+    assert.deepEqual(sources(ranked), ["shown", "shot", "photo", "made", "readme"]);
   });
 
   it("leaves banners and pages of grey text for last", () => {
@@ -116,7 +117,15 @@ describe("a cover's pictures", () => {
     assert.equal(new Set(tiles.map(({ hash }) => hash)).size, 6);
   });
 
-  it("keeps the first picture in front and its colour when others come", () => {
+  it("takes a picture anew when it is shown again, but not when it is only looked at", () => {
+    const known = { from: "user", at: 5 } as const;
+    assert.equal(isNewer({ from: "shown", at: 6 }, known), true);
+    assert.equal(isNewer({ from: "shown", at: 5 }, known), false);
+    assert.equal(isNewer({ from: "agent", at: 6 }, known), false);
+    assert.equal(isNewer(known, { from: "agent", at: 6 }), true);
+  });
+
+  it("puts a new picture in front and keeps the first one's colour", () => {
     const first = settleCover(null, [picture("one", { hue: 40 })], [], NAMED);
     assert.deepEqual(first.settled, { source: "one", hue: 40, from: "picture" });
     const later = settleCover(
@@ -125,7 +134,7 @@ describe("a cover's pictures", () => {
       [],
       NAMED,
     );
-    assert.deepEqual(sources(later.tiles), ["one", "two"]);
+    assert.deepEqual(sources(later.tiles), ["two", "one"]);
     assert.deepEqual(later.settled, first.settled);
   });
 

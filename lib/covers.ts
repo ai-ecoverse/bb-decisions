@@ -61,13 +61,14 @@ export interface CoverPicture {
   isFlat: boolean;
 }
 
+/** What was sent and what was shown are both what the thread is about by now. */
 export const ORIGIN_ORDER: Readonly<Record<PictureOrigin, number>> = {
   hand: 0,
   user: 1,
-  shown: 2,
-  agent: 3,
-  readme: 4,
-  repo: 5,
+  shown: 1,
+  agent: 2,
+  readme: 3,
+  repo: 4,
 };
 const WIDEST = 2.4;
 
@@ -81,13 +82,21 @@ export const isPoor = ({
   Math.max(width / height, height / width) > WIDEST || (isFlat && hue === null);
 const isOfProject = ({ from }: CoverPicture) => from === "readme" || from === "repo";
 
-/** The best pictures first. A readme's keep its order, others go by news. */
+/** Whether a picture is to be taken anew where it is known already: its file may have changed. */
+export function isNewer(
+  one: Pick<CoverPicture, "from" | "at">,
+  known: Pick<CoverPicture, "from" | "at">,
+): boolean {
+  const lead = ORIGIN_ORDER[known.from] - ORIGIN_ORDER[one.from];
+  return lead > 0 || (lead === 0 && one.at > known.at);
+}
+
+/** The best pictures first: of a thread's own the newest, while a project's keep their order. */
 export function rankPictures(pictures: readonly CoverPicture[]): CoverPicture[] {
   const place = (picture: CoverPicture): number[] => [
     Number(picture.from !== "hand"),
     Number(isPoor(picture)),
     ORIGIN_ORDER[picture.from],
-    isOfProject(picture) ? 0 : Number(picture.isFlat),
     isOfProject(picture) ? picture.at : -picture.at,
   ];
   return pictures
@@ -109,10 +118,10 @@ export interface Settled {
 const WORTH = { name: 0, project: 1, picture: 2 } as const;
 
 /**
- * The tiles and the colour. Once a thread has its first picture, that one stays in
- * front and the colour stays, whatever comes later: only a picture of the thread's own
- * takes the place of its project's, and one chosen by hand any other's. `nameHue` is
- * for a thread without a colourful picture.
+ * The tiles and the colour. The tiles go along with the thread, the newest in front.
+ * The colour stays what the first one gave it: only a picture of the thread's own takes
+ * the place of its project's, and one chosen by hand any other's. `nameHue` is for a
+ * thread without a colourful picture.
  */
 export function settleCover(
   known: Settled | null,
@@ -130,22 +139,20 @@ export function settleCover(
   );
   const best = ranked[0];
   const from = best === undefined ? "name" : isOfProject(best) ? "project" : "picture";
-  const isKept = known !== null && best?.from !== "hand" && WORTH[known.from] >= WORTH[from];
-  const kept = isKept ? ranked.find(({ source }) => source === known.source) : undefined;
-  const cover = kept ?? best;
-  if (cover === undefined) {
+  if (best === undefined) {
     return { tiles: [], settled: known ?? { source: null, hue: nameHue, from } };
   }
-  const tiles = [cover, ...ranked.filter((picture) => picture !== cover)].slice(0, COVER_TILES);
-  // One whose picture is gone keeps its colour.
-  if (isKept) return { tiles, settled: { ...known, source: cover.source } };
+  const tiles = ranked.slice(0, COVER_TILES);
+  if (known !== null && best.from !== "hand" && WORTH[known.from] >= WORTH[from]) {
+    return { tiles, settled: known };
+  }
   const coloured = tiles.find(({ hue }) => hue !== null);
   let hue = nameHue;
   if (coloured !== undefined) {
     const isShared = isOfProject(coloured) && !isCoordinator;
     hue = isShared ? hueWithin(coloured.hue!, threadId) : coloured.hue!;
   }
-  return { tiles, settled: { source: cover.source, hue, from } };
+  return { tiles, settled: { source: best.source, hue, from } };
 }
 
 // ── When a thread worked ────────────────────────────────────────────────────
