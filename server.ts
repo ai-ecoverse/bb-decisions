@@ -358,41 +358,35 @@ export default async function plugin(bb: BbPluginApi) {
     groupThreadsByProject: {
       type: "boolean",
       label: "Group threads by project",
-      description: "Organize each sidebar shelf into project groups.",
       default: true,
     },
     debugPullRequests: {
       type: "boolean",
       label: "Debug GitHub PR badges",
-      description:
-        "Show the lookup source (rest, cache, title) next to each PR number. Off unless you are diagnosing a missing badge.",
+      description: "Where each PR number comes from.",
       default: false,
     },
     githubWebhooksViaCloudflare: {
       type: "boolean",
       label: "GitHub webhooks via Cloudflare",
-      description:
-        "When on, check for cloudflared and open a trycloudflare HTTPS tunnel to a webhook-only local port (not the bb API). GitHub can then push PR status instead of waiting for the 10-minute reconcile. The public address changes when bb restarts.",
+      description: "Faster PR status. Opens a public address, for webhooks only.",
       default: false,
     },
     githubWebhookBaseUrl: {
       type: "string",
       label: "GitHub webhook public URL (optional)",
-      description:
-        "Leave empty unless you already have an unauthenticated HTTPS origin that forwards to this bb. bb connect URLs (*.getbb.app) cannot receive GitHub POSTs. When the Cloudflare setting is on, this is ignored unless it is a real public origin.",
+      description: "Only with a public HTTPS address of your own.",
     },
     automaticallyNameThreads: {
       type: "boolean",
       label: "Let agents name threads",
-      description:
-        "Opt in to instructions that have each main thread's agent title it on the first request and rename it when the work changes direction, following your project naming rules.",
+      description: "At the first request, and when the work changes.",
       default: false,
     },
     mobileHaptics: {
       type: "boolean",
       label: "Enable mobile haptics",
-      description:
-        "Opt in to a selection haptic when tapping an item in a row's long-press sheet in bb's mobile app (iOS and Android). Long-press menus work without it.",
+      description: "In a row's long-press sheet.",
       default: false,
     },
     gitButlerBranches: {
@@ -405,29 +399,25 @@ export default async function plugin(bb: BbPluginApi) {
     agentSelfSnooze: {
       type: "boolean",
       label: "Let threads snooze themselves",
-      description:
-        "Give agents a tool to snooze their own thread while they wait on something outside it, such as CI or a review. The snooze starts when the agent's turn ends. Applies from each thread's next session.",
+      description: "While they wait for CI or a review. From the next session on.",
       default: false,
     },
     agentDecisionCards: {
       type: "boolean",
       label: "Let agents post decision cards",
-      description:
-        "Give agents a tool to put their open questions, next steps and loose ends on the homepage Decisions list, and give coordinator threads a tool to set their sidebar status line. Applies from each thread's next session.",
+      description: "Questions and next steps for you. From the next session on.",
       default: false,
     },
     decisionIdleMinutes: {
       type: "number",
       label: "Decisions: idle minutes before an unread turn shows",
-      description:
-        "An unread finished turn without a decision card joins the homepage Decisions list after this many idle minutes. Failures, questions and cards show at once.",
+      description: "For finished turns without a card.",
       default: 30,
     },
     coordinatorStatusModel: {
       type: "select",
       label: "Coordinator status lines",
-      description:
-        "How the sidebar writes a coordinator's status line when the coordinator has not set one. 'claude-haiku' rewrites its last message with Claude Code's smallest model on the bb server's machine (no tools, no settings, no saved session); 'off' uses the message's first sentence.",
+      description: "claude-haiku sends the last message to Claude. off: its first sentence.",
       options: ["off", "claude-haiku"],
       default: "off",
     },
@@ -435,7 +425,7 @@ export default async function plugin(bb: BbPluginApi) {
       type: "select",
       label: "Names of rising topics",
       description:
-        "How the topics on an app's search screen get their names. 'off' uses words that their threads' titles share, and nothing leaves this machine. 'claude-haiku' sends up to 12 titles of each new topic, and its projects' names, to Claude Code's smallest model on the bb server's machine (no tools, no settings, no saved session), once an hour at most.",
+        "claude-haiku sends up to 12 titles a topic, and project names, to Claude. off: nothing leaves this machine.",
       options: ["off", "claude-haiku"],
       default: "off",
     },
@@ -443,16 +433,14 @@ export default async function plugin(bb: BbPluginApi) {
       type: "string",
       experimental_multiline: true,
       label: "Brief for new coordinators",
-      description:
-        "What a coordinator starts with. Empty uses the brief that comes with Decisions. {{project}}, {{projectId}} and {{repository}} are filled in.",
+      description: "Empty: the built-in one. Fills in {{project}}, {{projectId}}, {{repository}}.",
       default: "",
     },
     coordinatorReminder: {
       type: "string",
       experimental_multiline: true,
       label: "Hourly reminder for coordinators",
-      description:
-        "What the hourly check sends to a coordinator while there is news in its projects. Empty uses the reminder that comes with Decisions. {{projects}} and {{snoozeMinutes}} are filled in.",
+      description: "Empty: the built-in one. Fills in {{projects}}, {{snoozeMinutes}}.",
       default: "",
     },
   });

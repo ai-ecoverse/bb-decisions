@@ -23,8 +23,8 @@ export const heldAnswersMigration = `CREATE TABLE IF NOT EXISTS held_answers (
      state      TEXT NOT NULL
    )`;
 
-export const ALREADY_ANSWERED = "Somebody already answered this.";
-export const ALREADY_OUT = "This answer is already out.";
+export const ALREADY_ANSWERED = "Already answered.";
+export const ALREADY_OUT = "Already sent.";
 
 export function createHeldAnswers(
   db: Database,

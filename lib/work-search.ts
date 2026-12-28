@@ -38,9 +38,7 @@ export const SEARCH_FAILURES = {
   refused: "GitHub refused a part of the search.",
 } as const;
 
-const partly = (reason: string) => `Not all repositories were searched. ${reason}`;
-export const NUMBER_ONLY_IN_USE =
-  "A number is only looked for in the repositories with open threads.";
+export const NUMBER_ONLY_IN_USE = "Only repositories with open threads.";
 
 /** Repositories by how likely the person means them. */
 export interface RankedRepos {
@@ -321,15 +319,11 @@ export function createWorkSearch(deps: {
       Object.assign({}, item, { threadId: threadIds.get(item.url) ?? null }),
     );
     const failures = parts.flatMap(({ failure }) => (failure === null ? [] : [failure]));
-    const isPartial = failures.length < parts.length || failures[0] === SEARCH_FAILURES.refused;
     const failure =
-      failures.length > 0
-        ? isPartial
-          ? partly(failures[0]!)
-          : failures[0]!
-        : number !== null && results.length === 0 && ranked.length > firstCount
-          ? NUMBER_ONLY_IN_USE
-          : null;
+      failures[0] ??
+      (number !== null && results.length === 0 && ranked.length > firstCount
+        ? NUMBER_ONLY_IN_USE
+        : null);
     return {
       results,
       capped:

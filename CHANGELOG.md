@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Shorter texts in the settings and in what the plugin says when something is no longer
+  open or a search is incomplete. The public address for GitHub webhooks has to be one
+  of your own: bb connect addresses (`*.getbb.app`) can't receive them.
 - Covers go along with their threads: the newest picture you sent or the agent showed
   comes first, and a file shown again is copied again. Before, the first picture stayed
   in front for good, and yours always came before the agent's. The colour still stays.

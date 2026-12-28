@@ -37,7 +37,7 @@ type Interaction = Awaited<
 const AUTOMATIONS_PLUGIN = "automations";
 const LOOKUP_TRIES = 3;
 const LOOKUP_PAUSE_MS = 1_000;
-const NOTHING_THERE = "Nothing waits here any more. It was answered or has moved on.";
+const NOTHING_THERE = "No longer open.";
 
 export interface QueueDeps {
   signal: AbortSignal;
