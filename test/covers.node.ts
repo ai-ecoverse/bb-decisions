@@ -5,7 +5,7 @@ import { afterEach, describe, it } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import jpeg from "jpeg-js";
 import plugin from "../server.ts";
-import { createCoverStore } from "../lib/cover-store.ts";
+import { createCoverStore, newestCoversMigrations } from "../lib/cover-store.ts";
 import type { Cover, PictureCopy } from "../lib/covers-contract.ts";
 import { hueDistance } from "../lib/oklch.ts";
 
@@ -170,7 +170,21 @@ async function load() {
         startedAt: index,
       })),
     );
-  return { bb, harness, threads, metadata, files, asked, state, add, covers, settle, user, shown };
+  return {
+    bb,
+    harness,
+    threads,
+    metadata,
+    files,
+    asked,
+    answers,
+    state,
+    add,
+    covers,
+    settle,
+    user,
+    shown,
+  };
 }
 
 const copies = (bb: { storage: { experimental_directory(): string } }) => {
@@ -192,7 +206,7 @@ describe("covers", () => {
     });
   });
 
-  it("copies what the user sent before what the agent showed, and serves it", async () => {
+  it("copies what the user sent and what the agent showed, and serves it", async () => {
     const { add, files, user, shown, settle, harness } = await load();
     add("thr_a");
     files.set("rose.png", copyOf(40)).set("/tmp/plan.png", copyOf(90));
@@ -220,7 +234,7 @@ describe("covers", () => {
     }
   });
 
-  it("keeps the first cover and its colour, and asks for no picture twice", async () => {
+  it("puts a new picture first, keeps the colour, and asks for no picture twice", async () => {
     const { add, files, user, shown, settle, asked } = await load();
     add("thr_a");
     files.set("/tmp/one.png", copyOf(40)).set("two.png", copyOf(200));
@@ -229,9 +243,54 @@ describe("covers", () => {
     user("thr_a", 5, "two.png");
     const next = (await settle("thr_a")).get("thr_a")!;
     assert.equal(next.hue, first.hue);
-    assert.equal(next.pictures[0]!.hash, first.pictures[0]!.hash);
     assert.equal(next.pictures.length, 2);
+    assert.equal(next.pictures[1]!.hash, first.pictures[0]!.hash);
     assert.deepEqual(asked, ["/tmp/one.png", "two.png"]);
+  });
+
+  it("goes along with a thread whose user sent enough pictures long ago", async () => {
+    const { add, files, user, answers, settle } = await load();
+    add("thr_a");
+    for (let index = 0; index < 8; index++) files.set(`p${index}.png`, copyOf(index + 1));
+    user("thr_a", 1, ...Array.from({ length: 8 }, (_, index) => `p${index}.png`));
+    await settle("thr_a");
+    const show = (path: string, startedAt: number) =>
+      answers.set("thr_a", [
+        { kind: "conversation", role: "assistant", text: `![Bed](${path})`, startedAt },
+      ]);
+    files.set("/tmp/plan.png", copyOf(90));
+    show("/tmp/plan.png", 100_000);
+    const plan = (await settle("thr_a")).get("thr_a")!.pictures;
+    assert.deepEqual([plan[0]!.from, plan.length], ["shown", 6]);
+    files.set("/tmp/plan.png", copyOf(120));
+    show("/tmp/plan.png", 200_000);
+    const redrawn = (await settle("thr_a")).get("thr_a")!.pictures;
+    assert.equal(redrawn[0]!.from, "shown");
+    assert.notEqual(redrawn[0]!.hash, plan[0]!.hash);
+    files.delete("/tmp/plan.png");
+    show("/tmp/plan.png", 300_000);
+    const gone = (await settle("thr_a")).get("thr_a")!.pictures;
+    assert.equal(gone[0]!.hash, redrawn[0]!.hash);
+  });
+
+  it("reads open threads once more for the newest, and keeps the settled ones", async () => {
+    const { bb } = await load();
+    const db = bb.storage.database();
+    const store = createCoverStore(db, () => bb.storage.experimental_directory());
+    const from = "shown";
+    for (const [id, settledAt] of [
+      ["thr_open", null],
+      ["thr_done", 5],
+    ] as const) {
+      store.write({ ...store.row(id), readSeq: 7, readAt: 9, settledAt });
+      await store.keep(id, { source: "/tmp/old.png", from, at: 1 }, null);
+    }
+    for (const statement of newestCoversMigrations) db.exec(statement);
+    const open = store.row("thr_open");
+    assert.deepEqual([open.readSeq, open.readAt], [0, 0]);
+    assert.equal(store.known("thr_open", "/tmp/old.png"), null);
+    assert.equal(store.row("thr_done").readSeq, 7);
+    assert.deepEqual(store.known("thr_done", "/tmp/old.png"), { from, at: 1 });
   });
 
   it("keeps no more copies than show", async () => {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Covers go along with their threads: the newest picture you sent or the agent showed
+  comes first, and a file shown again is copied again. Before, the first picture stayed
+  in front for good, and yours always came before the agent's. The colour still stays.
 - `searchWork` says whether an open pull request waits in GitHub's merge queue
   (`inMergeQueue`) and why an issue was closed (`reason`: `completed` or
   `not_planned`), and `bb decisions search` prints both.
