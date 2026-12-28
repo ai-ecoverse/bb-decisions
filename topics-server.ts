@@ -287,6 +287,7 @@ export function registerTopics(bb: BbPluginApi, deps: TopicDeps) {
         projectIds: projectsOf(topic.threadIds, projectOf),
       })),
       phrases: found.phrases,
+      words: found.words,
     };
     for (const id of gone) next = withoutThread(next, id);
     findings = next;
@@ -406,6 +407,9 @@ export function registerTopics(bb: BbPluginApi, deps: TopicDeps) {
         suggestions: suggest({ topics, phrases: findings?.phrases ?? [] }, query, limit),
       };
     },
+    async listWords() {
+      return { words: findings?.words ?? [], foundAt: findings?.foundAt ?? null };
+    },
   };
 
   const json = (value: unknown) => ({
@@ -469,6 +473,15 @@ export function registerTopics(bb: BbPluginApi, deps: TopicDeps) {
               `${text}  (${topic === null ? "" : "topic, "}${count(threads)})`,
           ),
         );
+      },
+    }),
+    words: cliCommand({
+      summary: "List the words of your threads that an app's keyboard leaves as they are.",
+      options: { json: { type: "boolean", description: "Print the whole answer as JSON." } },
+      async run({ options }) {
+        const answer = await handlers.listWords();
+        if (options.json) return json(answer);
+        return lines(answer.words.length === 0 ? ["No words yet."] : answer.words);
       },
     }),
   };

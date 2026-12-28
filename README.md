@@ -60,6 +60,7 @@ bb decisions cover <thread> --picture <file|hash|auto> --hue <0-359|auto>
 bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title or number
 bb decisions topics [--limit 8] [--refresh] [--json]  # what you work on more than before
 bb decisions suggest "<letters>" [--limit 6] [--json] # completes a search of your threads
+bb decisions words [--json]                           # what a keyboard shouldn't correct
 ```
 
 ## Starting a coordinator
@@ -95,6 +96,8 @@ For an app's search screen: `listTopics` returns the topics that rise this week,
 **Topics.** A topic is at least four threads, open or settled, whose titles and first messages use the same words. Its name is what many of its titles have in common and few others have. Topics that the same words tell from all other threads are one, and a topic is left out if no name stands in at least a third of its titles. It rises if it has a clearly larger share of your work this week than in the four weeks before, and at least three of its threads worked this week. `threadIds` lists its threads, so an app can show them without a search, `days` counts those that worked on each of the last 14 days, and `id` stays the same while most of the threads stay together. With fewer than 30 threads there are no topics. Coordinators' threads are in none, since they are about everything.
 
 **Suggestions.** Up to two topics come first, then phrases of one to four words that several threads share in their titles, their first messages or what you typed to them. A suggestion with a `topic` stands for that topic's threads; the `text` of any other is what to search for. What agents, automations and scripts write to a thread after its first message is left out, and so are rules that many threads are started with. The lists of words that are too common to suggest are English.
+
+**Words.** `listWords` returns the words that at least three threads have in their titles or first messages, in lower case and the most common first, 10,000 at most. An app can keep its keyboard from correcting them. What you typed to a thread later doesn't count, since a typo you often make would come back there. Common words are among them: whether a keyboard knows one is for the device to say.
 
 **Where it happens.** In the plugin's worker on the bb server's own machine, from the visible threads with news in the last 90 days, 1,500 at most. The plugin's database keeps the first message of each (6,000 characters), what you typed to it (200 messages of 400 characters) and the hours it was given work in. Those of a deleted thread go at once. Nothing is sent anywhere, unless you choose `claude-haiku` for **Names of rising topics**: then up to 12 titles of each new topic and the names of its projects go to Claude Code's smallest model, once an hour at most. Its names read better, and topics that it finds mixed are left out.
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `listWords` gives an app the words that several of your threads use, such as "cdp", so
+  that its keyboard doesn't correct them. They are found once an hour along with the
+  topics. `bb decisions words` prints them.
 - An agent can ask to be told when you check off a loose end: it quotes the item in
   `notifyWhenDone` of `post_decision_card` and gets a message when you check it off, or
   uncheck it again. Other loose ends are still checked off silently.

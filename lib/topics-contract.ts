@@ -62,6 +62,17 @@ export const topicsContractEntries = {
     output: z.object({ suggestions: z.array(suggestionSchema) }),
     tags: () => [TOPIC_TAG],
   },
+  listWords: {
+    experimental_description:
+      "The words that several of the user's threads use, in lower case and the most common first, so that a keyboard doesn't correct them.",
+    input: z.object({}).strict(),
+    output: z.object({
+      words: z.array(z.string()),
+      /** When they were found; null before the first time. */
+      foundAt: z.number().nullable(),
+    }),
+    tags: () => [TOPIC_TAG],
+  },
 } as const;
 
 // ── What the host entry works out ───────────────────────────────────────────
@@ -102,7 +113,11 @@ export type Phrase = z.output<typeof phraseSchema>;
 export const topicsHostContractEntries = {
   findTopics: {
     input: z.object({ now: z.number(), threads: z.array(threadTextSchema) }).strict(),
-    output: z.object({ topics: z.array(foundTopicSchema), phrases: z.array(phraseSchema) }),
+    output: z.object({
+      topics: z.array(foundTopicSchema),
+      phrases: z.array(phraseSchema),
+      words: z.array(z.string()),
+    }),
   },
 } as const;
 export type Findings = z.output<typeof topicsHostContractEntries.findTopics.output>;

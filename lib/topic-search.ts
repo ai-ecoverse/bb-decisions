@@ -18,6 +18,8 @@ export const findingsSchema = z.object({
     foundSchema.topics.element.extend({ id: z.string(), projectIds: z.array(z.string()) }),
   ),
   phrases: foundSchema.phrases,
+  /** None in what was found before there were words. */
+  words: foundSchema.words.default([]),
 });
 export type StoredFindings = z.output<typeof findingsSchema>;
 export type StoredTopic = StoredFindings["topics"][number];
