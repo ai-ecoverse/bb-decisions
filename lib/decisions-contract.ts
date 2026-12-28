@@ -189,6 +189,10 @@ export const workItemSchema = z.object({
   number: z.number(),
   title: z.string(),
   state: z.enum(["open", "draft", "merged", "closed"]),
+  /** Whether an open pull request waits in GitHub's merge queue. */
+  inMergeQueue: z.boolean(),
+  /** Why an issue is closed. Null for an open one, and for pull requests. */
+  reason: z.enum(["completed", "not_planned"]).nullable(),
   checks: z.enum(["passing", "failing", "pending"]).nullable(),
   url: z.string(),
   /** Null for one known only from a thread's branch while GitHub doesn't answer. */

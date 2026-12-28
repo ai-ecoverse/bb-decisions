@@ -87,6 +87,8 @@ const nodeSchema = z.object({
   state: z.enum(["OPEN", "CLOSED", "MERGED"]),
   updatedAt: z.string(),
   isDraft: z.boolean().optional(),
+  isInMergeQueue: z.boolean().optional(),
+  stateReason: z.string().nullish(),
   repository: z.object({ nameWithOwner: z.string() }),
   commits: z
     .object({
@@ -116,6 +118,13 @@ export function parseFound(raw: unknown): FoundItem | null {
     number: node.number,
     title: node.title,
     state: state as WorkItem["state"],
+    inMergeQueue: state === "open" && node.isInMergeQueue === true,
+    reason:
+      node.__typename !== "Issue" || node.state !== "CLOSED"
+        ? null
+        : node.stateReason === "NOT_PLANNED" || node.stateReason === "DUPLICATE"
+          ? "not_planned"
+          : "completed",
     checks: checksOf(node.commits?.nodes[0]?.commit.statusCheckRollup?.state),
     url: node.url,
     updatedAt: Date.parse(node.updatedAt),
@@ -123,9 +132,9 @@ export function parseFound(raw: unknown): FoundItem | null {
 }
 
 const FIELDS = `__typename
-  ... on PullRequest { number title url state updatedAt isDraft repository { nameWithOwner }
+  ... on PullRequest { number title url state updatedAt isDraft isInMergeQueue repository { nameWithOwner }
     commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
-  ... on Issue { number title url state updatedAt repository { nameWithOwner } }`;
+  ... on Issue { number title url state stateReason updatedAt repository { nameWithOwner } }`;
 
 function inBatches<T>(items: readonly T[], size: number): T[][] {
   return Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `searchWork` says whether an open pull request waits in GitHub's merge queue
+  (`inMergeQueue`) and why an issue was closed (`reason`: `completed` or
+  `not_planned`), and `bb decisions search` prints both.
 - `listWork` says when every issue, pull request and thread of the last week opened and
   was finished, and which coordinator looks after it, for an app to draw the backlog
   from. It comes from the hourly reading of GitHub, without a call more, and is made for
