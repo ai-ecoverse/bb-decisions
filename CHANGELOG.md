@@ -5,6 +5,9 @@
 - An agent can ask to be told when you check off a loose end: it quotes the item in
   `notifyWhenDone` of `post_decision_card` and gets a message when you check it off, or
   uncheck it again. Other loose ends are still checked off silently.
+- The totals of open issues and pull requests in the queue, and the backlog of
+  `listWork`, leave out repositories you can only read, such as the upstream of a fork.
+  The row of a coordinator that looks after one still counts them.
 - A question on a decision card can show pictures of what it is about above its
   answers, such as the screens to approve: up to four files or web addresses, as
   `contextImages`. Until now a card took pictures only as answers, one for each.

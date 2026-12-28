@@ -86,7 +86,7 @@ For an app that draws the backlog: `listWork` returns when every issue, pull req
 
 The times are pairs of minutes: from the opening before to this one, and from this opening until it was finished, or `-1` while it's open. The first counts from `start`. `groups` holds them by kind: `issues`, `pulls` (open or merged), `dropped` (pull requests closed without a merge) and `threads`. Everything is in one group only, so the groups add up to the whole backlog, and `coordinators` says which groups each one looks after. Two coordinators can share a repository. A thread belongs to the coordinator it works for, else to the one that looks after its project, else to Personal.
 
-Pass the `key` of the last answer as `known`, and `work` is null if nothing changed. Issues and pull requests come from the hourly reading of GitHub and threads from bb as they are now; `readAt` says how old the oldest reading is. `key` is null until GitHub was read once. Left out are coordinators' own threads, hidden threads, and Renovate's pull requests and dashboards. One reading has the dates of 200 open issues for each repository, the oldest and the newest; those between are spread evenly. It has the 500 pull requests and the 500 issues that were finished last in two weeks.
+Pass the `key` of the last answer as `known`, and `work` is null if nothing changed. Issues and pull requests come from the hourly reading of GitHub and threads from bb as they are now; `readAt` says how old the oldest reading is. `key` is null until GitHub was read once. Left out are repositories you can only read, coordinators' own threads, hidden threads, and Renovate's pull requests and dashboards. One reading has the dates of 200 open issues for each repository, the oldest and the newest; those between are spread evenly. It has the 500 pull requests and the 500 issues that were finished last in two weeks.
 
 ## Rising topics and search suggestions
 
@@ -121,7 +121,7 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 **`waiting`.** The open threads below the one that asks, at any depth, that stand idle with work of their own left (their last message says so), ask nothing themselves and have no snooze, automation or queued message to wait for.
 
-`short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `mergedLastHour` is null for now: GitHub is read once an hour, which is too coarse for it.
+`short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `pulls` and `issues` add up the repositories your coordinators look after, without those you can only read; a coordinator's own row still counts them. `mergedLastHour` is null for now: GitHub is read once an hour, which is too coarse for it.
 
 ## Covers
 
