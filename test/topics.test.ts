@@ -122,7 +122,7 @@ describe("finding topics", () => {
     const { topics, phrases } = await find(garden().slice(0, 29));
     assert.deepEqual(topics, []);
     assert.ok(phrases.some(({ text }) => text === "greenhouse vents"));
-    assert.deepEqual(await find([]), { topics: [], phrases: [] });
+    assert.deepEqual(await find([]), { topics: [], phrases: [], words: [] });
     // Neither do threads without a word in common, however many there are.
     const letters = [..."abcdefghijklmnopqrstuvwxyzäöüßéè"];
     const strangers = letters.map((letter) => thread(letter, { title: letter.repeat(5) }));
@@ -326,6 +326,7 @@ describe("topics from one time to the next", () => {
       threadIds: ["a", "b", "c", "d"],
       topics: [found("Roses", ["a", "b", "c"], [0, 1, 3]), found("Moss", ["b", "d"], [1])],
       phrases: [phrase("rose bed", 2, [0, 1, 2]), phrase("moss", 1, [1, 3])],
+      words: ["rose"],
     };
     assert.deepEqual(withoutThread(findings, "b"), {
       foundAt: 1,
@@ -333,8 +334,36 @@ describe("topics from one time to the next", () => {
       // No more threads worked on a day than there are.
       topics: [found("Roses", ["a", "c"], [0, 1, 2])],
       phrases: [phrase("rose bed", 2, [0, 2])],
+      words: ["rose"],
     });
     assert.equal(withoutThread(findings, "z"), findings);
+  });
+});
+
+describe("words for a keyboard", () => {
+  const wordsOf = async (...threads: Array<Partial<ThreadText>>) =>
+    (await find(threads.map((extra, index) => thread(`t${index}`, extra)))).words;
+
+  it("are those of several titles and first messages, the most common first", async () => {
+    const words = await wordsOf(
+      { title: "Use CDP in the trellisd", brief: "cdp and cdp" },
+      { title: "Trellisd's logs", brief: "The pre-trellisd CDP" },
+      { title: "Restart trellisd", brief: "Over cdp, not mossctl" },
+      { title: "Is trellisd up?", brief: "mossctl" },
+    );
+    assert.deepEqual(words.slice(0, 2), ["trellisd", "cdp"]);
+    assert.ok(!words.includes("mossctl"));
+  });
+
+  it("are no typos that only the user makes, no contractions, code or links", async () => {
+    const typed = [{ at: NOW, text: "teh roses" }];
+    const brief = "See https://example.com/qzx and `x`.\n```\nfoobarbaz\n```\n";
+    const words = await wordsOf(
+      { typed, brief: `${brief} Don't prune roses` },
+      { typed, brief: `${brief} Prune moss, don't wait` },
+      { typed, brief: `${brief} Who can prune? Don't ask` },
+    );
+    assert.deepEqual(words, ["and", "prune", "see"]);
   });
 });
 

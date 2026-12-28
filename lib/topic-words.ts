@@ -138,6 +138,19 @@ export function withoutRepeats<Message extends { text: string }>(
   );
 }
 
+// ── Words that are spelled on purpose ───────────────────────────────────────
+const SPELLED = /[\p{L}\p{N}]+(?:'\p{L}+)?/gu;
+
+/** Every word of a plain text in lower case, for a keyboard to know. */
+export function spelledWords(text: string): Set<string> {
+  const words = (text.toLowerCase().match(SPELLED) ?? [])
+    .map((word) => word.replace(/'s$/u, ""))
+    // Without contractions.
+    .filter((word) => /^\p{L}/u.test(word) && !word.includes("'"))
+    .filter((word) => word.length > 1 && word.length <= 30);
+  return new Set(words);
+}
+
 // ── Words that tell a topic ─────────────────────────────────────────────────
 const WORD = /\p{L}[\p{L}\p{N}]*(?:[-.'][\p{L}\p{N}]+)*/gu;
 const isCommon = (word: string) => FILLER.has(word) || WORK.has(word);

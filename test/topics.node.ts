@@ -163,6 +163,8 @@ async function load(settings: Record<string, string> = {}) {
   await plugin(created.bb as never);
   const listTopics = async (input = {}) =>
     (await harness.callRpc("listTopics", input)) as { topics: Topic[]; foundAt: number | null };
+  const words = async () =>
+    (await harness.callRpc("listWords", {})) as { words: string[]; foundAt: number | null };
   return {
     threads,
     reads,
@@ -174,6 +176,7 @@ async function load(settings: Record<string, string> = {}) {
     give,
     find: () => harness.runSchedule("topics"),
     listTopics,
+    words,
     /** All topics there are, by name, as somebody would get them who types their first letters. */
     named: async () => {
       const letters = await Promise.all(
@@ -216,10 +219,12 @@ async function load(settings: Record<string, string> = {}) {
 
 describe("rising topics", () => {
   it("are found on the bb server's own machine, from what the threads are about", async () => {
-    const { listTopics, suggest, named, find, asked, told, threads } = await load();
+    const { listTopics, words, suggest, named, find, asked, told, threads } = await load();
     assert.deepEqual(await listTopics(), { topics: [], foundAt: null });
     assert.deepEqual(await suggest("gre"), []);
+    assert.deepEqual(await words(), { words: [], foundAt: null });
     await find();
+    assert.ok((await words()).words.includes("greenhouse"));
     assert.deepEqual(
       asked.map(({ hostId, threads: given }) => [hostId, given.length]),
       [[SERVER, threads.size]],

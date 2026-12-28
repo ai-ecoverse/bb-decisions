@@ -7,6 +7,7 @@ import {
   phraseKey,
   phrasesOf,
   plainText,
+  spelledWords,
   topicWords,
   withoutRepeats,
   withoutTemplates,
@@ -204,7 +205,34 @@ function sharedPhrases(threads: readonly Told[], now: number): Phrase[] {
     .slice(0, MOST_PHRASES);
 }
 
-/** Finds the topics of these threads, the ones that rise the most first, and their phrases. */
+// ── Words ───────────────────────────────────────────────────────────────────
+/** What stands in fewer threads than this may be a typo. */
+const LEAST_SPELLED = 3;
+const MOST_WORDS = 10_000;
+
+/**
+ * The words that several threads have in their title or first message, the most common
+ * first. What the user typed later doesn't count, since the same typo comes back there.
+ * Nor do the rules that many threads are started with.
+ */
+function sharedWords(threads: readonly Told[]): string[] {
+  const counts = new Map<string, number>();
+  for (const { title, brief } of threads) {
+    for (const word of spelledWords(`${title} ; ${brief}`)) {
+      counts.set(word, (counts.get(word) ?? 0) + 1);
+    }
+  }
+  return [...counts]
+    .filter(([, count]) => count >= LEAST_SPELLED)
+    .sort(([one, ones], [other, others]) => others - ones || (one < other ? -1 : 1))
+    .slice(0, MOST_WORDS)
+    .map(([word]) => word);
+}
+
+/**
+ * Finds the topics of these threads, the ones that rise the most first, their phrases and
+ * their words.
+ */
 export async function findTopics(
   { now, threads }: { now: number; threads: readonly ThreadText[] },
   breathe: Breathe,
@@ -224,5 +252,6 @@ export async function findTopics(
     told.filter(({ isCoordinator }) => !isCoordinator),
     breathe,
   );
-  return { topics, phrases: sharedPhrases(told, now) };
+  await breathe();
+  return { topics, phrases: sharedPhrases(told, now), words: sharedWords(told) };
 }
