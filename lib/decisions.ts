@@ -121,6 +121,13 @@ export const decisionCardInputSchema = z.strictObject({
     .describe(
       "Loose ends the user already checked off that must really be done again. Each is listed as open; leave it out of `looseEnds`.",
     ),
+  notifyWhenDone: z
+    .array(text(200))
+    .max(6)
+    .optional()
+    .describe(
+      "The loose ends in this call whose completion you wait for, each quoted exactly as you list it here. You get a message when the user checks one off; the others are checked off silently.",
+    ),
   notRepeats: z
     .array(text(300))
     .max(15)
@@ -159,6 +166,8 @@ export const cardItemSchema = z.object({
   answer: z.string().optional(),
   /** The user put an open item off until then. The rest of the card stays. */
   laterUntil: z.number().optional(),
+  /** The agent asked for a message when the user checks this loose end off. */
+  notifyWhenDone: z.boolean().optional(),
 });
 export type CardItem = z.output<typeof cardItemSchema>;
 
@@ -210,7 +219,13 @@ export function cardFromInput(
     items.push({ id: `n${index}`, kind: "next", text: step, state: "open" }),
   );
   input.looseEnds?.forEach((end, index) =>
-    items.push({ id: `l${index}`, kind: "loose", text: end, state: "open" }),
+    items.push({
+      id: `l${index}`,
+      kind: "loose",
+      text: end,
+      ...(input.notifyWhenDone?.includes(end) ? { notifyWhenDone: true } : {}),
+      state: "open",
+    }),
   );
   return { version: 1, postedAt, summary: input.summary, items };
 }
@@ -290,10 +305,13 @@ export function applyCardAction(
     case "done":
       if (item.kind !== "loose") return null;
       next = { ...item, state: "done" };
+      if (item.notifyWhenDone) message = `Done: ${item.text}`;
       break;
     case "reopen":
       if (item.kind !== "loose" || item.state !== "done") return null;
       next = { ...item, state: "open" };
+      // The agent was told it is done, so it must hear that it is not.
+      if (item.notifyWhenDone) message = `Not done after all: ${item.text}`;
       break;
     case "later":
       if (item.state !== "open") return null;

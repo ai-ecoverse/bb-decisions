@@ -102,6 +102,19 @@ describe("decision cards", () => {
     );
   });
 
+  test("a loose end the agent waits for sends a message when checked or unchecked", () => {
+    const watched = cardFromInput(
+      { summary: "s", looseEnds: ["Sign in", "Read this"], notifyWhenDone: ["Sign in"] },
+      1,
+    );
+    const done = applyCardAction(watched, "l0", { kind: "done" })!;
+    expect(done.message).toBe("Done: Sign in");
+    expect(applyCardAction(done.card, "l0", { kind: "reopen" })!.message).toBe(
+      "Not done after all: Sign in",
+    );
+    expect(applyCardAction(watched, "l1", { kind: "done" })!.message).toBeNull();
+  });
+
   test("an item is put off without a word, until something is done about it", () => {
     const later = applyCardAction(card, "l0", { kind: "later", until: 50 })!;
     expect(later.message).toBeNull();
