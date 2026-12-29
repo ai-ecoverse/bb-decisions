@@ -61,6 +61,7 @@ bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title
 bb decisions issues <project id> [--limit 20] [--json]   # its open issues, the latest news first
 bb decisions topics [--limit 8] [--refresh] [--json]  # what you work on more than before
 bb decisions suggest "<letters>" [--limit 6] [--json] # completes a search of your threads
+bb decisions up-next [--coordinator <thread>] [--json] # who is at work, and what comes next
 bb decisions words [--json]                           # what a keyboard shouldn't correct
 ```
 
@@ -127,7 +128,15 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 **`waiting`.** The open threads below the one that asks, at any depth, that stand idle with work of their own left (their last message says so), ask nothing themselves and have no snooze, automation or queued message to wait for.
 
-`short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `pulls` and `issues` add up the repositories your coordinators look after, without those you can only read; a coordinator's own row still counts them. `pulls.failing` counts drafts too, `pulls.passing` only the open ones whose checks passed: one whose checks still run, or that has none, is in neither. `mergedLastDay` has those merged in the 24 hours before GitHub was last read, once an hour. Both come from the same requests as the other numbers, and are null while one of the repositories hasn't been read for them. `mergedLastHour` is null for now: once an hour is too coarse for it.
+`short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `pulls` and `issues` add up the repositories your coordinators look after, without those you can only read; a coordinator's own row still counts them. `pulls.failing` counts drafts too, and `pulls.draftFailing` says how many, for a chart that has each pull request once. `pulls.passing` counts only the open ones whose checks passed: one whose checks still run, or that has none, is in neither. `mergedLastDay` has those merged in the 24 hours before GitHub was last read, once an hour. They come from the same requests as the other numbers, and are null while one of the repositories hasn't been read for them. `mergedLastHour` is null for now: once an hour is too coarse for it.
+
+## Up next
+
+`listUpNext` returns what goes on and what comes, for a widget: the threads at work with when they began, when each is expected to be done and its colour (`running`, up to 8), the automations that start an agent next (up to 12) and the snoozes that end next (up to 12). `omitted` counts the others, `active` all threads at work and `unread` the pieces of work with news. With a `coordinatorId` it's only what belongs to that coordinator, by the rule of the queue. Times are ISO 8601 in UTC. `automations` is null if they couldn't be read, and a `hue` if the thread has no stored colour yet. `bb decisions up-next` prints it.
+
+It says what DoubbleVision says in its empty Inbox. [test/up-next-cases.json](test/up-next-cases.json) has the cases that both are tested with, so change them together. The rules for who works, what comes and who wakes are all here. Two are the app's to repeat, as they change while a widget shows: `expectedEnd` moves on with the clock, and snoozes that end around the same time are one mark, by the days of the reader's time zone.
+
+It reads bb's list of open threads and its automations, and the plugin's own database. No thread is read, and GitHub isn't asked.
 
 ## Covers
 

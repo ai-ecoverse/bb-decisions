@@ -167,7 +167,7 @@ export async function measureRepo(
   const failing = pulls.filter((pull) => {
     const state = checksOf(pull);
     return state === "FAILURE" || state === "ERROR";
-  }).length;
+  });
   const passing = pulls.filter((pull) => !pull.isDraft && checksOf(pull) === "SUCCESS").length;
   const drafts = pulls.filter((pull) => pull.isDraft).length;
   const openDashboards = new Set(
@@ -217,7 +217,8 @@ export async function measureRepo(
       repo: parsed.data.nameWithOwner ?? repo,
       prOpen: parsed.data.pullRequests.totalCount - drafts,
       prDraft: drafts,
-      prFailing: failing,
+      prFailing: failing.length,
+      prDraftFailing: failing.filter((pull) => pull.isDraft).length,
       prPassing: passing,
       prMergedLastDay: merged.complete
         ? merged.resolutions.filter(([, mergedAt]) => mergedAt > now - DAY_MS).length

@@ -20,6 +20,32 @@ export const isRunning = (thread: Thread): boolean =>
   (thread.status !== "idle" && thread.status !== "error") ||
   hasLiveWork(thread.activity as Thread["activity"] | undefined);
 
+/** Whose each thread is: the coordinator it works for, or the only one of its project. */
+export function coordinatorFinder(
+  open: readonly Thread[],
+  coordinators: readonly Thread[],
+  projects: ReadonlyMap<string, { kind: string }>,
+) {
+  const { parentOf } = threadFamilies(open);
+  const ids = new Set(coordinators.map((thread) => thread.id));
+  const ofProject = (projectId: string): Thread | undefined => {
+    if (projects.get(projectId)?.kind === "personal") return undefined;
+    const own = coordinators.filter((candidate) => candidate.projectId === projectId);
+    return own.length === 1 ? own[0] : undefined;
+  };
+  const ofThread = (thread: Thread): Thread | undefined => {
+    const seen = new Set<string>();
+    let current: Thread | undefined = thread;
+    while (current !== undefined && !seen.has(current.id)) {
+      if (ids.has(current.id)) return current;
+      seen.add(current.id);
+      current = parentOf(current);
+    }
+    return ofProject(thread.projectId);
+  };
+  return { ofThread, ofProject };
+}
+
 /** Who dispatched whom among the open threads. A fork is a family of its own. */
 export function threadFamilies(open: readonly Thread[]) {
   const byId = new Map(open.map((thread) => [thread.id, thread]));

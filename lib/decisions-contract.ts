@@ -5,6 +5,7 @@ import { coverSchema, coversContractEntries } from "./covers-contract.ts";
 import { cardItemSchema, contextImageSchema, coordinatorMetricsSchema } from "./decisions.ts";
 import { rolledUpProjectSchema } from "./coordinator-projects.ts";
 import { topicsContractEntries } from "./topics-contract.ts";
+import { upNextContractEntries } from "./up-next-contract.ts";
 import { workContractEntries } from "./work-contract.ts";
 
 export const DECISION_TAGS = {
@@ -182,6 +183,8 @@ export const queueSchema = z.object({
       open: z.number(),
       draft: z.number(),
       failing: z.number(),
+      /** How many are in both `draft` and `failing`; null until GitHub was read for it. */
+      draftFailing: z.number().nullable(),
       /** Open ones whose checks passed; null until GitHub was read for it. */
       passing: z.number().nullable(),
     })
@@ -309,6 +312,7 @@ export const decisionsContractEntries = {
   ...coversContractEntries,
   ...topicsContractEntries,
   ...workContractEntries,
+  ...upNextContractEntries,
   listDecisions: {
     experimental_description:
       "Threads that need the user: failures, open questions, decision cards, and unread turns, with the snoozed threads alongside as context.",

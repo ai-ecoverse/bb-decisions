@@ -20,6 +20,8 @@ export const repoMeasurementSchema = z.object({
   prOpen: z.number(),
   prDraft: z.number(),
   prFailing: z.number(),
+  /** Drafts whose checks failed, which are in both. Null as below. */
+  prDraftFailing: z.number().nullable().default(null),
   /** Open ones, without drafts, whose checks passed. Null in what an older version stored. */
   prPassing: z.number().nullable().default(null),
   /** Merged in the day before this reading. Null if the search for them failed. */
@@ -75,6 +77,7 @@ export function combineMetrics(
     prOpen: sum("prOpen"),
     prDraft: sum("prDraft"),
     prFailing: sum("prFailing"),
+    prDraftFailing: sumKnown(measurements.map(({ prDraftFailing }) => prDraftFailing)),
     prPassing: sumKnown(measurements.map(({ prPassing }) => prPassing)),
     prMergedLastDay: sumKnown(measurements.map(({ prMergedLastDay }) => prMergedLastDay)),
     issuesOpen,

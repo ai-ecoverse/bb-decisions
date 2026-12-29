@@ -168,6 +168,7 @@ export const rolledUpProjectSchema = z.object({
       prOpen: z.number(),
       prDraft: z.number(),
       prFailing: z.number(),
+      prDraftFailing: z.number().nullable(),
       prPassing: z.number().nullable(),
       prMergedLastDay: z.number().nullable(),
     })
@@ -240,6 +241,7 @@ export function rollUp(
         prOpen: value.prOpen,
         prDraft: value.prDraft,
         prFailing: value.prFailing,
+        prDraftFailing: value.prDraftFailing,
         prPassing: value.prPassing,
         prMergedLastDay: value.prMergedLastDay,
       },
