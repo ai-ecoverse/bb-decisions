@@ -207,6 +207,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
                 ? (totals.get(thread.id) ?? 0)
                 : null,
             turns: row.turns,
+            createdAt: thread.createdAt,
           },
         ];
       }),

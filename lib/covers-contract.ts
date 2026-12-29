@@ -37,6 +37,8 @@ export const coverSchema = z.object({
   total: z.number().nullable(),
   /** When the thread worked: turns per `step` milliseconds, from `from` on. */
   turns: z.object({ from: z.number(), step: z.number(), counts: z.array(z.number()) }).nullable(),
+  /** When the thread was created. The app gives a thread its texture by that. */
+  createdAt: z.number(),
 });
 export type Cover = z.output<typeof coverSchema>;
 
