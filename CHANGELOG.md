@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `listIssues` and `bb decisions issues` list the open issues of a project's repository, the
+  latest news first. A fork without issues of its own has those of its parent.
 - `listProjectStates` tells an app when each project was last used, also if all its threads
   are archived by now, and whether its repository is archived on GitHub. That comes with
   the daily question for the projects' pictures, without a call more.

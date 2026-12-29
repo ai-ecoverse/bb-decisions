@@ -221,6 +221,25 @@ export const searchWorkInputSchema = z
   .strict();
 export type SearchWorkInput = z.output<typeof searchWorkInputSchema>;
 
+export const listIssuesInputSchema = z
+  .object({
+    projectId: z.string().trim().min(1),
+    limit: z.number().int().min(1).max(30).default(20),
+  })
+  .strict();
+export type ListIssuesInput = z.output<typeof listIssuesInputSchema>;
+
+export const projectIssuesSchema = z.object({
+  /** The repository they're in. Null for a project without one on GitHub. */
+  repo: z.string().nullable(),
+  /** Whether that's the one the project's own was forked from. */
+  isUpstream: z.boolean(),
+  results: z.array(workItemSchema),
+  /** Why GitHub gave no answer. */
+  failure: z.string().nullable(),
+});
+export type ProjectIssues = z.output<typeof projectIssuesSchema>;
+
 const answersSchema = z.record(
   z.string(),
   z.object({
@@ -322,6 +341,12 @@ export const decisionsContractEntries = {
       "Find pull requests and issues by title or number in the GitHub repositories of the user's projects.",
     input: searchWorkInputSchema,
     output: workSearchSchema,
+  },
+  listIssues: {
+    experimental_description:
+      "The open issues of a project's GitHub repository, those with the latest news first. A fork without issues of its own has those of the repository it was forked from.",
+    input: listIssuesInputSchema,
+    output: projectIssuesSchema,
   },
   actOnCard: {
     experimental_description:
