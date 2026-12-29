@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
-import type { CoordinatorRow } from "../lib/decisions-contract.ts";
+import type { CoordinatorRow, Queue } from "../lib/decisions-contract.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -36,6 +36,8 @@ if (search) {
   const nodes = [
     ...Array(repo.open).fill(pull(false, "SUCCESS")),
     ...Array(repo.draft).fill(pull(true, "FAILURE")),
+    ...Array(repo.running ?? 0).fill(pull(false, "PENDING")),
+    ...Array(repo.greenDraft ?? 0).fill(pull(true, "SUCCESS")),
   ];
   console.log(JSON.stringify({ data: { repository: { nameWithOwner: slug,
     pullRequests: { totalCount: nodes.length, nodes }, issues: { totalCount: repo.issues, nodes: [] },
@@ -165,10 +167,11 @@ async function load() {
     };
     return coordinators.find((item) => item.threadId === id);
   };
+  const queue = async () => (await harness.behavior.callRpc("listQueue", {})) as Queue;
   const refresh = () => harness.behavior.runSchedule("coordinator-metrics");
   const on = (threadId: string) =>
     harness.behavior.callRpc("setCoordinator", { threadId, value: "on" });
-  return { bb, harness, metadata, cli, row, refresh, on };
+  return { bb, harness, metadata, cli, row, queue, refresh, on };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -368,6 +371,58 @@ describe("coordinators of several projects", () => {
       assert.equal(later.metrics!.issuesOpen, 20);
       assert.equal(later.projects![1]!.state, "stale");
       assert.match((await cli()).stdout, /Beta .*6 open issues.*last read 1h ago/);
+    },
+  );
+
+  withCoordinators(
+    "the queue counts what passed and what was merged, each repository once",
+    async ({ bb, cli, on, row, queue, refresh }) => {
+      const merged = [
+        [iso(80), iso(30)],
+        [iso(9), iso(23)],
+        [iso(5), iso(1)],
+      ];
+      setRepos({
+        "example-org/alpha": { ...alpha, running: 3, greenDraft: 1, merged },
+        "example-org/beta": beta,
+        "example-org/gamma": gamma,
+      });
+      assert.equal((await queue()).pulls, null);
+      assert.equal((await queue()).mergedLastDay, null);
+      await on("pm");
+      await on("other");
+      await cli("pm", "--projects", "Alpha,Beta,example-org/gamma");
+      writeFileSync(join(dir, "log"), "");
+      await refresh();
+      // As before: one query for the counts and two searches for each repository.
+      assert.equal(readFileSync(join(dir, "log"), "utf8").trim().split("\n").length, 9);
+      const known = await queue();
+      assert.deepEqual(known.pulls, { open: 6, draft: 4, failing: 3, passing: 3 });
+      assert.equal(known.mergedLastDay, 3);
+      const own = (await row())!.metrics!;
+      assert.deepEqual([own.prPassing, own.prMergedLastDay], [2, 2]);
+
+      // What was stored before these two were counted says nothing about them.
+      await cli("pm", "--projects", "auto");
+      const key = "decisions:coordinator-metrics:v2";
+      const stored = (await bb.storage.kv.get(key)) as Record<string, Record<string, unknown>>;
+      delete stored.proj_a!.prPassing;
+      delete stored.proj_a!.prMergedLastDay;
+      await bb.storage.kv.set(key, stored);
+      const older = await queue();
+      assert.deepEqual(older.pulls, { open: 6, draft: 2, failing: 1, passing: null });
+      assert.equal(older.mergedLastDay, null);
+    },
+  );
+
+  withCoordinators(
+    "merged ones are unknown, not none, when the search for them fails",
+    async ({ queue, refresh }) => {
+      setRepos({ "example-org/alpha": { ...alpha, searchFails: true } });
+      await refresh();
+      const { pulls, mergedLastDay } = await queue();
+      assert.equal(pulls!.passing, 2);
+      assert.equal(mergedLastDay, null);
     },
   );
 

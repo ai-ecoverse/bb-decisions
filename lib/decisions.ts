@@ -469,6 +469,10 @@ export const coordinatorMetricsSchema = z.object({
   prOpen: z.number(),
   prDraft: z.number(),
   prFailing: z.number(),
+  /** Open ones, without drafts, whose checks passed. Null where that isn't known. */
+  prPassing: z.number().nullable().default(null),
+  /** Merged in the day before `computedAt`. Null where that isn't known. */
+  prMergedLastDay: z.number().nullable().default(null),
   issuesOpen: z.number(),
   closedPerDay: z.number(),
   drainDays: z.number().nullable(),

@@ -168,6 +168,8 @@ export const rolledUpProjectSchema = z.object({
       prOpen: z.number(),
       prDraft: z.number(),
       prFailing: z.number(),
+      prPassing: z.number().nullable(),
+      prMergedLastDay: z.number().nullable(),
     })
     .nullable(),
   /** What to say instead of the numbers, or beside them. */
@@ -238,6 +240,8 @@ export function rollUp(
         prOpen: value.prOpen,
         prDraft: value.prDraft,
         prFailing: value.prFailing,
+        prPassing: value.prPassing,
+        prMergedLastDay: value.prMergedLastDay,
       },
     };
   });

@@ -20,6 +20,10 @@ export const repoMeasurementSchema = z.object({
   prOpen: z.number(),
   prDraft: z.number(),
   prFailing: z.number(),
+  /** Open ones, without drafts, whose checks passed. Null in what an older version stored. */
+  prPassing: z.number().nullable().default(null),
+  /** Merged in the day before this reading. Null if the search for them failed. */
+  prMergedLastDay: z.number().nullable().default(null),
   /** Open issues, like the closed ones below without Renovate's dashboard. */
   issuesOpen: z.number(),
   /** Issues closed in the last MTTR_DAYS days. */
@@ -35,6 +39,13 @@ export const projectWorkersSchema = z.object({
   computedAt: z.number(),
 });
 export type ProjectWorkers = z.output<typeof projectWorkersSchema>;
+
+/** The sum, or null as soon as one part of it isn't known: a part would pass for all. */
+export function sumKnown(counts: readonly (number | null)[]): number | null {
+  return counts.length === 0 || counts.includes(null)
+    ? null
+    : counts.reduce<number>((total, count) => total + (count ?? 0), 0);
+}
 
 /** One row's metrics over the union of these repositories' and projects' work. */
 export function combineMetrics(
@@ -64,6 +75,8 @@ export function combineMetrics(
     prOpen: sum("prOpen"),
     prDraft: sum("prDraft"),
     prFailing: sum("prFailing"),
+    prPassing: sumKnown(measurements.map(({ prPassing }) => prPassing)),
+    prMergedLastDay: sumKnown(measurements.map(({ prMergedLastDay }) => prMergedLastDay)),
     issuesOpen,
     ...backlogEstimate(issuesOpen, sum("issuesClosed"), concurrency),
     mttr: mttrSeries(resolutions, now),
