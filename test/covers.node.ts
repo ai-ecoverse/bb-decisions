@@ -206,6 +206,7 @@ describe("covers", () => {
       pictures: [],
       total: null,
       turns: null,
+      createdAt: 1_000,
     });
   });
 
