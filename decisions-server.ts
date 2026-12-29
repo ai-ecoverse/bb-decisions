@@ -63,6 +63,7 @@ import {
   type ThreadActivitySignals,
   type ThreadLifecycleRow,
 } from "./lib/lifecycle.ts";
+import { createAutomationReader } from "./lib/automations.ts";
 import type { GhRunner } from "./lib/gh-cli.ts";
 import {
   combineMetrics,
@@ -115,6 +116,7 @@ import { registerProjectStates } from "./project-states-server.ts";
 import { registerQueue, type RepoCounts } from "./queue-server.ts";
 import { registerSearch } from "./search-server.ts";
 import { registerTopics } from "./topics-server.ts";
+import { registerUpNext } from "./up-next-server.ts";
 import { registerWork } from "./work-server.ts";
 import type { TopicNamer } from "./lib/topic-names.ts";
 import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
@@ -1650,10 +1652,12 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     return [...counts].flatMap(([repo, count]) => (readOnly.has(repo) ? [] : [count]));
   };
 
+  const automations = createAutomationReader(bb, deps.signal);
   const queue = registerQueue(bb, {
     signal: deps.signal,
     database: deps.database,
     automationIds: deps.automationIds,
+    automations,
     snoozeRow: deps.snoozeRow,
     invalidate: invalidateQueue,
     projects,
@@ -1675,6 +1679,15 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     retryThread: handlers.retryThread,
     continueThread: handlers.continueThread,
     dismiss: handlers.dismissFailure,
+  });
+
+  const next = registerUpNext(bb, {
+    signal: deps.signal,
+    snoozeRow: deps.snoozeRow,
+    automations,
+    coordinatorThreads,
+    projects,
+    huesOf: covers.huesOf,
   });
 
   const setup = registerCoordinatorSetup(bb, {
@@ -1705,6 +1718,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     handlers: {
       ...handlers,
       ...queue.handlers,
+      ...next.handlers,
       ...search.handlers,
       ...setup.handlers,
       ...topics.handlers,
@@ -1713,6 +1727,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       ...projectStates.handlers,
     },
     queue,
+    next,
     search,
     setup,
     covers,

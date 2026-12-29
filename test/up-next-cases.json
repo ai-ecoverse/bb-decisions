@@ -1,0 +1,691 @@
+{
+  "about": "What Up next says, in bb-decisions and in DoubbleVision (trieloff/bb), which has a copy of this file in its tests. Change both together. Every number under a name that ends in At or Until, and since, until, at and expectedEnd, is minutes from now. A thread has what threadDefaults say unless it says otherwise.",
+  "now": "2027-01-15T08:00:00.000Z",
+  "threadDefaults": {
+    "projectId": "proj_garden",
+    "titleFallback": null,
+    "parentThreadId": null,
+    "originKind": null,
+    "originPluginId": null,
+    "visibility": "visible",
+    "hasPendingInteraction": false,
+    "runtime": {
+      "displayStatus": "idle"
+    },
+    "pinnedAt": null,
+    "pinSortKey": null,
+    "archivedAt": null,
+    "createdAt": -1000,
+    "updatedAt": -400,
+    "latestAttentionAt": -400,
+    "lastReadAt": -390,
+    "statusChangedAt": -400
+  },
+  "cases": [
+    {
+      "name": "has the longest at work first, with as long again to go",
+      "threads": [
+        {
+          "id": "new",
+          "statusChangedAt": -1,
+          "runtime": {
+            "displayStatus": "active"
+          }
+        },
+        {
+          "id": "idle"
+        },
+        {
+          "id": "rows",
+          "statusChangedAt": -21,
+          "runtime": {
+            "displayStatus": "active"
+          }
+        },
+        {
+          "id": "shed",
+          "statusChangedAt": -200,
+          "runtime": {
+            "displayStatus": "active"
+          }
+        },
+        {
+          "id": "pond",
+          "statusChangedAt": -300,
+          "runtime": {
+            "displayStatus": "provisioning"
+          }
+        },
+        {
+          "id": "unknown",
+          "statusChangedAt": null,
+          "updatedAt": -40,
+          "runtime": {
+            "displayStatus": "active"
+          }
+        }
+      ],
+      "expected": {
+        "running": [
+          {
+            "threadId": "pond",
+            "since": -300,
+            "expectedEnd": 300
+          },
+          {
+            "threadId": "shed",
+            "since": -200,
+            "expectedEnd": 195
+          },
+          {
+            "threadId": "unknown",
+            "since": -40,
+            "expectedEnd": 40
+          },
+          {
+            "threadId": "rows",
+            "since": -21,
+            "expectedEnd": 20
+          },
+          {
+            "threadId": "new",
+            "since": -1,
+            "expectedEnd": null
+          }
+        ],
+        "automations": [],
+        "snoozes": [],
+        "unread": 0
+      },
+      "coordinators": [],
+      "snoozes": [],
+      "automations": []
+    },
+    {
+      "name": "takes background work for work, but a command only for half an hour",
+      "threads": [
+        {
+          "id": "agents",
+          "statusChangedAt": -90,
+          "activity": {
+            "activeWorkflowCount": 0,
+            "activeBackgroundAgentCount": 1,
+            "activeBackgroundCommandCount": 0,
+            "activePlanModeCount": 0
+          }
+        },
+        {
+          "id": "flow",
+          "statusChangedAt": -80,
+          "activity": {
+            "activeWorkflowCount": 1,
+            "activeBackgroundAgentCount": 0,
+            "activeBackgroundCommandCount": 0,
+            "activePlanModeCount": 0
+          }
+        },
+        {
+          "id": "plan",
+          "statusChangedAt": -70,
+          "activity": {
+            "activeWorkflowCount": 0,
+            "activeBackgroundAgentCount": 0,
+            "activeBackgroundCommandCount": 0,
+            "activePlanModeCount": 1
+          }
+        },
+        {
+          "id": "tests",
+          "statusChangedAt": -20,
+          "activity": {
+            "activeWorkflowCount": 0,
+            "activeBackgroundAgentCount": 0,
+            "activeBackgroundCommandCount": 1,
+            "activePlanModeCount": 0
+          }
+        },
+        {
+          "id": "server",
+          "statusChangedAt": -31,
+          "activity": {
+            "activeWorkflowCount": 0,
+            "activeBackgroundAgentCount": 0,
+            "activeBackgroundCommandCount": 1,
+            "activePlanModeCount": 0
+          }
+        }
+      ],
+      "expected": {
+        "running": [
+          {
+            "threadId": "agents",
+            "since": -90,
+            "expectedEnd": 90
+          },
+          {
+            "threadId": "flow",
+            "since": -80,
+            "expectedEnd": 75
+          },
+          {
+            "threadId": "plan",
+            "since": -70,
+            "expectedEnd": 75
+          },
+          {
+            "threadId": "tests",
+            "since": -20,
+            "expectedEnd": 20
+          }
+        ],
+        "automations": [],
+        "snoozes": [],
+        "unread": 0
+      },
+      "coordinators": [],
+      "snoozes": [],
+      "automations": []
+    },
+    {
+      "name": "doesn't take one that asks or failed for one at work",
+      "threads": [
+        {
+          "id": "asks",
+          "hasPendingInteraction": true,
+          "statusChangedAt": -30,
+          "runtime": {
+            "displayStatus": "active"
+          }
+        },
+        {
+          "id": "failed",
+          "runtime": {
+            "displayStatus": "error"
+          },
+          "lastReadAt": -500,
+          "statusChangedAt": -30,
+          "activity": {
+            "activeWorkflowCount": 0,
+            "activeBackgroundAgentCount": 1,
+            "activeBackgroundCommandCount": 0,
+            "activePlanModeCount": 0
+          }
+        },
+        {
+          "id": "seen",
+          "runtime": {
+            "displayStatus": "error"
+          },
+          "statusChangedAt": -30,
+          "activity": {
+            "activeWorkflowCount": 0,
+            "activeBackgroundAgentCount": 1,
+            "activeBackgroundCommandCount": 0,
+            "activePlanModeCount": 0
+          }
+        }
+      ],
+      "expected": {
+        "running": [
+          {
+            "threadId": "seen",
+            "since": -30,
+            "expectedEnd": 30
+          }
+        ],
+        "automations": [],
+        "snoozes": [],
+        "unread": 1
+      },
+      "coordinators": [],
+      "snoozes": [],
+      "automations": []
+    },
+    {
+      "name": "has only automations that start an agent and are still to come",
+      "threads": [
+        {
+          "id": "late-thread"
+        }
+      ],
+      "automations": [
+        {
+          "automation": {
+            "id": "late",
+            "name": "late",
+            "enabled": true,
+            "nextRunAt": 50,
+            "execution": {
+              "mode": "agent",
+              "targetThreadId": "late-thread"
+            }
+          },
+          "project": {
+            "id": "proj_garden",
+            "name": "Garden"
+          }
+        },
+        {
+          "automation": {
+            "id": "soon",
+            "name": "soon",
+            "enabled": true,
+            "nextRunAt": 30,
+            "execution": {
+              "mode": "agent"
+            }
+          },
+          "project": {
+            "id": "proj_garden",
+            "name": "Garden"
+          }
+        },
+        {
+          "automation": {
+            "id": "script",
+            "name": "script",
+            "enabled": true,
+            "nextRunAt": 10,
+            "execution": {
+              "mode": "script"
+            }
+          },
+          "project": {
+            "id": "proj_garden",
+            "name": "Garden"
+          }
+        },
+        {
+          "automation": {
+            "id": "off",
+            "name": "off",
+            "enabled": false,
+            "nextRunAt": 20,
+            "execution": {
+              "mode": "agent"
+            }
+          },
+          "project": {
+            "id": "proj_garden",
+            "name": "Garden"
+          }
+        },
+        {
+          "automation": {
+            "id": "over",
+            "name": "over",
+            "enabled": true,
+            "nextRunAt": -5,
+            "execution": {
+              "mode": "agent"
+            }
+          },
+          "project": {
+            "id": "proj_garden",
+            "name": "Garden"
+          }
+        },
+        {
+          "automation": {
+            "id": "never",
+            "name": "never",
+            "enabled": true,
+            "nextRunAt": null,
+            "execution": {
+              "mode": "agent"
+            }
+          },
+          "project": {
+            "id": "proj_garden",
+            "name": "Garden"
+          }
+        },
+        {
+          "automation": {
+            "id": "broken",
+            "name": "broken",
+            "problem": "invalid-stored-data"
+          },
+          "project": {
+            "id": "proj_garden",
+            "name": "Garden"
+          }
+        }
+      ],
+      "expected": {
+        "running": [],
+        "automations": [
+          {
+            "id": "soon",
+            "at": 30,
+            "threadId": null
+          },
+          {
+            "id": "late",
+            "at": 50,
+            "threadId": "late-thread"
+          }
+        ],
+        "snoozes": [],
+        "unread": 0
+      },
+      "coordinators": [],
+      "snoozes": []
+    },
+    {
+      "name": "says once that a family wakes, with its first",
+      "threads": [
+        {
+          "id": "head"
+        },
+        {
+          "id": "one",
+          "parentThreadId": "head"
+        },
+        {
+          "id": "two",
+          "parentThreadId": "head"
+        },
+        {
+          "id": "fork",
+          "parentThreadId": "head",
+          "originKind": "fork"
+        }
+      ],
+      "snoozes": [
+        {
+          "threadId": "head",
+          "snoozedUntil": 300,
+          "snoozedAt": -1
+        },
+        {
+          "threadId": "one",
+          "snoozedUntil": 120,
+          "snoozedAt": -1
+        },
+        {
+          "threadId": "two",
+          "snoozedUntil": 180,
+          "snoozedAt": -1
+        },
+        {
+          "threadId": "fork",
+          "snoozedUntil": 240,
+          "snoozedAt": -1
+        }
+      ],
+      "expected": {
+        "running": [],
+        "automations": [],
+        "snoozes": [
+          {
+            "threadId": "one",
+            "until": 120
+          },
+          {
+            "threadId": "fork",
+            "until": 240
+          }
+        ],
+        "unread": 0
+      },
+      "coordinators": [],
+      "automations": []
+    },
+    {
+      "name": "leaves out who wakes for another reason",
+      "threads": [
+        {
+          "id": "due"
+        },
+        {
+          "id": "later"
+        },
+        {
+          "id": "busy",
+          "statusChangedAt": -60,
+          "runtime": {
+            "displayStatus": "active"
+          }
+        },
+        {
+          "id": "child",
+          "parentThreadId": "busy"
+        },
+        {
+          "id": "under-due",
+          "parentThreadId": "due"
+        }
+      ],
+      "snoozes": [
+        {
+          "threadId": "due",
+          "snoozedUntil": 120,
+          "snoozedAt": -1
+        },
+        {
+          "threadId": "later",
+          "snoozedUntil": 120,
+          "snoozedAt": -1
+        },
+        {
+          "threadId": "busy",
+          "snoozedUntil": 120,
+          "snoozedAt": -1
+        },
+        {
+          "threadId": "child",
+          "snoozedUntil": 120,
+          "snoozedAt": -1
+        },
+        {
+          "threadId": "under-due",
+          "snoozedUntil": 118,
+          "snoozedAt": -1
+        }
+      ],
+      "automations": [
+        {
+          "automation": {
+            "id": "run",
+            "name": "run",
+            "enabled": true,
+            "nextRunAt": 123,
+            "execution": {
+              "mode": "agent",
+              "targetThreadId": "due"
+            }
+          },
+          "project": {
+            "id": "proj_garden",
+            "name": "Garden"
+          }
+        },
+        {
+          "automation": {
+            "id": "late run",
+            "name": "late run",
+            "enabled": true,
+            "nextRunAt": 540,
+            "execution": {
+              "mode": "agent",
+              "targetThreadId": "later"
+            }
+          },
+          "project": {
+            "id": "proj_garden",
+            "name": "Garden"
+          }
+        }
+      ],
+      "expected": {
+        "running": [
+          {
+            "threadId": "busy",
+            "since": -60,
+            "expectedEnd": 60
+          }
+        ],
+        "automations": [
+          {
+            "id": "run",
+            "at": 123,
+            "threadId": "due"
+          },
+          {
+            "id": "late run",
+            "at": 540,
+            "threadId": "later"
+          }
+        ],
+        "snoozes": [
+          {
+            "threadId": "later",
+            "until": 120
+          }
+        ],
+        "unread": 0
+      },
+      "coordinators": []
+    },
+    {
+      "name": "doesn't wait for one that is awake already",
+      "threads": [
+        {
+          "id": "over"
+        },
+        {
+          "id": "news",
+          "latestAttentionAt": -5,
+          "lastReadAt": -4
+        },
+        {
+          "id": "asks",
+          "hasPendingInteraction": true
+        },
+        {
+          "id": "sleeps"
+        }
+      ],
+      "snoozes": [
+        {
+          "threadId": "over",
+          "snoozedUntil": -2,
+          "snoozedAt": -1
+        },
+        {
+          "threadId": "news",
+          "snoozedUntil": 120,
+          "snoozedAt": -60
+        },
+        {
+          "threadId": "asks",
+          "snoozedUntil": 120,
+          "snoozedAt": -1
+        },
+        {
+          "threadId": "sleeps",
+          "snoozedUntil": 120,
+          "snoozedAt": -1
+        }
+      ],
+      "expected": {
+        "running": [],
+        "automations": [],
+        "snoozes": [
+          {
+            "threadId": "sleeps",
+            "until": 120
+          }
+        ],
+        "unread": 0
+      },
+      "coordinators": [],
+      "automations": []
+    },
+    {
+      "name": "counts what is unread by families, without coordinators, pinned and snoozed ones",
+      "coordinators": ["lead"],
+      "threads": [
+        {
+          "id": "lead",
+          "lastReadAt": null
+        },
+        {
+          "id": "worker",
+          "parentThreadId": "lead",
+          "lastReadAt": null
+        },
+        {
+          "id": "helper",
+          "parentThreadId": "worker",
+          "lastReadAt": null
+        },
+        {
+          "id": "root"
+        },
+        {
+          "id": "child",
+          "parentThreadId": "root",
+          "lastReadAt": null
+        },
+        {
+          "id": "pinned",
+          "lastReadAt": null,
+          "pinnedAt": -900,
+          "pinSortKey": "a"
+        },
+        {
+          "id": "below-pinned",
+          "parentThreadId": "pinned",
+          "lastReadAt": null
+        },
+        {
+          "id": "sleeps",
+          "lastReadAt": null
+        },
+        {
+          "id": "awake-child",
+          "parentThreadId": "sleeps",
+          "lastReadAt": null
+        },
+        {
+          "id": "working",
+          "statusChangedAt": -30,
+          "lastReadAt": null,
+          "runtime": {
+            "displayStatus": "active"
+          }
+        },
+        {
+          "id": "read"
+        }
+      ],
+      "snoozes": [
+        {
+          "threadId": "sleeps",
+          "snoozedUntil": 120,
+          "snoozedAt": -1
+        }
+      ],
+      "expected": {
+        "running": [
+          {
+            "threadId": "working",
+            "since": -30,
+            "expectedEnd": 30
+          }
+        ],
+        "automations": [],
+        "snoozes": [
+          {
+            "threadId": "sleeps",
+            "until": 120
+          }
+        ],
+        "unread": 4
+      },
+      "automations": []
+    }
+  ]
+}
