@@ -107,7 +107,7 @@ For an app's search screen: `listTopics` returns the topics that rise this week,
 
 ## The queue
 
-`listQueue` returns everything that waits for you, sorted on the server, so an app, a widget and a watch show the same thing. Its cache tag is `queue`.
+`listQueue` returns everything that waits for you, sorted on the server, so an app, a widget and a watch show the same thing. Its cache tags are `queue` and `covers`. The field `covers` has the hue and the thumbnail of each thread named in it; see [Covers](#covers).
 
 | Order | Kind                                     | What it is                                            | Actions                                                                                             |
 | ----- | ---------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -132,7 +132,7 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 ## Up next
 
-`listUpNext` returns what goes on and what comes, for a widget: the threads at work with when they began, when each is expected to be done and its colour (`running`, up to 8), the automations that start an agent next (up to 12) and the snoozes that end next (up to 12). `omitted` counts the others, `active` all threads at work and `unread` the pieces of work with news. With a `coordinatorId` it's only what belongs to that coordinator, by the rule of the queue. Times are ISO 8601 in UTC. `automations` is null if they couldn't be read, and a `hue` if the thread has no stored colour yet. `bb decisions up-next` prints it.
+`listUpNext` returns what goes on and what comes, for a widget: the threads at work with when they began, when each is expected to be done and its colour (`running`, up to 8), the automations that start an agent next (up to 12) and the snoozes that end next (up to 12). `omitted` counts the others, `active` all threads at work and `unread` the pieces of work with news. With a `coordinatorId` it's only what belongs to that coordinator, by the rule of the queue. Times are ISO 8601 in UTC. `automations` is null if they couldn't be read, and a `hue` if the colours couldn't be. It's the one that `covers` has. `bb decisions up-next` prints it.
 
 It says what DoubbleVision says in its empty Inbox. [test/up-next-cases.json](test/up-next-cases.json) has the cases that both are tested with, so change them together. The rules for who works, what comes and who wakes are all here. Two are the app's to repeat, as they change while a widget shows: `expectedEnd` moves on with the clock, and snoozes that end around the same time are one mark, by the days of the reader's time zone.
 

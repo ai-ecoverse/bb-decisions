@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import type { Cover } from "../lib/covers-contract.ts";
 import plugin from "../server.ts";
 import type { AutomationRow } from "../lib/automations.ts";
 import { UP_NEXT_LIMITS, upNextSchema, type UpNext } from "../lib/up-next-contract.ts";
@@ -282,13 +283,24 @@ describe("listUpNext", () => {
     }
   });
 
-  it("has the stored colour and gives none itself", async () => {
+  it("says the colours that covers have, whoever is asked first", async () => {
     const { harness, list } = await load(rows);
     try {
-      assert.ok((await list()).running.every(({ hue }) => hue === null));
+      const inUpNext = async () =>
+        Object.fromEntries((await list()).running.map(({ threadId, hue }) => [threadId, hue]));
+      const inCovers = async (threadIds: string[]) => {
+        const { covers } = (await harness.behavior.callRpc("listCovers", { threadIds })) as {
+          covers: Cover[];
+        };
+        return Object.fromEntries(covers.map(({ threadId, hue }) => [threadId, hue]));
+      };
+      const first = await inUpNext();
+      assert.ok(Object.values(first).every((hue) => typeof hue === "number"));
+      assert.deepEqual(await inCovers(Object.keys(first)), first);
       await harness.behavior.callRpc("setCover", { threadId: "worker", hue: 123 });
-      const hues = (await list()).running.map(({ threadId, hue }) => [threadId, hue]);
-      assert.deepEqual(Object.fromEntries(hues).worker, 123);
+      const next = await inUpNext();
+      assert.deepEqual(next, { ...first, worker: 123 });
+      assert.deepEqual(await inCovers(Object.keys(first)), next);
     } finally {
       await harness.lifecycle.dispose();
     }

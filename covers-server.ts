@@ -123,37 +123,65 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   };
   const isCoordinator = (thread: { id: string }) => coordinators?.has(thread.id) ?? false;
 
+  /** Never empty for want of having looked, as a colour given without them would stay wrong. */
+  const knownCoordinators = async (): Promise<ReadonlySet<string>> => {
+    if (coordinators === null) await listOpen();
+    return coordinators ?? new Set();
+  };
+
   /** The covers of all coordinators there are. */
   const coversOfCoordinators = (threads: readonly Thread[]) => {
     coordinators = new Set(threads.map((thread) => thread.id));
     return coversOf(threads);
   };
 
-  const nameHue = (thread: Named, project: Project | undefined): number => {
+  const nameHue = (
+    thread: Named,
+    project: Project | undefined,
+    leads: ReadonlySet<string>,
+  ): number => {
     const hue = hueOfName(nameOf(thread, project));
-    const isAlone = isCoordinator(thread) || project === undefined || project.kind === "personal";
+    const isAlone = leads.has(thread.id) || project === undefined || project.kind === "personal";
     return isAlone ? hue : hueWithin(hue, thread.id);
   };
 
   // ── Records ───────────────────────────────────────────────────────────────
   /**
    * A thread's record. The first look at it gives the thread its colour for good; from
-   * then on neither a picture, a new name nor pinning changes it.
+   * then on neither a picture, a new name nor pinning changes it. `leads` are the
+   * coordinators, from `knownCoordinators`.
    */
   const recordOf = (
     thread: Named,
     project: Project | undefined,
+    leads: ReadonlySet<string>,
     row: CoverRow = store.row(thread.id),
   ): CoverRow & { colour: Colour } => {
     if (row.colour !== null) return { ...row, colour: row.colour };
-    const colour = { hue: nameHue(thread, project), from: "name" } as const;
+    const colour = { hue: nameHue(thread, project, leads), from: "name" } as const;
     const coloured = { ...row, colour, settledAt: thread.archivedAt };
     store.write(coloured);
     return coloured;
   };
 
+  const hueOf = (row: CoverRow & { colour: Colour }) => row.handHue ?? row.colour.hue;
+
+  /** Each thread's colour alone. */
+  const huesOf = async (threads: readonly Thread[]): Promise<ReadonlyMap<string, number>> => {
+    const byProject = await projects([...new Set(threads.map((thread) => thread.projectId))]);
+    const leads = await knownCoordinators();
+    const rows = store.rows(threads.map((thread) => thread.id));
+    return new Map(
+      threads.map((thread) => {
+        const project = byProject.get(thread.projectId);
+        return [thread.id, hueOf(recordOf(thread, project, leads, rows.get(thread.id)))];
+      }),
+    );
+  };
+
   const coversOf = async (threads: readonly Thread[]): Promise<Map<string, Cover>> => {
     const byProject = await projects([...new Set(threads.map((thread) => thread.projectId))]);
+    const leads = await knownCoordinators();
     const rows = store.rows(threads.map((thread) => thread.id));
     const pictures = store.pictures([
       ...new Set(threads.flatMap((thread) => [thread.id, thread.projectId])),
@@ -161,7 +189,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     const totals = store.totals(threads.map((thread) => thread.id));
     return new Map(
       threads.map((thread) => {
-        const row = recordOf(thread, byProject.get(thread.projectId), rows.get(thread.id));
+        const row = recordOf(thread, byProject.get(thread.projectId), leads, rows.get(thread.id));
         const tiles = pickTiles(
           pictures.get(thread.id) ?? [],
           pictures.get(thread.projectId) ?? [],
@@ -170,7 +198,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
           thread.id,
           {
             threadId: thread.id,
-            hue: row.handHue ?? row.colour.hue,
+            hue: hueOf(row),
             hueFrom: row.handHue === null ? row.colour.from : "hand",
             // Until its own are looked at, a project's would only make place for them.
             pictures: row.readAt === null ? [] : tiles.map(toTile),
@@ -369,7 +397,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   /** Reads what's new in a thread. */
   const readThread = async (thread: Thread) => {
     const project = (await projects([thread.projectId])).get(thread.projectId);
-    const row = recordOf(thread, project);
+    const row = recordOf(thread, project, await knownCoordinators());
     const { readSeq, turns } = row;
     if (row.readAt === thread.latestAttentionAt) return;
     const found = [...(await readRequests(thread, row)), ...(await readAnswers(thread, row))];
@@ -425,7 +453,6 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
           isGone = false;
           try {
             const thread = await findThread(threadId);
-            if (coordinators === null) await listOpen();
             if (thread && thread.deletedAt === null) await readThread(thread);
           } catch (error) {
             if (deps.signal.aborted) return;
@@ -461,7 +488,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   bb.events.on("thread.created", async ({ thread }) => {
     try {
       const project = (await projects([thread.projectId])).get(thread.projectId);
-      recordOf(thread, project);
+      recordOf(thread, project, await knownCoordinators());
       changed(false);
     } catch (error) {
       // The next list gives it one.
@@ -563,7 +590,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     }
     await listOpen();
     const project = (await projects([thread.projectId])).get(thread.projectId);
-    recordOf(thread, project);
+    recordOf(thread, project, await knownCoordinators());
     if (input.picture !== undefined) {
       store.dropHand(thread.id);
       if (chosen && made?.state === "copied") await store.keep(thread.id, chosen, made.copy);
@@ -658,5 +685,14 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     }),
   };
 
-  return { handlers, commands, coversOfCoordinators, store };
+  /** Each thread's colour and thumbnail, for lists that name threads. */
+  const looksOf = async (threads: readonly Thread[]) =>
+    [...(await coversOf(threads)).values()].map(({ threadId, hue, pictures }) => ({
+      threadId,
+      hue,
+      // Its project's would be the same for all threads there.
+      picture: pictures.find(({ from }) => from !== "readme" && from !== "repo")?.hash ?? null,
+    }));
+
+  return { handlers, commands, coversOfCoordinators, looksOf, huesOf, store };
 }

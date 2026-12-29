@@ -80,6 +80,7 @@ export interface QueueDeps {
   isFailed(thread: Thread): boolean;
   titleOf(thread: Thread): string;
   coordinatorThreads(open: Thread[]): Promise<Thread[]>;
+  looksOf(threads: readonly Thread[]): Promise<Queue["covers"]>;
   repoCounts(coordinators: readonly Thread[]): Promise<RepoCounts[]>;
   parseQuestions(
     interaction: Interaction,
@@ -484,9 +485,22 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
     );
     const sum = (key: "prOpen" | "prDraft" | "prFailing" | "issuesOpen") =>
       counts.reduce((total, count) => total + count[key], 0);
+    const named = new Set(
+      [...entries, ...later].flatMap(({ threadId, coordinator }) =>
+        coordinator === null ? [threadId] : [threadId, coordinator.threadId],
+      ),
+    );
+    const covers = await deps
+      .looksOf(state.open.filter((thread) => named.has(thread.id)))
+      .catch((error: unknown) => {
+        // What waits is worth more than how it looks.
+        bb.log.warn(`queue: covers failed: ${String(error)}`);
+        return [];
+      });
     return {
       entries: entries.sort(compareEntries),
       later,
+      covers,
       held,
       coordinators: {
         total: state.coordinators.length,

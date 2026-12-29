@@ -22,7 +22,7 @@ export const upNextSchema = z.object({
        * works it out anew from `since`.
        */
       expectedEnd: time.nullable(),
-      /** Its cover's. Null while it has none. */
+      /** The same as its cover's. Null if the colours couldn't be read. */
       hue: z.number().int().min(0).max(359).nullable(),
     }),
   ),

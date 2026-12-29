@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
-import { DECISION_TAGS, type Queue } from "../lib/decisions-contract.ts";
+import { COVER_TAG } from "../lib/covers-contract.ts";
+import { hueOfName, hueWithin } from "../lib/covers.ts";
+import { DECISION_TAGS, decisionsContractEntries, type Queue } from "../lib/decisions-contract.ts";
 import { cardFromInput, DECISION_CARD_KEY } from "../lib/decisions.ts";
 import { ALREADY_ANSWERED, ALREADY_OUT } from "../lib/held-answers.ts";
 
@@ -232,6 +234,43 @@ const asked = async (app: App) => {
 };
 
 describe("the queue", () => {
+  it(
+    "gives a coordinator its own colour when it's asked before anything else",
+    withApp(async (app) => {
+      const garden = hueOfName("Garden");
+      app.add("chief");
+      app.add("worker", { parentThreadId: "chief" });
+      app.metadata.set("chief", { coordinatorOverride: "on" });
+      app.card("worker", { summary: "s", questions: [{ question: "Which hose?" }] }, app.now);
+      const { covers } = await app.queue();
+      const hues = Object.fromEntries(covers.map(({ threadId, hue }) => [threadId, hue]));
+      assert.notEqual(hueWithin(garden, "chief"), garden, "a worker's colour would be the same");
+      assert.deepEqual(hues, { chief: garden, worker: hueWithin(garden, "worker") });
+    }),
+  );
+
+  it("is told of new covers", () => {
+    assert.deepEqual(decisionsContractEntries.listQueue.tags(), [DECISION_TAGS.queue, COVER_TAG]);
+  });
+
+  it(
+    "says how each thread it names looks, and its coordinator",
+    withApp(async (app) => {
+      app.add("coord");
+      app.add("worker", { parentThreadId: "coord" });
+      app.add("quiet");
+      await app.harness.behavior.callRpc("setCoordinator", { threadId: "coord", value: "on" });
+      await app.harness.behavior.callRpc("setCover", { threadId: "worker", hue: 200 });
+      app.card("worker", { summary: "s", questions: [{ question: "Which hose?" }] }, app.now);
+      const { covers } = await app.queue();
+      assert.deepEqual(covers.map(({ threadId, picture }) => [threadId, picture]).sort(), [
+        ["coord", null],
+        ["worker", null],
+      ]);
+      assert.equal(covers.find(({ threadId }) => threadId === "worker")?.hue, 200);
+    }),
+  );
+
   it(
     "keeps a worker's question when its coordinator snoozes itself, not when the user snoozes both",
     withApp(async (app) => {

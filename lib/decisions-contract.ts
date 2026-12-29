@@ -1,7 +1,7 @@
 // RPC methods behind the homepage Decisions section and the sidebar's
 // coordinator rows. Spread into `gtdSidebarRpcContract`.
 import { z } from "zod";
-import { coverSchema, coversContractEntries } from "./covers-contract.ts";
+import { COVER_TAG, coverSchema, coversContractEntries } from "./covers-contract.ts";
 import { cardItemSchema, contextImageSchema, coordinatorMetricsSchema } from "./decisions.ts";
 import { rolledUpProjectSchema } from "./coordinator-projects.ts";
 import { topicsContractEntries } from "./topics-contract.ts";
@@ -168,6 +168,16 @@ export const queueSchema = z.object({
   entries: z.array(queueEntrySchema),
   /** Card items the user put off, next to come back first. */
   later: z.array(queueEntrySchema.extend({ until: z.number() })),
+  /** How the threads look that these name, their coordinators too. */
+  covers: z.array(
+    z.object({
+      threadId: z.string(),
+      /** The thread's colour as an OKLCH hue, 0 to 359. */
+      hue: z.number(),
+      /** The hash of its thumbnail; null while it has no picture of its own. */
+      picture: z.string().nullable(),
+    }),
+  ),
   held: z.array(
     z.object({
       answerId: z.string(),
@@ -337,7 +347,7 @@ export const decisionsContractEntries = {
       "Everything that waits for the user, in one order: what stands still, questions, approvals, plans, steps ready to start, and things only the user can do.",
     input: z.object({}).strict(),
     output: queueSchema,
-    tags: () => [DECISION_TAGS.queue],
+    tags: () => [DECISION_TAGS.queue, COVER_TAG],
   },
   answerQueue: {
     experimental_description:

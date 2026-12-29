@@ -16,8 +16,8 @@ export interface UpNextDeps {
   automations(): Promise<readonly AutomationRow[]>;
   coordinatorThreads(open: Thread[]): Promise<Thread[]>;
   projects(needed: readonly string[]): Promise<ReadonlyMap<string, { name: string; kind: string }>>;
-  /** The colour a thread has, as stored; null while it has none. */
-  hueOf(threadId: string): number | null;
+  /** The colours of these threads, the same as their covers'. */
+  huesOf(threads: readonly Thread[]): Promise<ReadonlyMap<string, number>>;
 }
 
 export function registerUpNext(bb: BbPluginApi, deps: UpNextDeps) {
@@ -35,9 +35,13 @@ export function registerUpNext(bb: BbPluginApi, deps: UpNextDeps) {
     ]);
     const open = listed.filter((thread) => thread.archivedAt === null && thread.deletedAt === null);
     const threads = open.filter((thread) => thread.visibility === "visible");
-    const [coordinators, projects] = await Promise.all([
+    const [coordinators, projects, hues] = await Promise.all([
       deps.coordinatorThreads(open),
       deps.projects([...new Set(threads.map((thread) => thread.projectId))]),
+      deps.huesOf(threads).catch((error: unknown) => {
+        bb.log.warn(`up next: colours could not be read: ${String(error)}`);
+        return null;
+      }),
     ]);
     const { ofThread, ofProject } = coordinatorFinder(open, coordinators, projects);
     return upNext({
@@ -46,7 +50,7 @@ export function registerUpNext(bb: BbPluginApi, deps: UpNextDeps) {
       snoozeRow: deps.snoozeRow,
       coordinators: new Set(coordinators.map((thread) => thread.id)),
       projectName: (id) => projects.get(id)?.name,
-      hueOf: deps.hueOf,
+      hueOf: (threadId) => hues?.get(threadId) ?? null,
       now: Date.now(),
       ...(coordinatorId !== undefined && {
         isWanted: (thread: Thread) => ofThread(thread)?.id === coordinatorId,

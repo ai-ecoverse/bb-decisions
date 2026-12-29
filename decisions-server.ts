@@ -1670,6 +1670,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     isFailed,
     titleOf,
     coordinatorThreads,
+    looksOf: covers.looksOf,
     repoCounts: listedProjectCounts,
     parseQuestions,
     sendToThread,
@@ -1686,10 +1687,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     automations,
     coordinatorThreads,
     projects,
-    hueOf: (threadId) => {
-      const { handHue, colour } = covers.store.row(threadId);
-      return handHue ?? colour?.hue ?? null;
-    },
+    huesOf: covers.huesOf,
   });
 
   const setup = registerCoordinatorSetup(bb, {
