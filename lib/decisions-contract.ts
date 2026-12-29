@@ -167,6 +167,16 @@ export const queueSchema = z.object({
   entries: z.array(queueEntrySchema),
   /** Card items the user put off, next to come back first. */
   later: z.array(queueEntrySchema.extend({ until: z.number() })),
+  /** How the threads look that these name, their coordinators too. */
+  covers: z.array(
+    z.object({
+      threadId: z.string(),
+      /** The thread's colour as an OKLCH hue, 0 to 359. */
+      hue: z.number(),
+      /** The hash of its thumbnail; null while it has no picture of its own. */
+      picture: z.string().nullable(),
+    }),
+  ),
   held: z.array(
     z.object({
       answerId: z.string(),

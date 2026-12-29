@@ -106,7 +106,7 @@ For an app's search screen: `listTopics` returns the topics that rise this week,
 
 ## The queue
 
-`listQueue` returns everything that waits for you, sorted on the server, so an app, a widget and a watch show the same thing. Its cache tag is `queue`.
+`listQueue` returns everything that waits for you, sorted on the server, so an app, a widget and a watch show the same thing. Its cache tag is `queue`. `covers` has the hue and the thumbnail of each thread named in it; see [Covers](#covers).
 
 | Order | Kind                                     | What it is                                            | Actions                                                                                             |
 | ----- | ---------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |

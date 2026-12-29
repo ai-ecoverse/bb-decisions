@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `listQueue` has the colour and the thumbnail of each thread that waits, and of its
+  coordinator, so that widgets and a watch show a thread as the app does.
 - `listQueue` also counts the open pull requests whose checks passed (`pulls.passing`) and
   those merged in the last 24 hours (`mergedLastDay`), and so do coordinators' metrics
   (`prPassing`, `prMergedLastDay`). They come from what GitHub is asked anyway, once an

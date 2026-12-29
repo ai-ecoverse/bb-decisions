@@ -1666,6 +1666,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     isFailed,
     titleOf,
     coordinatorThreads,
+    looksOf: covers.looksOf,
     repoCounts: listedProjectCounts,
     parseQuestions,
     sendToThread,

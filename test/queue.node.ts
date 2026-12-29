@@ -233,6 +233,24 @@ const asked = async (app: App) => {
 
 describe("the queue", () => {
   it(
+    "says how each thread it names looks, and its coordinator",
+    withApp(async (app) => {
+      app.add("coord");
+      app.add("worker", { parentThreadId: "coord" });
+      app.add("quiet");
+      await app.harness.behavior.callRpc("setCoordinator", { threadId: "coord", value: "on" });
+      await app.harness.behavior.callRpc("setCover", { threadId: "worker", hue: 200 });
+      app.card("worker", { summary: "s", questions: [{ question: "Which hose?" }] }, app.now);
+      const { covers } = await app.queue();
+      assert.deepEqual(covers.map(({ threadId, picture }) => [threadId, picture]).sort(), [
+        ["coord", null],
+        ["worker", null],
+      ]);
+      assert.equal(covers.find(({ threadId }) => threadId === "worker")?.hue, 200);
+    }),
+  );
+
+  it(
     "keeps a worker's question when its coordinator snoozes itself, not when the user snoozes both",
     withApp(async (app) => {
       app.add("coord");
