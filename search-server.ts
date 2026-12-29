@@ -1,13 +1,17 @@
 import { cliCommand, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { listOpenThreads } from "./lib/coordinator-threads.ts";
 import {
+  listIssuesInputSchema,
   searchWorkInputSchema,
+  type ListIssuesInput,
+  type ProjectIssues,
   type SearchWorkInput,
   type WorkItem,
 } from "./lib/decisions-contract.ts";
 import { githubRepoFromRemote } from "./lib/decisions.ts";
 import type { GhRunner } from "./lib/gh-cli.ts";
 import { parsePrRefFromTitle } from "./lib/github-repo.ts";
+import { createIssueReader } from "./lib/project-issues.ts";
 import { createWorkSearch, type FoundItem, type RankedRepos } from "./lib/work-search.ts";
 
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
@@ -165,6 +169,19 @@ export function registerSearch(bb: BbPluginApi, deps: SearchDeps) {
   });
   const searchWork = (input: SearchWorkInput) => search(input);
 
+  const readIssues = createIssueReader({ gh: deps.gh });
+  const listIssues = async ({ projectId, limit }: ListIssuesInput): Promise<ProjectIssues> => {
+    const own = githubRepoFromRemote((await deps.projects()).get(projectId)?.remote);
+    if (own === null) return { repo: null, isUpstream: false, results: [], failure: null };
+    const { items, ...answer } = await readIssues(own);
+    const shown = items.slice(0, limit);
+    const threads = await threadIds(shown);
+    const results = shown.map((item) =>
+      Object.assign({}, item, { threadId: threads.get(item.url) ?? null }),
+    );
+    return { ...answer, results };
+  };
+
   const describe = (item: WorkItem) => {
     const checks = item.checks === null ? "" : `, checks ${item.checks}`;
     const thread = item.threadId === null ? "" : ` · ${item.threadId}`;
@@ -211,7 +228,27 @@ export function registerSearch(bb: BbPluginApi, deps: SearchDeps) {
         return { exitCode: 0, stdout: `${lines.join("\n")}\n` };
       },
     }),
+    issues: cliCommand({
+      summary: "List the open issues of a project's repository, the latest news first.",
+      positionals: [{ name: "project", description: "The project's id.", required: true }],
+      options: {
+        limit: { type: "integer", min: 1, max: 30, default: 20, description: "How many to list." },
+        json: { type: "boolean", description: "Print the whole answer as JSON." },
+      },
+      async run({ positionals, options }) {
+        const answer = await listIssues(
+          listIssuesInputSchema.parse({ projectId: positionals.project, limit: options.limit }),
+        );
+        if (options.json) return { exitCode: 0, stdout: `${JSON.stringify(answer, null, 2)}\n` };
+        if (answer.failure !== null) {
+          throw new PluginCliError(answer.failure, { code: "issues_failed" });
+        }
+        const lines =
+          answer.results.length === 0 ? ["No open issues."] : answer.results.map(describe);
+        return { exitCode: 0, stdout: `${lines.join("\n")}\n` };
+      },
+    }),
   };
 
-  return { commands, handlers: { searchWork } };
+  return { commands, handlers: { searchWork, listIssues } };
 }

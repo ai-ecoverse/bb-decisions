@@ -58,6 +58,7 @@ bb decisions undo <answer>                        # while the answer is still he
 bb decisions cover [<thread>] [--json]            # a thread's colour and pictures
 bb decisions cover <thread> --picture <file|hash|auto> --hue <0-359|auto>
 bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title or number
+bb decisions issues <project id> [--limit 20] [--json]   # its open issues, the latest news first
 bb decisions topics [--limit 8] [--refresh] [--json]  # what you work on more than before
 bb decisions suggest "<letters>" [--limit 6] [--json] # completes a search of your threads
 bb decisions words [--json]                           # what a keyboard shouldn't correct
@@ -78,6 +79,8 @@ An app does the same with `coordinatorSetup` and `startCoordinator`. The check i
 The brief and the reminder are in [instructions](instructions), and two settings replace them with your own.
 
 ## Finding PRs and issues
+
+`listIssues` has the open issues of one project's repository, those with the latest news first, for DoubbleVision's page for a new thread. A fork with issues turned off has those of the repository it was forked from, and `isUpstream` says so. GitHub is asked once a minute at most for each repository.
 
 `searchWork` finds pull requests and issues by the words in their title, or by number, in the GitHub repositories of your bb projects and nowhere else. Each comes with its state, its checks and the thread that works on it, whether an open pull request waits in the merge queue, and whether a closed issue was completed or not planned. The repositories of projects with open threads are searched first, up to 50 of them, and the others at the same time in searches of their own. The answer waits 2 seconds for the others, and 6 at most for the first ones. A number is only looked for in the first ones and in what the plugin knows already. If a part is missing, `failure` says so next to the results; ask again and the late ones are there. An answer is kept for a minute, and GitHub gets at most 60 searches a minute. Queries are never logged.
 
