@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `listProjectStates` tells an app when each project was last used, also if all its threads
+  are archived by now, and whether its repository is archived on GitHub. That comes with
+  the daily question for the projects' pictures, without a call more.
 - `listWords` gives an app the words that several of your threads use, such as "cdp", so
   that its keyboard doesn't correct them. They are found once an hour along with the
   topics. `bb decisions words` prints them.

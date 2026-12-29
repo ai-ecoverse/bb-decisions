@@ -9,7 +9,7 @@ import jpeg from "jpeg-js";
 import { PNG } from "pngjs";
 import { readmePicture } from "../lib/cover-host.ts";
 import { copyPicture } from "../lib/cover-image.ts";
-import type { PictureCopy, ProjectPicture } from "../lib/covers-contract.ts";
+import type { PictureCopy, ProjectPicture, ProjectState } from "../lib/covers-contract.ts";
 import { pictureQuestion, readPictureAnswer } from "../lib/project-pictures.ts";
 import plugin from "../server.ts";
 
@@ -34,7 +34,7 @@ const folder = __dirname;
 const query = process.argv.find((word) => word.startsWith("query="));
 if (query === undefined) process.exit(0);
 appendFileSync(folder + "/asked", JSON.stringify(query) + "\\n");
-const { repos, owners, isDown } = JSON.parse(readFileSync(folder + "/github.json", "utf8"));
+const { repos, archived, owners, isDown } = JSON.parse(readFileSync(folder + "/github.json", "utf8"));
 if (isDown) {
   console.error("gh: API rate limit exceeded (HTTP 403)");
   process.exit(1);
@@ -44,6 +44,7 @@ const icon = (login) => "https://icons.example/" + login;
 for (const [, alias, owner, name] of query.matchAll(/(r\\d+): repository\\(owner: "([^"]+)", name: "([^"]+)"/g)) {
   const social = repos[(owner + "/" + name).toLowerCase()];
   data[alias] = social === undefined ? null : {
+    isArchived: archived.includes((owner + "/" + name).toLowerCase()),
     usesCustomOpenGraphImage: social !== "",
     openGraphImageUrl: social || "https://made-up.example/" + name,
     owner: { avatarUrl: icon(owner.toLowerCase()) },
@@ -66,12 +67,17 @@ interface Garden {
   hostId?: string;
 }
 
-async function load(gardens: Garden[]) {
+type ArchiveQuery = { archived?: boolean; offset?: number; limit?: number };
+/** A thread that is archived. */
+type Weed = { projectId: string; latestAttentionAt: number; visibility: string };
+
+async function load(gardens: Garden[], weeds: Weed[] = []) {
   const folder = await mkdtemp(join(tmpdir(), "fake-gh-"));
   await writeFile(join(folder, "package.json"), "{}");
   await writeFile(join(folder, "gh"), GH, { mode: 0o755 });
   const github = {
     repos: {} as Record<string, string>,
+    archived: [] as string[],
     owners: ["acorn"],
     isDown: false,
   };
@@ -117,7 +123,10 @@ async function load(gardens: Garden[]) {
             sources: [{ hostId, path: `/${id}`, isDefault: true }],
           })) as never,
       },
-      threads: { list: async () => [] as never },
+      threads: {
+        list: async ({ archived, offset = 0, limit = 500 }: ArchiveQuery) =>
+          (archived ? weeds.slice(offset, offset + limit) : []) as never,
+      },
     },
   } as never);
   dispose = async () => {
@@ -287,12 +296,67 @@ describe("a picture that is slow", () => {
   });
 });
 
+describe("projects' states", () => {
+  const states = async (harness: Awaited<ReturnType<typeof load>>["harness"]) => {
+    const { projects } = (await harness.callRpc("listProjectStates", {})) as {
+      projects: ProjectState[];
+    };
+    return projects.map((state) => [state.projectId, state.archivedThreadUsedAt, state.isArchived]);
+  };
+  const weed = (projectId: string, latestAttentionAt: number, visibility = "visible") => ({
+    projectId,
+    latestAttentionAt,
+    visibility,
+  });
+
+  it("says when archived threads were last used, not when they were archived", async () => {
+    // As bb has them: the one archived last comes first, whenever it was used.
+    const weeds = [
+      weed("proj_roses", 10),
+      weed("proj_roses", 90, "hidden"),
+      ...Array.from({ length: 600 }, () => weed("proj_other", 5)),
+      weed("proj_roses", 70),
+    ];
+    const { harness } = await load([{ id: "proj_roses" }, { id: "proj_shed" }], weeds);
+    assert.deepEqual(await states(harness), [
+      ["proj_roses", 70, false],
+      ["proj_shed", null, false],
+    ]);
+    await harness.behavior.emitThreadEvent("thread.archived", {
+      thread: weed("proj_shed", 80),
+    } as never);
+    assert.deepEqual((await states(harness))[1], ["proj_shed", 80, false]);
+  });
+
+  it("says which repositories are archived, and keeps that while GitHub is away", async () => {
+    const { github, harness, read, later } = await load([
+      { id: "proj_roses", remote: "Acorn/Roses" },
+      { id: "proj_peas", remote: "acorn/peas" },
+    ]);
+    github.repos = { "acorn/roses": "", "acorn/peas": "" };
+    github.archived = ["acorn/roses"];
+    const archived = async () => (await states(harness)).map(([, , isArchived]) => isArchived);
+    assert.deepEqual(await archived(), [false, false]);
+    await read();
+    assert.deepEqual(await archived(), [true, false]);
+    later(DAY_MS);
+    github.isDown = true;
+    await read();
+    assert.deepEqual(await archived(), [true, false]);
+    github.isDown = false;
+    github.archived = [];
+    await read();
+    assert.deepEqual(await archived(), [false, false]);
+  });
+});
+
 describe("GitHub's answer", () => {
   it("leaves open what failed for another reason than being out of sight", () => {
     const repos = ["acorn/roses", "acorn/peas", "Acorn/Beans"];
     const question = pictureQuestion(repos, ["acorn"]);
     assert.equal(question.match(/repository\(/gu)!.length, 3);
     const beans = {
+      isArchived: true,
       usesCustomOpenGraphImage: true,
       openGraphImageUrl: SOCIAL,
       owner: { avatarUrl: ICON },
@@ -315,6 +379,7 @@ describe("GitHub's answer", () => {
         ["acorn/beans", SOCIAL],
       ],
     );
+    assert.deepEqual([...answer.archived], ["acorn/beans"]);
     // An owner that was renamed is known by its repository.
     assert.deepEqual([...answer.owners], [["acorn", ICON]]);
     assert.equal(readPictureAnswer({ message: "Bad credentials" }, repos, []), null);
