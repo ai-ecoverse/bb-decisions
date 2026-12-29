@@ -148,6 +148,10 @@ A cover is what an app draws a thread's header with: a colour, up to six small p
 
 **Reading them.** Files are read on the thread's machine, one at a time. PNG and JPEG need nothing else. For WebP, GIF, HEIC, AVIF and SVG the plugin uses `ffmpeg`, `rsvg-convert` or macOS's `sips` if they are there, for at most 10 seconds each, and leaves the picture out if not. The same goes for interlaced PNGs. A copy that fails, as on a busy machine, is tried again at once and then each hour, ten times in all. An SVG becomes pixels without loading anything it refers to. A picture on the web is only fetched when the project's readme shows it: over `https`, from public addresses, with at most 3 redirects, 10 MB and 10 seconds.
 
+## States of projects
+
+`listProjectStates` tells an app what bb's list of open threads doesn't. `archivedThreadUsedAt` is when something last happened in one of the project's archived threads, or null without any; when it was archived doesn't count. `isArchived` says whether the project's repository is archived on GitHub. It is read once a day, in the same question as the pictures.
+
 ## Pictures of projects
 
 `listProjectPictures` gives an app's lists a small picture for each project (cache tag `project-pictures`): its `hash`, its size, and whether it is a `picture` or an `icon`. It comes from the same place as a cover's, `picturePath` plus the hash. A project without any is left out.

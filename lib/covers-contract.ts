@@ -51,6 +51,15 @@ export const projectPictureSchema = z.object({
 });
 export type ProjectPicture = z.output<typeof projectPictureSchema>;
 
+export const projectStateSchema = z.object({
+  projectId: z.string(),
+  /** When something last happened in one of its archived threads; null without any. */
+  archivedThreadUsedAt: z.number().nullable(),
+  /** Whether its repository is archived on GitHub; false while that isn't known. */
+  isArchived: z.boolean(),
+});
+export type ProjectState = z.output<typeof projectStateSchema>;
+
 const threadId = z.string().trim().min(1);
 
 export const coversContractEntries = {
@@ -67,6 +76,12 @@ export const coversContractEntries = {
     input: z.object({}).strict(),
     output: z.object({ picturePath: z.string(), projects: z.array(projectPictureSchema) }),
     tags: () => [PROJECT_PICTURES_TAG],
+  },
+  listProjectStates: {
+    experimental_description:
+      "For each project, when its archived threads were last used, and whether its GitHub repository is archived.",
+    input: z.object({}).strict(),
+    output: z.object({ projects: z.array(projectStateSchema) }),
   },
   setCover: {
     experimental_description:

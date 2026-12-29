@@ -16,7 +16,7 @@ export function pictureQuestion(repos: readonly string[], owners: readonly strin
 ${repos
   .map((repo, index) => {
     const [owner, name] = repo.split("/");
-    return `r${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { usesCustomOpenGraphImage openGraphImageUrl owner { ${icon} } }`;
+    return `r${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { isArchived usesCustomOpenGraphImage openGraphImageUrl owner { ${icon} } }`;
   })
   .join("\n")}
 ${owners.map((owner, index) => `o${index}: repositoryOwner(login: ${JSON.stringify(owner)}) { ${icon} }`).join("\n")}
@@ -36,6 +36,7 @@ const answerSchema = z.object({
 });
 const ownerSchema = z.object({ avatarUrl: z.string() });
 const repositorySchema = z.object({
+  isArchived: z.boolean(),
   usesCustomOpenGraphImage: z.boolean(),
   openGraphImageUrl: z.string(),
   owner: ownerSchema,
@@ -46,6 +47,8 @@ const REFUSALS = new Set(["NOT_FOUND", "FORBIDDEN"]);
 export interface PictureAnswer {
   /** By `repoKey`: the picture its owner chose, or null. What GitHub left open is missing. */
   repos: Map<string, string | null>;
+  /** By `repoKey`: those that are archived. */
+  archived: Set<string>;
   /** By login: the icon's address, or null. */
   owners: Map<string, string | null>;
 }
@@ -67,12 +70,13 @@ export function readPictureAnswer(
   const isOpen = (alias: string) =>
     answer.data[alias] === undefined || (failed.has(alias) && !refused.has(alias));
 
-  const found: PictureAnswer = { repos: new Map(), owners: new Map() };
+  const found: PictureAnswer = { repos: new Map(), archived: new Set(), owners: new Map() };
   const icons = new Map<string, string>();
   for (const [index, repo] of repos.entries()) {
     if (isOpen(`r${index}`)) continue;
     const read = repositorySchema.safeParse(answer.data[`r${index}`]).data;
     found.repos.set(repoKey(repo), read?.usesCustomOpenGraphImage ? read.openGraphImageUrl : null);
+    if (read?.isArchived) found.archived.add(repoKey(repo));
     if (read !== undefined) icons.set(ownerOf(repo), read.owner.avatarUrl);
   }
   for (const [index, owner] of owners.entries()) {

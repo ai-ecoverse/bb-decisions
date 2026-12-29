@@ -48,6 +48,8 @@ const MOST_ROUNDS = 10;
 const TILE = "tile:";
 const ICON = "icon:";
 const REPO = "repo:";
+/** Its key is "yes" if the repository is archived. */
+const ARCHIVED = "archived:";
 const OWNER = "owner:";
 
 const repoOf = (project: Project) => githubRepoFromRemote(project.gitRemoteUrl);
@@ -83,7 +85,9 @@ export function registerProjectPictures(bb: BbPluginApi, deps: ProjectPictureDep
         return repo === null ? [] : [[repoKey(repo), repo] as const];
       }),
     );
-    const repos = [...all].filter(([key]) => isDue(REPO + key)).map(([, repo]) => repo);
+    const repos = [...all]
+      .filter(([key]) => isDue(REPO + key) || store.projectRead(ARCHIVED + key) === null)
+      .map(([, repo]) => repo);
     const owners = new Set([...all.values()].map(ownerOf).filter((owner) => isDue(OWNER + owner)));
     if (repos.length === 0 && owners.size === 0) return;
     const runner = await deps.gh();
@@ -101,7 +105,10 @@ export function registerProjectPictures(bb: BbPluginApi, deps: ProjectPictureDep
         return;
       }
       const now = Date.now();
-      for (const [key, url] of answer.repos) store.writeProject(REPO + key, url, now);
+      for (const [key, url] of answer.repos) {
+        store.writeProject(REPO + key, url, now);
+        store.writeProject(ARCHIVED + key, answer.archived.has(key) ? "yes" : null, now);
+      }
       for (const [owner, url] of answer.owners) store.writeProject(OWNER + owner, url, now);
     }
   };
@@ -235,6 +242,7 @@ export function registerProjectPictures(bb: BbPluginApi, deps: ProjectPictureDep
     store.keepOwners(TILE, new Set(byName.keys()));
     store.keepOwners(ICON, new Set(icons.keys()));
     store.keepOwners(REPO, new Set(repos.map((repo) => REPO + repoKey(repo))));
+    store.keepOwners(ARCHIVED, new Set(repos.map((repo) => ARCHIVED + repoKey(repo))));
     store.keepOwners(OWNER, new Set(repos.map((repo) => OWNER + ownerOf(repo))));
   };
 
@@ -282,5 +290,14 @@ export function registerProjectPictures(bb: BbPluginApi, deps: ProjectPictureDep
     },
   };
 
-  return { handlers };
+  /** Whether each project's repository was archived when GitHub was last asked. */
+  const archived = async (): Promise<Map<string, boolean>> =>
+    new Map(
+      (await listProjects()).map((project) => {
+        const repo = repoOf(project);
+        return [project.id, repo !== null && known(ARCHIVED + repoKey(repo)) === "yes"];
+      }),
+    );
+
+  return { handlers, archived };
 }
