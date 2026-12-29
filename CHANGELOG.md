@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A thread has its colour from its creation, and only you change it. Before, it came from
+  the name at first, then from a picture, and a pinned coordinator had another one for as
+  long as it was pinned. Threads that exist keep the colour they show now.
 - `listIssues` and `bb decisions issues` list the open issues of a project's repository, the
   latest news first. A fork without issues of its own has those of its parent.
 - `listProjectStates` tells an app when each project was last used, also if all its threads

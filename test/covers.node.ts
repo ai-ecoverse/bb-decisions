@@ -5,9 +5,12 @@ import { afterEach, describe, it } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import jpeg from "jpeg-js";
 import plugin from "../server.ts";
-import { createCoverStore, newestCoversMigrations } from "../lib/cover-store.ts";
+import {
+  createCoverStore,
+  lastingColourMigrations,
+  newestCoversMigrations,
+} from "../lib/cover-store.ts";
 import type { Cover, PictureCopy } from "../lib/covers-contract.ts";
-import { hueDistance } from "../lib/oklch.ts";
 
 const HOST = "host_shed";
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -213,7 +216,7 @@ describe("covers", () => {
     user("thr_a", 1, "rose.png");
     shown("thr_a", "/tmp/plan.png", "/tmp/gone.png");
     const cover = (await settle("thr_a")).get("thr_a")!;
-    assert.deepEqual([cover.hue, cover.hueFrom, cover.total], [40, "picture", 3]);
+    assert.deepEqual([cover.hue, cover.hueFrom, cover.total], [51, "name", 3]);
     assert.deepEqual(
       cover.pictures.map(({ from }) => from),
       ["user", "shown"],
@@ -313,8 +316,7 @@ describe("covers", () => {
     state.readme = copyOf(120);
     add("thr_a");
     const cover = (await settle("thr_a")).get("thr_a")!;
-    assert.deepEqual([cover.hueFrom, cover.pictures[0]!.from], ["project", "readme"]);
-    assert.ok(hueDistance(cover.hue, 120) <= 30);
+    assert.deepEqual([cover.hueFrom, cover.pictures[0]!.from], ["name", "readme"]);
   });
 
   it("waits for a machine that is away instead of giving up on its pictures", async () => {
@@ -346,7 +348,7 @@ describe("covers", () => {
     assert.deepEqual([missed.pictures.length, missed.total, missed.hueFrom], [0, null, "name"]);
     await harness.runSchedule("covers");
     const found = (await covers()).get("thr_b")!;
-    assert.deepEqual([found.pictures[0]!.from, found.hue, found.total], ["user", 40, 1]);
+    assert.deepEqual([found.pictures[0]!.from, found.hue, found.total], ["user", missed.hue, 1]);
     assert.deepEqual(found.turns!.counts, [1]);
   });
 
@@ -367,7 +369,7 @@ describe("covers", () => {
     add("thr_a");
     files.set("rose.png", copyOf(40)).set("/tmp/pick.png", copyOf(200));
     user("thr_a", 1, "rose.png");
-    await settle("thr_a");
+    const { hue } = (await settle("thr_a")).get("thr_a")!;
     const set = async (input: object) =>
       (await harness.callRpc("setCover", { threadId: "thr_a", ...input })) as {
         ok: boolean;
@@ -375,51 +377,65 @@ describe("covers", () => {
         cover?: Cover;
       };
     const picked = (await set({ picture: "/tmp/pick.png" })).cover!;
-    assert.deepEqual([picked.pictures[0]!.from, picked.hue, picked.total], ["hand", 200, 1]);
+    assert.deepEqual([picked.pictures[0]!.from, picked.hue, picked.total], ["hand", hue, 1]);
     const coloured = (await set({ hue: 10 })).cover!;
     assert.deepEqual([coloured.hue, coloured.hueFrom], [10, "hand"]);
     const other = (await set({ picture: picked.pictures[1]!.hash, hue: null })).cover!;
-    assert.deepEqual([other.pictures[0]!.hash, other.hue], [picked.pictures[1]!.hash, 40]);
+    assert.deepEqual([other.pictures[0]!.hash, other.hue], [picked.pictures[1]!.hash, hue]);
     const back = (await set({ picture: null })).cover!;
-    assert.deepEqual([back.pictures[0]!.from, back.hueFrom], ["user", "picture"]);
+    assert.deepEqual([back.pictures[0]!.from, back.hueFrom], ["user", "name"]);
     const missing = await set({ picture: "/tmp/none.png" });
     assert.deepEqual([missing.ok, typeof missing.reason], [false, "string"]);
   });
 
-  it("gives pinned coordinators colours of their own, as long as they are pinned", async () => {
-    const { add, metadata, threads, settle, covers, harness } = await load();
-    for (const [index, id] of ["thr_a", "thr_b", "thr_c"].entries()) {
-      add(id, { pinnedAt: id === "thr_c" ? null : index + 1 });
-      metadata.set(id, { coordinatorOverride: "on" });
-    }
-    const first = await settle("thr_a", "thr_b", "thr_c");
-    const [a, b, c] = ["thr_a", "thr_b", "thr_c"].map((id) => first.get(id)!);
-    assert.deepEqual([a!.hueFrom, b!.hueFrom, c!.hueFrom], ["pinned", "pinned", "name"]);
-    assert.equal(a!.hue, 21);
-    assert.equal(hueDistance(a!.hue, b!.hue), 30);
-    assert.equal(c!.hue, 21);
-    Object.assign(threads.get("thr_a")!, { pinnedAt: null });
-    Object.assign(threads.get("thr_c")!, { pinnedAt: 9 });
-    const later = await covers();
-    assert.equal(later.get("thr_b")!.hue, b!.hue);
-    assert.equal(later.get("thr_a")!.hueFrom, "name");
-    assert.equal(later.get("thr_c")!.hueFrom, "pinned");
+  it("gives a new thread its colour at once, and only the user changes it", async () => {
+    const { add, files, user, metadata, threads, state, settle, covers, harness } = await load();
+    add("thr_a", { projectId: "proj_own", title: null, titleFallback: "Kitchen" });
+    const thread = threads.get("thr_a")!;
+    await harness.emitThreadEvent("thread.created", { thread });
+    Object.assign(thread, { title: "Paint the kitchen", projectId: "proj_garden", pinnedAt: 5 });
+    metadata.set("thr_a", { coordinatorOverride: "on" });
+    state.readme = copyOf(120);
+    files.set("rose.png", copyOf(40));
+    user("thr_a", 1, "rose.png");
+    const cover = (await settle("thr_a")).get("thr_a")!;
+    assert.deepEqual([cover.hue, cover.hueFrom, cover.pictures.length], [249, "name", 2]);
     const { coordinators } = (await harness.callRpc("listCoordinators", {})) as {
-      coordinators: Array<{ threadId: string; cover?: Cover }>;
+      coordinators: Array<{ cover?: Cover }>;
     };
-    for (const { threadId, cover } of coordinators) {
-      assert.deepEqual(cover, later.get(threadId), threadId);
-    }
-    assert.equal(coordinators.length, 3);
-    // One just marked has its colour in the same answer.
-    add("thr_d", { pinnedAt: 12 });
-    await settle("thr_d");
-    metadata.set("thr_d", { coordinatorOverride: "on" });
-    const marked = (await harness.callRpc("listCoordinators", {})) as {
-      coordinators: Array<{ threadId: string; cover?: Cover }>;
-    };
-    const last = marked.coordinators.find(({ threadId }) => threadId === "thr_d");
-    assert.equal(last?.cover?.hueFrom, "pinned");
+    assert.deepEqual(coordinators[0]!.cover, cover);
+    await harness.callRpc("setCover", { threadId: "thr_a", hue: 10 });
+    assert.equal((await covers()).get("thr_a")!.hue, 10);
+  });
+
+  it("keeps the colour that threads from before show", async () => {
+    const { add, bb, covers, settle, files, user, threads } = await load();
+    const db = bb.storage.database();
+    const insert = db.prepare(
+      `INSERT INTO covers (thread_id, read_at, source, hue, hue_from, pinned_hue)
+       VALUES (?, 1, NULL, ?, ?, ?)`,
+    );
+    for (const id of ["thr_read", "thr_pinned", "thr_unread"]) add(id);
+    insert.run("thr_read", 77, "picture", null);
+    insert.run("thr_pinned", 21, "name", 51);
+    for (const statement of lastingColourMigrations) db.exec(statement);
+    const shown = async () =>
+      Object.fromEntries(
+        [...(await covers())].map(([id, { hue, hueFrom }]) => [id, [hue, hueFrom]]),
+      );
+    const before = await shown();
+    assert.deepEqual(
+      [before.thr_read, before.thr_pinned],
+      [
+        [77, "picture"],
+        [51, "pinned"],
+      ],
+    );
+    files.set("rose.png", copyOf(140));
+    for (const id of Object.keys(before)) user(id, 1, "rose.png");
+    await settle(...Object.keys(before));
+    for (const thread of threads.values()) Object.assign(thread, { projectId: "proj_own" });
+    assert.deepEqual(await shown(), before);
   });
 
   it("stays small with 200 threads of six pictures", async () => {
@@ -484,7 +500,10 @@ describe("covers", () => {
     store.markSettled("thr_a", 1_000);
     store.markSettled("thr_b", Date.now());
     await store.tidy(Date.now());
-    assert.deepEqual([...store.rows(["thr_a", "thr_b"]).keys()], ["thr_b"]);
+    assert.deepEqual(
+      [store.row("thr_a").readAt, store.row("thr_a").colour, store.pictures(["thr_a"]).size],
+      [null, { hue: 51, from: "name" }, 0],
+    );
     assert.equal(copies(bb).length, 2);
     await store.tidy(Date.now(), { bytes: 1_000, settledMs: Number.MAX_SAFE_INTEGER });
     const left = store.pictures(["thr_b", "thr_c"]);
@@ -501,6 +520,6 @@ describe("covers", () => {
     assert.match(set.stdout ?? "", /^Hue 12 \(hand\)\n[0-9a-f]{24} {2}900 x 600 {2}hand\n$/u);
     assert.notEqual((await run("--hue", "400")).exitCode, 0);
     const json = JSON.parse((await run("--hue", "auto", "--json")).stdout!) as Cover;
-    assert.deepEqual([json.hue, json.hueFrom], [200, "picture"]);
+    assert.deepEqual([json.hue, json.hueFrom], [51, "name"]);
   });
 });

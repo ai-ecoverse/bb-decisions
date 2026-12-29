@@ -6,15 +6,13 @@ import { PNG } from "pngjs";
 import {
   addTurns,
   attachmentSource,
-  freeHue,
   hueOfName,
   hueWithin,
   isNewer,
-  PINNED_GAP,
+  pickTiles,
   rankPictures,
   readAttachment,
   requestPictures,
-  settleCover,
   timelinePictures,
   type CoverPicture,
 } from "../lib/covers.ts";
@@ -36,7 +34,6 @@ const picture = (source: string, extra: Partial<CoverPicture> = {}): CoverPictur
   ...extra,
 });
 const sources = (pictures: readonly CoverPicture[]) => pictures.map(({ source }) => source);
-const NAMED = { nameHue: 200, threadId: "thr_garden", isCoordinator: false };
 
 /** A picture of one colour with a darker half, so that it isn't one even area. */
 const drawn = (width: number, height: number, [red, green, blue]: number[]) => {
@@ -61,19 +58,6 @@ describe("a cover's colour", () => {
       [70, 85, 100, 115, 130],
     );
     assert.equal(hueWithin(350, "thr_1"), hueWithin(350, "thr_1"));
-  });
-
-  it("moves a pinned coordinator's hue only if another is near", () => {
-    assert.equal(freeHue(195, []), 195);
-    assert.equal(freeHue(195, [100, 280]), 195);
-    assert.equal(hueDistance(freeHue(195, [195]), 195), PINNED_GAP);
-    assert.equal(hueDistance(freeHue(5, [355]), 355), PINNED_GAP);
-  });
-
-  it("finds a hue for any number of pinned ones", () => {
-    const taken: number[] = [];
-    for (let index = 0; index < 24; index++) taken.push(freeHue(195, taken));
-    assert.equal(new Set(taken).size, 24);
   });
 
   it("reads the hue that covers most, and none from grey", () => {
@@ -106,7 +90,7 @@ describe("a cover's pictures", () => {
 
   it("shows six at most and none twice", () => {
     const many = Array.from({ length: 20 }, (_, index) => picture(`p${index}`));
-    const { tiles } = settleCover(null, [...many, picture("again", { hash: "p3" })], [], NAMED);
+    const tiles = pickTiles([...many, picture("again", { hash: "p3" })], []);
     assert.equal(tiles.length, 6);
     assert.equal(new Set(tiles.map(({ hash }) => hash)).size, 6);
   });
@@ -119,67 +103,13 @@ describe("a cover's pictures", () => {
     assert.equal(isNewer(known, { from: "agent", at: 6 }), true);
   });
 
-  it("puts a new picture in front and keeps the first one's colour", () => {
-    const first = settleCover(null, [picture("one", { hue: 40 })], [], NAMED);
-    assert.deepEqual(first.settled, { source: "one", hue: 40, from: "picture" });
-    const later = settleCover(
-      first.settled,
-      [picture("one", { hue: 40 }), picture("two", { from: "user", hue: 300, at: 5 })],
-      [],
-      NAMED,
-    );
-    assert.deepEqual(sources(later.tiles), ["two", "one"]);
-    assert.deepEqual(later.settled, first.settled);
-  });
-
-  it("goes from the name to the project's picture to one of its own", () => {
-    const named = settleCover(null, [], [], NAMED).settled;
-    assert.deepEqual(named, { source: null, hue: 200, from: "name" });
-    const project = [picture("readme", { from: "readme", hue: 100 })];
-    const shared = settleCover(named, [], project, NAMED).settled;
-    assert.deepEqual(shared, {
-      source: "readme",
-      hue: hueWithin(100, "thr_garden"),
-      from: "project",
-    });
-    const own = settleCover(shared, [picture("own", { hue: 10 })], project, NAMED);
-    assert.equal(own.settled.hue, 10);
-    assert.deepEqual(sources(own.tiles), ["own", "readme"]);
-  });
-
-  it("gives a coordinator its project's hue as it is", () => {
-    const { settled } = settleCover(null, [], [picture("readme", { from: "readme", hue: 100 })], {
-      ...NAMED,
-      isCoordinator: true,
-    });
-    assert.equal(settled.hue, 100);
-  });
-
-  it("keeps the colour when the picture is gone", () => {
-    const known = { source: "gone", hue: 77, from: "picture" } as const;
-    assert.deepEqual(settleCover(known, [], [], NAMED).settled, known);
-    assert.equal(settleCover(known, [picture("next", { hue: 5 })], [], NAMED).settled.hue, 77);
-  });
-
-  it("takes the colour of the next picture when the cover is grey", () => {
-    const { settled } = settleCover(
-      null,
-      [picture("grey", { from: "user", hue: null }), picture("red", { hue: 25 })],
-      [],
-      NAMED,
-    );
-    assert.deepEqual(settled, { source: "grey", hue: 25, from: "picture" });
-  });
-
-  it("lets a choice by hand win", () => {
-    const known = { source: "one", hue: 40, from: "picture" } as const;
-    const { tiles, settled } = settleCover(
-      known,
-      [picture("one"), picture("hand:two", { from: "hand", hue: 222 })],
-      [],
-      NAMED,
-    );
-    assert.deepEqual([tiles[0]!.source, settled.hue], ["hand:two", 222]);
+  it("goes from the project's to its own, the newest and one chosen first", () => {
+    const project = [picture("readme", { from: "readme" })];
+    const own = [picture("one"), picture("two", { from: "user", at: 5 })];
+    assert.deepEqual(sources(pickTiles([], project)), ["readme"]);
+    assert.deepEqual(sources(pickTiles(own, project)), ["two", "one", "readme"]);
+    const chosen = pickTiles([...own, picture("hand:one", { from: "hand" })], project);
+    assert.equal(chosen[0]!.source, "hand:one");
   });
 });
 

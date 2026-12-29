@@ -20,7 +20,6 @@ import {
 import {
   addTurns,
   attachmentSource,
-  freeHue,
   hueOfName,
   hueWithin,
   isNewer,
@@ -28,8 +27,9 @@ import {
   ORIGIN_ORDER,
   readAttachment,
   requestPictures,
-  settleCover,
+  pickTiles,
   timelinePictures,
+  type Colour,
   type CoverPicture,
   type FoundPicture,
 } from "./lib/covers.ts";
@@ -38,6 +38,8 @@ import { DECISION_TAGS } from "./lib/decisions-contract.ts";
 import type { gitButlerHostContract } from "./lib/gitbutler-contract.ts";
 
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
+/** What a thread's colour is worked out from. */
+type Named = Pick<Thread, "id" | "projectId" | "title" | "titleFallback" | "archivedAt">;
 type Host = ExperimentalHostClient<typeof gitButlerHostContract>;
 
 export interface CoverDeps {
@@ -107,7 +109,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   };
 
   /** Whose name gives a thread its colour: its project's, or its own in Personal. */
-  const nameOf = (thread: Thread, project: Project | undefined): string =>
+  const nameOf = (thread: Named, project: Project | undefined): string =>
     project === undefined || project.kind === "personal"
       ? (thread.title ?? thread.titleFallback ?? thread.id)
       : project.name;
@@ -124,10 +126,10 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   /** The covers of all coordinators there are. */
   const coversOfCoordinators = (threads: readonly Thread[]) => {
     coordinators = new Set(threads.map((thread) => thread.id));
-    return coversOf(threads, threads);
+    return coversOf(threads);
   };
 
-  const nameHue = (thread: Thread, project: Project | undefined): number => {
+  const nameHue = (thread: Named, project: Project | undefined): number => {
     const hue = hueOfName(nameOf(thread, project));
     const isAlone = isCoordinator(thread) || project === undefined || project.kind === "personal";
     return isAlone ? hue : hueWithin(hue, thread.id);
@@ -135,82 +137,48 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
 
   // ── Records ───────────────────────────────────────────────────────────────
   /**
-   * A pinned coordinator's hue is its own as long as it's pinned: its cover's or its
-   * name's, or the closest one that no other pinned one is near to.
+   * A thread's record. The first look at it gives the thread its colour for good; from
+   * then on neither a picture, a new name nor pinning changes it.
    */
-  const settlePinned = (
-    threads: readonly Thread[],
-    rows: Map<string, CoverRow>,
-    ownHue: (thread: Thread) => number,
-  ) => {
-    const pinned = threads
-      .filter((thread) => thread.pinnedAt !== null && thread.archivedAt === null)
-      .filter(isCoordinator)
-      .sort((one, other) => one.pinnedAt! - other.pinnedAt! || one.id.localeCompare(other.id));
-    const taken = pinned.flatMap(
-      ({ id }) => rows.get(id)?.handHue ?? rows.get(id)?.pinnedHue ?? [],
-    );
-    for (const thread of pinned) {
-      const row = rows.get(thread.id);
-      // Before its first read it has yet to get the colour it would like.
-      const isRead = row !== undefined && row.readAt !== null && row.readAt !== INCOMPLETE;
-      if (!row || !isRead || row.pinnedHue !== null || row.handHue !== null) continue;
-      row.pinnedHue = freeHue(ownHue(thread), taken);
-      taken.push(row.pinnedHue);
-      store.write(row);
-    }
-    for (const thread of threads) {
-      const row = rows.get(thread.id);
-      if (!row || row.pinnedHue === null || thread.pinnedAt !== null) continue;
-      row.pinnedHue = null;
-      store.write(row);
-    }
+  const recordOf = (
+    thread: Named,
+    project: Project | undefined,
+    row: CoverRow = store.row(thread.id),
+  ): CoverRow & { colour: Colour } => {
+    if (row.colour !== null) return { ...row, colour: row.colour };
+    const colour = { hue: nameHue(thread, project), from: "name" } as const;
+    const coloured = { ...row, colour, settledAt: thread.archivedAt };
+    store.write(coloured);
+    return coloured;
   };
 
-  /** The covers of these threads; `open` is all open ones, for the pinned to compare. */
-  const coversOf = async (
-    threads: readonly Thread[],
-    open: readonly Thread[],
-  ): Promise<Map<string, Cover>> => {
+  const coversOf = async (threads: readonly Thread[]): Promise<Map<string, Cover>> => {
     const byProject = await projects([...new Set(threads.map((thread) => thread.projectId))]);
-    const pinned = open.filter((thread) => thread.pinnedAt !== null);
-    const everyone = [...new Map([...threads, ...pinned].map((one) => [one.id, one])).values()];
-    const rows = store.rows(everyone.map((thread) => thread.id));
+    const rows = store.rows(threads.map((thread) => thread.id));
     const pictures = store.pictures([
       ...new Set(threads.flatMap((thread) => [thread.id, thread.projectId])),
     ]);
     const totals = store.totals(threads.map((thread) => thread.id));
-    const ownHue = (thread: Thread) =>
-      rows.get(thread.id)?.settled?.hue ?? nameHue(thread, byProject.get(thread.projectId));
-    settlePinned(everyone, rows, ownHue);
     return new Map(
       threads.map((thread) => {
-        const row = rows.get(thread.id);
-        const { tiles } = settleCover(
-          row?.settled ?? null,
+        const row = recordOf(thread, byProject.get(thread.projectId), rows.get(thread.id));
+        const tiles = pickTiles(
           pictures.get(thread.id) ?? [],
           pictures.get(thread.projectId) ?? [],
-          { nameHue: ownHue(thread), threadId: thread.id, isCoordinator: isCoordinator(thread) },
         );
-        const hueFrom =
-          (row?.handHue ?? null) !== null
-            ? "hand"
-            : (row?.pinnedHue ?? null) !== null
-              ? "pinned"
-              : (row?.settled?.from ?? "name");
         return [
           thread.id,
           {
             threadId: thread.id,
-            hue: row?.handHue ?? row?.pinnedHue ?? ownHue(thread),
-            hueFrom,
+            hue: row.handHue ?? row.colour.hue,
+            hueFrom: row.handHue === null ? row.colour.from : "hand",
             // Until its own are looked at, a project's would only make place for them.
-            pictures: (row?.readAt ?? null) === null ? [] : tiles.map(toTile),
+            pictures: row.readAt === null ? [] : tiles.map(toTile),
             total:
-              row?.isWhole && row.readAt !== null && row.readAt !== INCOMPLETE
+              row.isWhole && row.readAt !== null && row.readAt !== INCOMPLETE
                 ? (totals.get(thread.id) ?? 0)
                 : null,
-            turns: row?.turns ?? null,
+            turns: row.turns,
           },
         ];
       }),
@@ -218,24 +186,15 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   };
   const toTile = ({ hash, width, height, from }: CoverPicture) => ({ hash, width, height, from });
 
-  /** Settles a thread's tiles and colour, and lets go of the copies that don't show. */
-  const settle = async (thread: Thread, row: CoverRow, isDone = true) => {
-    const project = (await projects([thread.projectId])).get(thread.projectId);
+  /** Lets go of the copies of a thread that don't show. */
+  const keepTiles = (thread: Thread) => {
     const pictures = store.pictures([thread.id, thread.projectId]);
     const own = pictures.get(thread.id) ?? [];
     const pick = (of: readonly CoverPicture[]) =>
-      settleCover(row.settled, of, pictures.get(thread.projectId) ?? [], {
-        nameHue: nameHue(thread, project),
-        threadId: thread.id,
-        isCoordinator: isCoordinator(thread),
-      });
-    const { tiles, settled } = pick(own);
+      pickTiles(of, pictures.get(thread.projectId) ?? []);
     // What shows without the chosen picture stays too, for when it is taken back.
-    const without = pick(own.filter(({ from }) => from !== "hand")).tiles;
-    // While a better one may still come, neither the first picture nor the hue is fixed.
-    if (isDone) row.settled = settled;
-    store.write(row);
-    store.keepOnly(thread.id, new Set([...tiles, ...without].map(({ source }) => source)));
+    const without = pick(own.filter(({ from }) => from !== "hand"));
+    store.keepOnly(thread.id, new Set([...pick(own), ...without].map(({ source }) => source)));
   };
 
   // ── Reading ───────────────────────────────────────────────────────────────
@@ -409,7 +368,8 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
 
   /** Reads what's new in a thread. */
   const readThread = async (thread: Thread) => {
-    const row = store.row(thread.id);
+    const project = (await projects([thread.projectId])).get(thread.projectId);
+    const row = recordOf(thread, project);
     const { readSeq, turns } = row;
     if (row.readAt === thread.latestAttentionAt) return;
     const found = [...(await readRequests(thread, row)), ...(await readAnswers(thread, row))];
@@ -421,7 +381,6 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     }
     const news = [...bySource.values()].sort((one, other) => other.at - one.at);
     const isDone = await copyNew(thread, news);
-    const project = (await projects([thread.projectId])).get(thread.projectId);
     const hasNewProject = await readProject(project).catch((error: unknown) => {
       if (!deps.signal.aborted) {
         bb.log.warn(`covers: pictures of ${thread.projectId} failed: ${String(error)}`);
@@ -433,19 +392,16 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       store.forgetThread(thread.id);
       return store.tidy(Date.now());
     }
-    // What was chosen or pinned meanwhile stays.
-    const { handHue, pinnedHue, settled } = store.row(thread.id);
-    const read = {
+    store.write({
       ...row,
-      handHue,
-      pinnedHue,
-      settled,
+      // What was chosen meanwhile stays.
+      handHue: store.row(thread.id).handHue,
       readAt: thread.latestAttentionAt,
       settledAt: thread.archivedAt,
       // The next read, in an hour at the latest, finds all of it again.
       ...(!isDone && { readSeq, turns, readAt: INCOMPLETE }),
-    };
-    await settle(thread, read, isDone);
+    });
+    keepTiles(thread);
     changed(hasNewProject || isCoordinator(thread));
   };
 
@@ -488,9 +444,10 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     for (const id of threadIds) waiting.add(id);
     return waiting.size > 0 && !deps.signal.aborted ? work() : Promise.resolve();
   };
-  /** Reads the open threads that have news since they were read. */
+  /** Gives threads their colour, and reads the open ones that have news since they were read. */
   const catchUp = async () => {
     const open = await listOpen();
+    await coversOf(open);
     const rows = store.rows(open.map((thread) => thread.id));
     await enqueue(
       open
@@ -501,6 +458,18 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     );
   };
 
+  bb.events.on("thread.created", async ({ thread }) => {
+    try {
+      const project = (await projects([thread.projectId])).get(thread.projectId);
+      recordOf(thread, project);
+      changed(false);
+    } catch (error) {
+      // The next list gives it one.
+      if (!deps.signal.aborted) {
+        bb.log.warn(`covers: ${thread.id} has no colour yet: ${String(error)}`);
+      }
+    }
+  });
   bb.events.on("thread.idle", ({ thread }) => {
     if (thread.visibility === "visible") void enqueue([thread.id]);
   });
@@ -592,17 +561,17 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       }
       chosen = { source: `hand:${source}`, from: "hand", at: Date.now() };
     }
-    const open = await listOpen();
-    const row = store.row(thread.id);
+    await listOpen();
+    const project = (await projects([thread.projectId])).get(thread.projectId);
+    recordOf(thread, project);
     if (input.picture !== undefined) {
       store.dropHand(thread.id);
-      row.settled = null;
       if (chosen && made?.state === "copied") await store.keep(thread.id, chosen, made.copy);
     }
-    if (input.hue !== undefined) row.handHue = input.hue;
-    await settle(thread, row);
+    if (input.hue !== undefined) store.write({ ...store.row(thread.id), handHue: input.hue });
+    keepTiles(thread);
     changed(isCoordinator(thread), true);
-    return { ok: true, cover: (await coversOf([thread], open)).get(thread.id)! };
+    return { ok: true, cover: (await coversOf([thread])).get(thread.id)! };
   };
 
   const handlers = {
@@ -622,7 +591,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
           })),
         );
       }
-      const covers = await coversOf(threads, open);
+      const covers = await coversOf(threads);
       return {
         picturePath: `/api/v1/plugins/${bb.pluginId}/http/${COVER_PICTURE_PATH}?hash=`,
         covers: [...covers.values()],
@@ -634,7 +603,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   const commands = {
     cover: cliCommand({
       summary:
-        "Show a thread's cover, or choose it: --picture takes a file or the hash of one it shows, --hue a hue from 0 to 359, and auto goes back to what bb picks.",
+        "Show a thread's cover, or choose it: --picture takes a file or the hash of one it shows, --hue a hue from 0 to 359, and auto goes back to what the thread had.",
       positionals: [
         { name: "threadId", description: "Defaults to the thread this command runs from." },
       ],
