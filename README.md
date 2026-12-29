@@ -135,9 +135,9 @@ A cover is what an app draws a thread's header with: a colour, up to six small p
 
 **Pictures.** One you chose comes first, then those you sent and those the agent showed you, the newest first, then those it looked at, those of the project's readme, and the larger ones in its repository. A file shown again is copied again, as it may have changed. Banners and plain grey pictures go last; badges, logos and icons are left out. `total` is how many the thread has, or null while older parts of it are unread.
 
-**Colour.** `hue` is an OKLCH hue from 0 to 359; an app picks the lightness and chroma, so that text stays readable on it. It comes from the first picture with a colour, else from the name of the project, or of the thread in Personal. Threads of one project that share its picture or name get neighbouring hues. Once set it stays, unless a picture of the thread's own takes the place of the project's or the name's. Pinned coordinators are kept at least 30° apart for as long as they are pinned, or less when there are more than twelve. `hueFrom` says where it comes from.
+**Colour.** `hue` is an OKLCH hue from 0 to 359; an app picks the lightness and chroma, so that text stays readable on it. A thread has it from its creation, from the name of its project, or its own in Personal, with neighbouring hues for the threads of one project. From then on it stays: neither a picture, a new name nor pinning changes it, only you do. Archived threads keep it when their pictures go. Threads from before that rule have the colour they showed then; `hueFrom` says where that came from.
 
-**By hand.** `setCover`, or `bb decisions cover <thread> --picture <file> --hue 210`. `auto` goes back to what the plugin picks.
+**By hand.** `setCover`, or `bb decisions cover <thread> --picture <file> --hue 210`. A picture leaves the hue as it is. `auto` goes back to the plugin's picture, or to the hue the thread had.
 
 **What it keeps.** Copies are JPEG files with a longest side of 900 pixels, without the original's metadata, in the plugin's data folder:
 

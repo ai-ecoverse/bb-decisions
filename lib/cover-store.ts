@@ -6,7 +6,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { PictureCopy, PictureOrigin } from "./covers-contract.ts";
-import { turnsSchema, type CoverPicture, type Settled, type Turns } from "./covers.ts";
+import { turnsSchema, type Colour, type CoverPicture, type Turns } from "./covers.ts";
 
 type Database = ReturnType<BbPluginApi["storage"]["database"]>;
 
@@ -58,6 +58,12 @@ export const newestCoversMigrations = [
      WHERE settled_at IS NULL AND read_at IS NOT NULL`,
 ];
 
+/** A pinned coordinator used to have a colour of its own only while pinned. It stays now. */
+export const lastingColourMigrations = [
+  `UPDATE covers SET hue = pinned_hue, hue_from = 'pinned', pinned_hue = NULL
+     WHERE pinned_hue IS NOT NULL`,
+];
+
 export const COVER_LIMITS = {
   /** All copies together. */
   bytes: 150 * 1_048_576,
@@ -73,9 +79,10 @@ export interface CoverRow {
   /** The thread's last news when it was read; null before the first time. */
   readAt: number | null;
   turns: Turns | null;
-  settled: Settled | null;
+  /** Given once, and never again; null for a thread that nobody listed yet. */
+  colour: Colour | null;
+  /** The user's choice, which goes before it. */
   handHue: number | null;
-  pinnedHue: number | null;
   isWhole: boolean;
   settledAt: number | null;
 }
@@ -93,11 +100,9 @@ interface DbCover {
   read_seq: number;
   read_at: number | null;
   turns: string | null;
-  source: string | null;
   hue: number | null;
   hue_from: string | null;
   hand_hue: number | null;
-  pinned_hue: number | null;
   is_whole: number;
   settled_at: number | null;
 }
@@ -118,9 +123,8 @@ const emptyRow = (threadId: string): CoverRow => ({
   readSeq: 0,
   readAt: null,
   turns: null,
-  settled: null,
+  colour: null,
   handHue: null,
-  pinnedHue: null,
   isWhole: true,
   settledAt: null,
 });
@@ -130,12 +134,11 @@ const toRow = (row: DbCover): CoverRow => ({
   readSeq: row.read_seq,
   readAt: row.read_at,
   turns: row.turns === null ? null : (turnsSchema.safeParse(JSON.parse(row.turns)).data ?? null),
-  settled:
+  colour:
     row.hue === null || row.hue_from === null
       ? null
-      : { source: row.source, hue: row.hue, from: row.hue_from as Settled["from"] },
+      : { hue: row.hue, from: row.hue_from as Colour["from"] },
   handHue: row.hand_hue,
-  pinnedHue: row.pinned_hue,
   isWhole: row.is_whole === 1,
   settledAt: row.settled_at,
 });
@@ -188,19 +191,16 @@ export function createCoverStore(db: Database, folder: () => string) {
     write(row: CoverRow) {
       db.prepare(
         `INSERT OR REPLACE INTO covers
-           (thread_id, read_seq, read_at, turns, source, hue, hue_from, hand_hue, pinned_hue,
-            is_whole, settled_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (thread_id, read_seq, read_at, turns, hue, hue_from, hand_hue, is_whole, settled_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         row.threadId,
         row.readSeq,
         row.readAt,
         row.turns === null ? null : JSON.stringify(row.turns),
-        row.settled?.source ?? null,
-        row.settled?.hue ?? null,
-        row.settled?.from ?? null,
+        row.colour?.hue ?? null,
+        row.colour?.from ?? null,
         row.handHue,
-        row.pinnedHue,
         Number(row.isWhole),
         row.settledAt,
       );
@@ -357,13 +357,21 @@ export function createCoverStore(db: Database, folder: () => string) {
     /**
      * Keeps within the limits: settled threads lose their pictures with age, and
      * the longest settled, then the longest quiet ones, when all take too much.
+     * All keep their colour.
      */
     tidy(now: number, limits: { bytes: number; settledMs: number } = COVER_LIMITS): Promise<void> {
       return inTurn(async () => {
         const old = db
-          .prepare(`SELECT thread_id FROM covers WHERE settled_at IS NOT NULL AND settled_at < ?`)
+          .prepare(
+            `SELECT thread_id FROM covers
+             WHERE settled_at IS NOT NULL AND settled_at < ? AND read_at IS NOT NULL`,
+          )
           .all(now - limits.settledMs) as Array<{ thread_id: string }>;
-        for (const { thread_id } of old) store.forgetThread(thread_id);
+        for (const { thread_id } of old) {
+          store.dropPictures(thread_id);
+          const { colour, handHue, settledAt } = store.row(thread_id);
+          store.write({ ...emptyRow(thread_id), colour, handHue, settledAt });
+        }
         const held = () =>
           (
             db

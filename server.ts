@@ -41,7 +41,11 @@ import {
   selfSnoozeWake,
   type SelfSnoozeInput,
 } from "./lib/self-snooze.ts";
-import { coverMigrations, newestCoversMigrations } from "./lib/cover-store.ts";
+import {
+  coverMigrations,
+  lastingColourMigrations,
+  newestCoversMigrations,
+} from "./lib/cover-store.ts";
 import { topicMigrations } from "./lib/topic-store.ts";
 import { heldAnswersMigration } from "./lib/held-answers.ts";
 import { DECISION_TAGS } from "./lib/decisions-contract.ts";
@@ -187,6 +191,7 @@ const forkMigrationOrder = [
   ...coverMigrations,
   ...topicMigrations,
   ...newestCoversMigrations,
+  ...lastingColourMigrations,
 ];
 const upstreamMigrationOrder = [
   ...baseMigrations,
@@ -198,6 +203,7 @@ const upstreamMigrationOrder = [
   ...coverMigrations,
   ...topicMigrations,
   ...newestCoversMigrations,
+  ...lastingColourMigrations,
 ];
 const currentUpstreamMigrationOrder = [
   ...baseMigrations,
@@ -209,6 +215,7 @@ const currentUpstreamMigrationOrder = [
   ...coverMigrations,
   ...topicMigrations,
   ...newestCoversMigrations,
+  ...lastingColourMigrations,
 ];
 // Upstream then appended the retired Bots tables, so a pure upstream database
 // from after that has them where the fork's own tables would go.
@@ -222,6 +229,7 @@ const upstreamWithBotsMigrationOrder = [
   ...coverMigrations,
   ...topicMigrations,
   ...newestCoversMigrations,
+  ...lastingColourMigrations,
 ];
 
 function migrationHash(statement: string): string {

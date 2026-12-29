@@ -1,8 +1,8 @@
-// Which pictures a thread's cover shows and which colour it gives the thread. Pure, so
+// Which pictures a thread's cover shows, and which colour a new thread gets. Pure, so
 // that the same thread always gets the same cover.
 import { z } from "zod";
 import { COVER_TILES, type Cover, type PictureOrigin } from "./covers-contract.ts";
-import { hueDistance, hueOf, oklab, wrapHue } from "./oklch.ts";
+import { hueOf, oklab, wrapHue } from "./oklch.ts";
 
 // ── Colour ──────────────────────────────────────────────────────────────────
 function fnv(text: string): number {
@@ -35,19 +35,6 @@ const SHIFTS = [-30, -15, 0, 15, 30];
 /** Moves the hue that threads of one project share, so they can be told apart. */
 export const hueWithin = (hue: number, threadId: string) =>
   wrapHue(hue + SHIFTS[fnv(threadId) % SHIFTS.length]!);
-
-/** Closer than this, two pinned coordinators look the same. */
-export const PINNED_GAP = 30;
-/** The wanted hue if it's far enough from the taken ones, else the closest that is. */
-export function freeHue(wanted: number, taken: readonly number[]): number {
-  const gap = Math.min(PINNED_GAP, Math.floor(360 / (taken.length + 1) / 2));
-  for (let away = 0; away <= 180; away++) {
-    for (const hue of [wrapHue(wanted + away), wrapHue(wanted - away)]) {
-      if (taken.every((other) => hueDistance(hue, other) >= gap)) return hue;
-    }
-  }
-  return wrapHue(wanted);
-}
 
 // ── Pictures ────────────────────────────────────────────────────────────────
 export interface CoverPicture {
@@ -108,51 +95,21 @@ export function rankPictures(pictures: readonly CoverPicture[]): CoverPicture[] 
     .map(({ picture }) => picture);
 }
 
-/** What stays with a thread: the picture its colour came from, and the colour. */
-export interface Settled {
-  source: string | null;
+/** A thread's colour, and what gave it. New ones have it from a name. */
+export interface Colour {
   hue: number;
-  from: "picture" | "project" | "name";
+  from: "pinned" | "picture" | "project" | "name";
 }
 
-const WORTH = { name: 0, project: 1, picture: 2 } as const;
-
-/**
- * The tiles and the colour. The tiles go along with the thread, the newest in front.
- * The colour stays what the first one gave it: only a picture of the thread's own takes
- * the place of its project's, and one chosen by hand any other's. `nameHue` is for a
- * thread without a colourful picture.
- */
-export function settleCover(
-  known: Settled | null,
+/** The tiles, which go along with the thread: the newest in front. */
+export function pickTiles(
   own: readonly CoverPicture[],
   project: readonly CoverPicture[],
-  {
-    nameHue,
-    threadId,
-    isCoordinator,
-  }: { nameHue: number; threadId: string; isCoordinator: boolean },
-): { tiles: CoverPicture[]; settled: Settled } {
+): CoverPicture[] {
   const seen = new Set<string>();
-  const ranked = rankPictures([...own, ...project]).filter(
-    ({ hash }) => !seen.has(hash) && seen.add(hash),
-  );
-  const best = ranked[0];
-  const from = best === undefined ? "name" : isOfProject(best) ? "project" : "picture";
-  if (best === undefined) {
-    return { tiles: [], settled: known ?? { source: null, hue: nameHue, from } };
-  }
-  const tiles = ranked.slice(0, COVER_TILES);
-  if (known !== null && best.from !== "hand" && WORTH[known.from] >= WORTH[from]) {
-    return { tiles, settled: known };
-  }
-  const coloured = tiles.find(({ hue }) => hue !== null);
-  let hue = nameHue;
-  if (coloured !== undefined) {
-    const isShared = isOfProject(coloured) && !isCoordinator;
-    hue = isShared ? hueWithin(coloured.hue!, threadId) : coloured.hue!;
-  }
-  return { tiles, settled: { source: best.source, hue, from } };
+  return rankPictures([...own, ...project])
+    .filter(({ hash }) => !seen.has(hash) && seen.add(hash))
+    .slice(0, COVER_TILES);
 }
 
 // ── When a thread worked ────────────────────────────────────────────────────

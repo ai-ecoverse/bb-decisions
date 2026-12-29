@@ -6,7 +6,7 @@ import { z } from "zod";
 export const COVER_TAG = "covers";
 export const PROJECT_PICTURES_TAG = "project-pictures";
 export const COVER_PICTURE_PATH = "cover-picture";
-/** The most pictures a cover shows; the first is the one its colour comes from. */
+/** The most pictures a cover shows. */
 export const COVER_TILES = 6;
 /** The long side of a copy, in pixels. */
 export const COPY_SIDE = 900;
@@ -20,9 +20,9 @@ export type PictureOrigin = z.output<typeof pictureOriginSchema>;
 
 export const coverSchema = z.object({
   threadId: z.string(),
-  /** The thread's colour as an OKLCH hue, 0 to 359. Kept once given. */
+  /** The thread's colour as an OKLCH hue, 0 to 359. Only the user changes it. */
   hue: z.number().int().min(0).max(359),
-  /** `pinned` is a pinned coordinator's own, apart from the other pinned ones'. */
+  /** New threads have `name`; the others but `hand` are from before colours stayed. */
   hueFrom: z.enum(["hand", "pinned", "picture", "project", "name"]),
   /** Up to six, the cover first. The size is the copy's. */
   pictures: z.array(
@@ -85,7 +85,7 @@ export const coversContractEntries = {
   },
   setCover: {
     experimental_description:
-      "Choose a thread's cover: a picture by its hash or file path, a hue, or both. Null goes back to what the plugin picks.",
+      "Choose a thread's cover: a picture by its hash or file path, a hue, or both. A picture leaves the hue as it is. Null goes back to the plugin's picture, or to the hue the thread had.",
     input: z
       .object({
         threadId,
