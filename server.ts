@@ -2276,6 +2276,7 @@ export default async function plugin(bb: BbPluginApi) {
       commands: {
         rename: renameCommand,
         ...decisions.queue.commands,
+        ...decisions.next.commands,
         ...decisions.search.commands,
         ...decisions.covers.commands,
         ...decisions.topics.commands,

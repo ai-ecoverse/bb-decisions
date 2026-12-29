@@ -1,5 +1,6 @@
 import { cliCommand, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import type { AutomationRow } from "./lib/automations.ts";
 import {
   answerQueueInputSchema,
   PICTURES_ONLY_WITH_ANSWER,
@@ -31,7 +32,7 @@ import {
   type QueueQuestion,
 } from "./lib/queue.ts";
 import { sumKnown } from "./lib/repo-metrics.ts";
-import { isRunning, threadFamilies } from "./lib/thread-families.ts";
+import { coordinatorFinder, isRunning, threadFamilies } from "./lib/thread-families.ts";
 import { hasWorkLeft, standsStill, unfinishedWords, type FamilyMember } from "./lib/stuck.ts";
 import { listOpenThreads } from "./lib/coordinator-threads.ts";
 
@@ -40,7 +41,6 @@ type Interaction = Awaited<
   ReturnType<BbPluginApi["sdk"]["threads"]["interactions"]["list"]>
 >[number];
 
-const AUTOMATIONS_PLUGIN = "automations";
 const LOOKUP_TRIES = 3;
 const LOOKUP_PAUSE_MS = 1_000;
 const NOTHING_THERE = "No longer open.";
@@ -48,13 +48,20 @@ const NOTHING_THERE = "No longer open.";
 /** What one repository adds to the queue's totals. */
 export type RepoCounts = Pick<
   CoordinatorMetrics,
-  "prOpen" | "prDraft" | "prFailing" | "prPassing" | "prMergedLastDay" | "issuesOpen"
+  | "prOpen"
+  | "prDraft"
+  | "prDraftFailing"
+  | "prFailing"
+  | "prPassing"
+  | "prMergedLastDay"
+  | "issuesOpen"
 >;
 
 export interface QueueDeps {
   signal: AbortSignal;
   database: ReturnType<BbPluginApi["storage"]["database"]>;
   automationIds(): Promise<readonly string[]>;
+  automations(): Promise<readonly AutomationRow[]>;
   snoozeRow(threadId: string): ThreadLifecycleRow | undefined;
   invalidate(): void;
   projects(
@@ -97,20 +104,6 @@ export interface QueueDeps {
   dismiss(input: { threadId: string }): Promise<Outcome>;
 }
 
-const automationsSchema = z.object({
-  automations: z.array(
-    z.object({
-      automation: z.object({
-        enabled: z.boolean().optional(),
-        nextRunAt: z.number().nullish(),
-        lastRunAt: z.number().nullish(),
-        createdByThreadId: z.string().nullish(),
-        execution: z.object({ targetThreadId: z.string().optional() }).optional(),
-      }),
-    }),
-  ),
-});
-
 const errorEventSchema = z.object({
   message: z.string().optional(),
   detail: z.string().nullish(),
@@ -120,24 +113,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
   const automationTimes = async () => {
     const waiting = new Set<string>();
     const lastRuns = new Map<string, number>();
-    let answer: z.output<typeof automationsSchema>;
-    try {
-      answer = await bb.sdk.plugins.callRpc({
-        pluginId: AUTOMATIONS_PLUGIN,
-        method: "automations_overview",
-        input: null,
-        outputSchema: automationsSchema,
-        signal: deps.signal,
-      });
-    } catch (error) {
-      const { plugins } = await bb.sdk.plugins.list();
-      const installed = plugins.some(
-        (plugin) => plugin.id === AUTOMATIONS_PLUGIN && plugin.status === "running",
-      );
-      if (installed) throw error;
-      return { waiting, lastRuns };
-    }
-    for (const { automation } of answer.automations) {
+    for (const { automation } of await deps.automations()) {
       const threadIds = [automation.createdByThreadId, automation.execution?.targetThreadId];
       for (const threadId of threadIds) {
         if (!threadId) continue;
@@ -187,23 +163,10 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       deps.readCards(open.map((thread) => thread.id)),
     ]);
     const { parentOf, familyOf, isFamilyRunning } = threadFamilies(open);
-    const coordinatorIds = new Set(coordinators.map((thread) => thread.id));
+    const { ofThread } = coordinatorFinder(open, coordinators, projects);
     const coordinatorOf = (thread: Thread): QueueEntry["coordinator"] => {
-      const seen = new Set<string>();
-      let current: Thread | undefined = thread;
-      while (current !== undefined && !seen.has(current.id) && !coordinatorIds.has(current.id)) {
-        seen.add(current.id);
-        current = parentOf(current);
-      }
-      if (current === undefined || !coordinatorIds.has(current.id)) {
-        const own = coordinators.filter(
-          (candidate) =>
-            candidate.projectId === thread.projectId &&
-            projects.get(candidate.projectId)?.kind !== "personal",
-        );
-        current = own.length === 1 ? own[0] : undefined;
-      }
-      return current === undefined ? null : { threadId: current.id, title: deps.titleOf(current) };
+      const owner = ofThread(thread);
+      return owner === undefined ? null : { threadId: owner.id, title: deps.titleOf(owner) };
     };
     const base = (thread: Thread): EntryBase => ({
       threadId: thread.id,
@@ -536,6 +499,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
               open: sum("prOpen"),
               draft: sum("prDraft"),
               failing: sum("prFailing"),
+              draftFailing: sumKnown(counts.map(({ prDraftFailing }) => prDraftFailing)),
               passing: sumKnown(counts.map(({ prPassing }) => prPassing)),
             },
       issues: counts.length === 0 ? null : sum("issuesOpen"),

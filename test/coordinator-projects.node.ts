@@ -397,7 +397,7 @@ describe("coordinators of several projects", () => {
       // As before: one query for the counts and two searches for each repository.
       assert.equal(readFileSync(join(dir, "log"), "utf8").trim().split("\n").length, 9);
       const known = await queue();
-      assert.deepEqual(known.pulls, { open: 6, draft: 4, failing: 3, passing: 3 });
+      assert.deepEqual(known.pulls, { open: 6, draft: 4, failing: 3, draftFailing: 3, passing: 3 });
       assert.equal(known.mergedLastDay, 3);
       const own = (await row())!.metrics!;
       assert.deepEqual([own.prPassing, own.prMergedLastDay], [2, 2]);
@@ -406,11 +406,18 @@ describe("coordinators of several projects", () => {
       await cli("pm", "--projects", "auto");
       const key = "decisions:coordinator-metrics:v2";
       const stored = (await bb.storage.kv.get(key)) as Record<string, Record<string, unknown>>;
+      delete stored.proj_a!.prDraftFailing;
       delete stored.proj_a!.prPassing;
       delete stored.proj_a!.prMergedLastDay;
       await bb.storage.kv.set(key, stored);
       const older = await queue();
-      assert.deepEqual(older.pulls, { open: 6, draft: 2, failing: 1, passing: null });
+      assert.deepEqual(older.pulls, {
+        open: 6,
+        draft: 2,
+        failing: 1,
+        draftFailing: null,
+        passing: null,
+      });
       assert.equal(older.mergedLastDay, null);
     },
   );
