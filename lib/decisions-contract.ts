@@ -177,9 +177,19 @@ export const queueSchema = z.object({
     }),
   ),
   coordinators: z.object({ total: z.number(), working: z.number() }),
-  pulls: z.object({ open: z.number(), draft: z.number(), failing: z.number() }).nullable(),
+  pulls: z
+    .object({
+      open: z.number(),
+      draft: z.number(),
+      failing: z.number(),
+      /** Open ones whose checks passed; null until GitHub was read for it. */
+      passing: z.number().nullable(),
+    })
+    .nullable(),
   issues: z.number().nullable(),
   mergedLastHour: z.number().nullable(),
+  /** Merged in the 24 hours before GitHub was last read. */
+  mergedLastDay: z.number().nullable(),
   generatedAt: z.number(),
 });
 export type Queue = z.output<typeof queueSchema>;

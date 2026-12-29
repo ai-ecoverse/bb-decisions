@@ -112,7 +112,7 @@ import { registerCoordinatorSetup } from "./coordinator-setup-server.ts";
 import { registerCovers, type CoverDeps } from "./covers-server.ts";
 import { registerProjectPictures } from "./project-pictures-server.ts";
 import { registerProjectStates } from "./project-states-server.ts";
-import { registerQueue } from "./queue-server.ts";
+import { registerQueue, type RepoCounts } from "./queue-server.ts";
 import { registerSearch } from "./search-server.ts";
 import { registerTopics } from "./topics-server.ts";
 import { registerWork } from "./work-server.ts";
@@ -1634,10 +1634,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       readMetrics(),
       work.readOnlyRepos(coordinators),
     ]);
-    const counts = new Map<
-      string,
-      { prOpen: number; prDraft: number; prFailing: number; issuesOpen: number }
-    >();
+    const counts = new Map<string, RepoCounts>();
     const rollUps = await rollUpCoordinators(coordinators);
     for (const thread of coordinators) {
       const rolledUp = rollUps.get(thread.id);

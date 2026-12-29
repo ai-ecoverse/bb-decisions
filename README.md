@@ -127,7 +127,7 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 **`waiting`.** The open threads below the one that asks, at any depth, that stand idle with work of their own left (their last message says so), ask nothing themselves and have no snooze, automation or queued message to wait for.
 
-`short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `pulls` and `issues` add up the repositories your coordinators look after, without those you can only read; a coordinator's own row still counts them. `mergedLastHour` is null for now: GitHub is read once an hour, which is too coarse for it.
+`short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `pulls` and `issues` add up the repositories your coordinators look after, without those you can only read; a coordinator's own row still counts them. `pulls.failing` counts drafts too, `pulls.passing` only the open ones whose checks passed: one whose checks still run, or that has none, is in neither. `mergedLastDay` has those merged in the 24 hours before GitHub was last read, once an hour. Both come from the same requests as the other numbers, and are null while one of the repositories hasn't been read for them. `mergedLastHour` is null for now: once an hour is too coarse for it.
 
 ## Covers
 

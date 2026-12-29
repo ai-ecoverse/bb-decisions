@@ -162,10 +162,13 @@ export async function measureRepo(
   );
   if (!parsed.success) return null;
   const pulls = parsed.data.pullRequests.nodes;
+  const checksOf = (pull: (typeof pulls)[number]) =>
+    pull.commits.nodes[0]?.commit.statusCheckRollup?.state;
   const failing = pulls.filter((pull) => {
-    const state = pull.commits.nodes[0]?.commit.statusCheckRollup?.state;
+    const state = checksOf(pull);
     return state === "FAILURE" || state === "ERROR";
   }).length;
+  const passing = pulls.filter((pull) => !pull.isDraft && checksOf(pull) === "SUCCESS").length;
   const drafts = pulls.filter((pull) => pull.isDraft).length;
   const openDashboards = new Set(
     parsed.data.renovateOpen.nodes.filter(isRenovateDashboard).map((issue) => issue.id),
@@ -215,6 +218,10 @@ export async function measureRepo(
       prOpen: parsed.data.pullRequests.totalCount - drafts,
       prDraft: drafts,
       prFailing: failing,
+      prPassing: passing,
+      prMergedLastDay: merged.complete
+        ? merged.resolutions.filter(([, mergedAt]) => mergedAt > now - DAY_MS).length
+        : null,
       issuesOpen,
       issuesClosed: closed.total,
       resolutions: [...merged.resolutions, ...closed.resolutions],

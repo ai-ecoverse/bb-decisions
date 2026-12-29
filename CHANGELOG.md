@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `listQueue` also counts the open pull requests whose checks passed (`pulls.passing`) and
+  those merged in the last 24 hours (`mergedLastDay`), and so do coordinators' metrics
+  (`prPassing`, `prMergedLastDay`). They come from what GitHub is asked anyway, once an
+  hour. Until the first reading after the update they are null.
 - A thread has its colour from its creation, and only you change it. Before, it came from
   the name at first, then from a picture, and a pinned coordinator had another one for as
   long as it was pinned. Threads that exist keep the colour they show now.

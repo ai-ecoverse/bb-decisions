@@ -8,7 +8,12 @@ import {
   type Queue,
   type QueueEntry,
 } from "./lib/decisions-contract.ts";
-import { excerpt, openItemCount, type StoredCard } from "./lib/decisions.ts";
+import {
+  excerpt,
+  openItemCount,
+  type CoordinatorMetrics,
+  type StoredCard,
+} from "./lib/decisions.ts";
 import { ALREADY_ANSWERED, createHeldAnswers, type Outcome } from "./lib/held-answers.ts";
 import type { ThreadLifecycleRow } from "./lib/lifecycle.ts";
 import {
@@ -25,6 +30,7 @@ import {
   type QueueItem,
   type QueueQuestion,
 } from "./lib/queue.ts";
+import { sumKnown } from "./lib/repo-metrics.ts";
 import { isRunning, threadFamilies } from "./lib/thread-families.ts";
 import { hasWorkLeft, standsStill, unfinishedWords, type FamilyMember } from "./lib/stuck.ts";
 import { listOpenThreads } from "./lib/coordinator-threads.ts";
@@ -38,6 +44,12 @@ const AUTOMATIONS_PLUGIN = "automations";
 const LOOKUP_TRIES = 3;
 const LOOKUP_PAUSE_MS = 1_000;
 const NOTHING_THERE = "No longer open.";
+
+/** What one repository adds to the queue's totals. */
+export type RepoCounts = Pick<
+  CoordinatorMetrics,
+  "prOpen" | "prDraft" | "prFailing" | "prPassing" | "prMergedLastDay" | "issuesOpen"
+>;
 
 export interface QueueDeps {
   signal: AbortSignal;
@@ -61,9 +73,7 @@ export interface QueueDeps {
   isFailed(thread: Thread): boolean;
   titleOf(thread: Thread): string;
   coordinatorThreads(open: Thread[]): Promise<Thread[]>;
-  repoCounts(
-    coordinators: readonly Thread[],
-  ): Promise<Array<{ prOpen: number; prDraft: number; prFailing: number; issuesOpen: number }>>;
+  repoCounts(coordinators: readonly Thread[]): Promise<RepoCounts[]>;
   parseQuestions(
     interaction: Interaction,
   ): { via: "resolve" | "respond"; questions: QueueQuestion[] } | null;
@@ -522,9 +532,15 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       pulls:
         counts.length === 0
           ? null
-          : { open: sum("prOpen"), draft: sum("prDraft"), failing: sum("prFailing") },
+          : {
+              open: sum("prOpen"),
+              draft: sum("prDraft"),
+              failing: sum("prFailing"),
+              passing: sumKnown(counts.map(({ prPassing }) => prPassing)),
+            },
       issues: counts.length === 0 ? null : sum("issuesOpen"),
       mergedLastHour: null,
+      mergedLastDay: sumKnown(counts.map(({ prMergedLastDay }) => prMergedLastDay)),
       generatedAt: state.now,
     };
   };

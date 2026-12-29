@@ -34,6 +34,8 @@ const measured = (repo: string, overrides: Partial<RepoMeasurement> = {}): RepoM
   prOpen: 2,
   prDraft: 1,
   prFailing: 1,
+  prPassing: 1,
+  prMergedLastDay: 2,
   issuesOpen: 10,
   issuesClosed: 14,
   resolutions: [resolved(1)],
