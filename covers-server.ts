@@ -60,7 +60,7 @@ export interface CoverDeps {
 /** Between two reads, so that bb has time for others. */
 const PAUSE_MS = 150;
 const REQUEST_PAGES = 100;
-const TIMELINE = { first: 10, next: 1, turns: 20 } as const;
+const TIMELINE = { pages: 10, turns: 20 } as const;
 /** How many pictures of one origin a read of a thread may try. */
 const TRIES_PER_READ = 16;
 /** Before a copy that failed is tried again; the machine may be busy. */
@@ -302,9 +302,10 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       row.changes = addChanges(row.changes, seen, thread.environmentPath);
     };
     const isFirst = row.readAt === null || row.readAt === INCOMPLETE;
-    const pages = isFirst ? TIMELINE.first : TIMELINE.next;
+    // Later reads end where the one before began.
+    const from = isFirst ? 0 : (row.changes?.seq ?? 0);
     let before: { beforeAnchorSeq: number; beforeAnchorId: string } | undefined;
-    for (let page = 0; page < pages && !deps.signal.aborted; page++) {
+    for (let page = 0; page < TIMELINE.pages && !deps.signal.aborted; page++) {
       const { rows, timelinePage } = await bb.sdk.threads.timeline({
         threadId: thread.id,
         segmentLimit: TIMELINE.turns,
@@ -317,7 +318,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       found.push(...timelinePictures(rows));
       seen.push(...rows);
       const older = timelinePage.olderCursor;
-      if (older === null) {
+      if (older === null || older.anchorSeq <= from) {
         count();
         return found;
       }

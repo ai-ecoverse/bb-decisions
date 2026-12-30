@@ -91,7 +91,7 @@ export function languageShares(counts: LanguageCounts): LanguageShare[] {
 const ENOUGH = 5;
 
 export interface Changes {
-  /** The last event that was counted. */
+  /** The last event that was looked at. */
   seq: number;
   counts: LanguageCounts;
 }
@@ -122,8 +122,8 @@ export function addChanges(
       if (row === undefined) continue;
       if (row.kind === "turn") read(row.children ?? []);
       const seq = row.sourceSeqEnd ?? 0;
-      if (row.workKind !== "file-change" || row.change === undefined || seq <= from) continue;
       next.seq = Math.max(next.seq, seq);
+      if (row.workKind !== "file-change" || row.change === undefined || seq <= from) continue;
       const language = languageOf(row.change.path);
       // Text elsewhere is the agent's notes and messages.
       if (language === null || (language === "text" && !isWithin(row.change.path))) continue;

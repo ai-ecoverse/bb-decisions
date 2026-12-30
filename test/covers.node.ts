@@ -128,13 +128,26 @@ async function load() {
             })),
           }) as never,
         // As bb does it, a finished turn has its rows only on request.
-        timeline: async (asked: { threadId: string; includeNestedRows?: boolean }) => {
-          const rows = (answers.get(asked.threadId) ?? []) as Array<{ kind: string }>;
+        timeline: async (asked: {
+          threadId: string;
+          includeNestedRows?: boolean;
+          beforeAnchorSeq?: number;
+        }) => {
+          const all = (answers.get(asked.threadId) ?? []) as Array<{ kind: string; page?: number }>;
+          // Rows with a `page` come on their own, the one with the highest number first.
+          const pages = all.map(({ page }) => page ?? 0);
+          const page = Math.max(
+            ...pages.filter((one) => one < (asked.beforeAnchorSeq ?? Infinity)),
+          );
+          const rows = all.filter((row) => (row.page ?? 0) === page);
+          const isLast = pages.every((one) => one >= page);
           return {
             rows: rows.map((row) =>
-              row.kind === "turn" && !asked.includeNestedRows ? { ...row, children: null } : row,
+              row.kind === "turn" && !asked.includeNestedRows
+                ? Object.assign({}, row, { children: null })
+                : row,
             ),
-            timelinePage: { olderCursor: null },
+            timelinePage: { olderCursor: isLast ? null : { anchorSeq: page, anchorId: "turn" } },
           } as never;
         },
         events: {
@@ -263,6 +276,17 @@ describe("covers", () => {
     assert.deepEqual((await settle("thr_a")).get("thr_a")!.languages, [
       { name: "swift", share: 0.8 },
       { name: "text", share: 0.2 },
+    ]);
+    // While nobody read, more than one page came. `page` is the first event on it.
+    const page = (count: number) => {
+      const start = seq + 1;
+      return { kind: "turn", page: start, children: Array(count).fill("e.lua").map(change) };
+    };
+    const seen = { kind: "turn", page: 1, children: [...first, ...next] };
+    answers.set("thr_a", [seen, page(10), page(5)]);
+    assert.deepEqual((await settle("thr_a")).get("thr_a")!.languages, [
+      { name: "lua", share: 0.8 },
+      { name: "swift", share: 0.2 },
     ]);
   });
 
