@@ -372,10 +372,11 @@ function ContextPictures({
 }
 
 function FilmOrModel({ media, label }: { media: CardMedia; label: string }) {
+  // By its source, so that a corrected file gets a new try after one that failed.
   return media.kind === "film" ? (
-    <Film media={media} label={label} />
+    <Film key={media.src} media={media} label={label} />
   ) : (
-    <Model media={media} label={label} />
+    <Model key={media.src} media={media} label={label} />
   );
 }
 
