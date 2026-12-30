@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, it, mock } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
-import type { WorkSearch } from "../lib/decisions-contract.ts";
+import type { ProjectIssues, WorkSearch } from "../lib/decisions-contract.ts";
 
 const node = (typename: string, number: number, title: string) => ({
   __typename: typename,
@@ -34,6 +34,7 @@ async function withSearch(
     app: ReturnType<typeof createFakePluginHost>["harness"],
     asked: () => Promise<string[]>,
   ) => Promise<void>,
+  origin = async () => ({ owner: "example", repo: "garden" }),
 ) {
   const folder = await mkdtemp(join(tmpdir(), "fake-gh-"));
   const nodes = [
@@ -41,7 +42,19 @@ async function withSearch(
     node("PullRequest", 9, "Prune the roses"),
     node("Issue", 4, "Roses wilt"),
   ];
-  const reply = JSON.stringify({ data: { found: { issueCount: 3, nodes } } });
+  const reply = JSON.stringify({
+    data: {
+      found: { issueCount: 3, nodes },
+      repository: {
+        nameWithOwner: "me/garden",
+        hasIssuesEnabled: true,
+        issues: {
+          nodes: [{ ...node("Issue", 4, "Mine"), repository: { nameWithOwner: "me/garden" } }],
+        },
+        parent: null,
+      },
+    },
+  });
   // The searches run at the same time, so each call has a file of its own.
   await writeFile(
     join(folder, "gh"),
@@ -60,9 +73,12 @@ async function withSearch(
   const { bb, harness } = createFakePluginHost({
     pluginId: "decisions",
     agentSkillIds: ["configure-gtd-naming"],
+    experimental_callHostRpc: origin,
     sdk: {
       subscribe: () => () => {},
       projects: {
+        get: async () =>
+          ({ sources: [{ hostId: "host_shed", path: "/garden", isDefault: true }] }) as never,
         list: async () =>
           [
             {
@@ -137,5 +153,34 @@ describe("searching pull requests and issues", () => {
       assert.match(found.stdout, /There are more/);
       assert.equal((await behavior.runCli(["search", "r"])).exitCode, 2);
     });
+  });
+});
+
+describe("the issues of a project", () => {
+  it("come from the fork its checkout has as origin, not from what bb has on record", async () => {
+    await withSearch(
+      async ({ behavior }, asked) => {
+        const answer = (await behavior.callRpc("listIssues", {
+          projectId: "proj_garden",
+        })) as ProjectIssues;
+        assert.equal(answer.repo, "me/garden");
+        assert.deepEqual(
+          answer.results.map(({ title, threadId }) => [title, threadId]),
+          [["Mine", "thr_issue"]],
+        );
+        assert.match((await asked()).join("\n"), /owner: "me", name: "garden"/);
+      },
+      async () => ({ owner: "me", repo: "garden" }),
+    );
+  });
+
+  it("come from the repository on record while the machine is away", async () => {
+    await withSearch(
+      async ({ behavior }, asked) => {
+        await behavior.callRpc("listIssues", { projectId: "proj_garden" });
+        assert.match((await asked()).join("\n"), /owner: "example", name: "garden"/);
+      },
+      async () => Promise.reject(new Error("away")),
+    );
   });
 });
