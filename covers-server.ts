@@ -8,6 +8,7 @@ import {
   type BbPluginApi,
   type ExperimentalHostClient,
 } from "@get-bb/plugin-sdk";
+import { z } from "zod";
 import { listOpenThreads } from "./lib/coordinator-threads.ts";
 import {
   COVER_PICTURE_PATH,
@@ -35,6 +36,12 @@ import {
 } from "./lib/covers.ts";
 import { createCoverStore, type CoverRow } from "./lib/cover-store.ts";
 import { DECISION_TAGS } from "./lib/decisions-contract.ts";
+import {
+  addChanges,
+  languageCountsSchema,
+  languagesOf,
+  type LanguageCounts,
+} from "./lib/languages.ts";
 import type { gitButlerHostContract } from "./lib/gitbutler-contract.ts";
 
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
@@ -68,6 +75,10 @@ const INCOMPLETE = 0;
 const COPY_TIMEOUT_MS = 45_000;
 const PROJECT_TIMEOUT_MS = 180_000;
 const PROJECT_AGE_MS = 6 * 3_600_000;
+const LANGUAGES_AGE_MS = 24 * 3_600_000;
+const LANGUAGES_TIMEOUT_MS = 60_000;
+/** What the store calls a project's languages, apart from its pictures. */
+const LANGUAGES = "languages:";
 const MAX_ATTACHMENT_BYTES = 20 * 1_048_576;
 
 export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
@@ -187,6 +198,9 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       ...new Set(threads.flatMap((thread) => [thread.id, thread.projectId])),
     ]);
     const totals = store.totals(threads.map((thread) => thread.id));
+    const written = new Map(
+      [...new Set(threads.map(({ projectId }) => projectId))].map((id) => [id, countsOf(id)]),
+    );
     return new Map(
       threads.map((thread) => {
         const row = recordOf(thread, byProject.get(thread.projectId), leads, rows.get(thread.id));
@@ -208,6 +222,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
                 : null,
             turns: row.turns,
             createdAt: thread.createdAt,
+            languages: languagesOf(row.changes, written.get(thread.projectId) ?? {}),
           },
         ];
       }),
@@ -281,6 +296,11 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
 
   const readAnswers = async (thread: Thread, row: CoverRow): Promise<FoundPicture[]> => {
     const found: FoundPicture[] = [];
+    const seen: unknown[] = [];
+    // All at once: the newest page comes first, and what was counted before is told by its place.
+    const count = () => {
+      row.changes = addChanges(row.changes, seen, thread.environmentPath);
+    };
     const isFirst = row.readAt === null || row.readAt === INCOMPLETE;
     const pages = isFirst ? TIMELINE.first : TIMELINE.next;
     let before: { beforeAnchorSeq: number; beforeAnchorId: string } | undefined;
@@ -293,12 +313,17 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
         signal: deps.signal,
       });
       found.push(...timelinePictures(rows));
+      seen.push(...rows);
       const older = timelinePage.olderCursor;
-      if (older === null) return found;
+      if (older === null) {
+        count();
+        return found;
+      }
       before = { beforeAnchorSeq: older.anchorSeq, beforeAnchorId: older.anchorId };
       await pause();
     }
     if (isFirst) row.isWhole = false;
+    count();
     return found;
   };
 
@@ -325,6 +350,59 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     }
     store.writeProject(project.id, key, now);
     return pictures !== null && before + pictures.length > 0;
+  };
+
+  // ── What projects are written in ──────────────────────────────────────────
+  const languageKeySchema = z.object({
+    commit: z.string().nullable(),
+    counts: languageCountsSchema,
+  });
+  const languagesRead = (projectId: string) => {
+    const read = store.projectRead(LANGUAGES + projectId);
+    if (read === null || read.key === null) return null;
+    return languageKeySchema.safeParse(JSON.parse(read.key)).data ?? null;
+  };
+  const countsOf = (projectId: string): LanguageCounts => languagesRead(projectId)?.counts ?? {};
+
+  /** Asks the project's machine, once a day. */
+  const readLanguages = async (project: Project, connected: ReadonlySet<string>) => {
+    const source = project.sources.find(({ isDefault }) => isDefault) ?? project.sources[0];
+    if (!source || project.kind === "personal" || !connected.has(source.hostId)) return;
+    const name = LANGUAGES + project.id;
+    const now = Date.now();
+    if (now - (store.projectRead(name)?.readAt ?? 0) < LANGUAGES_AGE_MS) return;
+    const known = languagesRead(project.id);
+    // Written first, so that one that fails isn't asked again at once.
+    store.writeProject(name, known === null ? null : JSON.stringify(known), now);
+    try {
+      const { commit, counts } = await deps.host.call(
+        "projectLanguages",
+        { cwd: source.path, known: known?.commit ?? null },
+        { hostId: source.hostId, timeoutMs: LANGUAGES_TIMEOUT_MS, signal: deps.signal },
+      );
+      if (counts === null) return;
+      store.writeProject(name, JSON.stringify({ commit, counts }), now);
+      changed(false);
+    } catch (error) {
+      if (deps.signal.aborted) return;
+      bb.log.warn(`covers: languages of ${project.id} could not be read: ${String(error)}`);
+    }
+    await pause();
+  };
+  const connectedHosts = async () =>
+    new Set(
+      (await bb.sdk.hosts.list())
+        .filter(({ status }) => status === "connected")
+        .map(({ id }) => id),
+    );
+  const readAllLanguages = async () => {
+    const all = await projects();
+    const connected = await connectedHosts();
+    for (const project of all.values()) {
+      if (deps.signal.aborted) return;
+      await readLanguages(project, connected);
+    }
+    store.keepOwners(LANGUAGES, new Set([...all.keys()].map((id) => LANGUAGES + id)));
   };
 
   const failures = new Map<string, number>();
@@ -399,7 +477,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
   const readThread = async (thread: Thread) => {
     const project = (await projects([thread.projectId])).get(thread.projectId);
     const row = recordOf(thread, project, await knownCoordinators());
-    const { readSeq, turns } = row;
+    const { readSeq, turns, changes } = row;
     if (row.readAt === thread.latestAttentionAt) return;
     const found = [...(await readRequests(thread, row)), ...(await readAnswers(thread, row))];
     if (deps.signal.aborted) return;
@@ -428,7 +506,7 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       readAt: thread.latestAttentionAt,
       settledAt: thread.archivedAt,
       // The next read, in an hour at the latest, finds all of it again.
-      ...(!isDone && { readSeq, turns, readAt: INCOMPLETE }),
+      ...(!isDone && { readSeq, turns, changes, readAt: INCOMPLETE }),
     });
     keepTiles(thread);
     changed(hasNewProject || isCoordinator(thread));
@@ -477,13 +555,16 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     const open = await listOpen();
     await coversOf(open);
     const rows = store.rows(open.map((thread) => thread.id));
-    await enqueue(
-      open
-        .filter((thread) => thread.visibility === "visible" && thread.deletedAt === null)
-        .filter((thread) => rows.get(thread.id)?.readAt !== thread.latestAttentionAt)
-        .sort((one, other) => other.latestAttentionAt - one.latestAttentionAt)
-        .map((thread) => thread.id),
-    );
+    await Promise.all([
+      readAllLanguages(),
+      enqueue(
+        open
+          .filter((thread) => thread.visibility === "visible" && thread.deletedAt === null)
+          .filter((thread) => rows.get(thread.id)?.readAt !== thread.latestAttentionAt)
+          .sort((one, other) => other.latestAttentionAt - one.latestAttentionAt)
+          .map((thread) => thread.id),
+      ),
+    ]);
   };
 
   bb.events.on("thread.created", async ({ thread }) => {
@@ -491,6 +572,9 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       const project = (await projects([thread.projectId])).get(thread.projectId);
       recordOf(thread, project, await knownCoordinators());
       changed(false);
+      if (project !== undefined && store.projectRead(LANGUAGES + project.id) === null) {
+        await readLanguages(project, await connectedHosts());
+      }
     } catch (error) {
       // The next list gives it one.
       if (!deps.signal.aborted) {
@@ -676,6 +760,13 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
           exitCode: 0,
           stdout: `${[
             `Hue ${cover.hue} (${cover.hueFrom})`,
+            ...(cover.languages.length === 0
+              ? []
+              : [
+                  `Written in ${cover.languages
+                    .map(({ name, share }) => `${name} ${Math.round(share * 100)} %`)
+                    .join(", ")}`,
+                ]),
             ...cover.pictures.map(
               ({ hash, width, height, from }) => `${hash}  ${width} x ${height}  ${from}`,
             ),
@@ -686,15 +777,18 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
     }),
   };
 
-  /** Each thread's colour and thumbnail, for lists that name threads. */
+  /** Each thread's colour, thumbnail and languages, for lists that name threads. */
   const looksOf = async (threads: readonly Thread[]) =>
-    [...(await coversOf(threads)).values()].map(({ threadId, hue, pictures, createdAt }) => ({
-      threadId,
-      hue,
-      createdAt,
-      // Its project's would be the same for all threads there.
-      picture: pictures.find(({ from }) => from !== "readme" && from !== "repo")?.hash ?? null,
-    }));
+    [...(await coversOf(threads)).values()].map(
+      ({ threadId, hue, pictures, createdAt, languages }) => ({
+        threadId,
+        hue,
+        createdAt,
+        languages,
+        // Its project's would be the same for all threads there.
+        picture: pictures.find(({ from }) => from !== "readme" && from !== "repo")?.hash ?? null,
+      }),
+    );
 
   return { handlers, commands, coversOfCoordinators, looksOf, huesOf, store };
 }

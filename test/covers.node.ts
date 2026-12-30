@@ -39,7 +39,12 @@ async function load() {
   const metadata = new Map<string, Record<string, unknown>>();
   const files = new Map<string, PictureCopy>();
   const asked: string[] = [];
-  const state = { isHostUp: true, failures: 0, readme: null as PictureCopy | null };
+  const state = {
+    isHostUp: true,
+    failures: 0,
+    readme: null as PictureCopy | null,
+    languages: {} as Record<string, number>,
+  };
   const add = (id: string, extra: Record<string, unknown> = {}) => {
     threads.set(
       id,
@@ -58,6 +63,9 @@ async function load() {
     agentSkillIds: ["configure-gtd-naming"],
     experimental_callHostRpc: async ({ method, input }: { method: string; input: unknown }) => {
       const { path, data } = input as { path?: string; data?: string };
+      if (method === "projectLanguages") {
+        return { commit: "commit-1", counts: state.languages };
+      }
       if (method === "projectPictures") {
         const pictures =
           state.readme === null
@@ -190,6 +198,14 @@ async function load() {
   };
 }
 
+const until = async (isSo: () => Promise<boolean>) => {
+  for (let round = 0; round < 200; round++) {
+    if (await isSo()) return;
+    await pause(20);
+  }
+  throw new Error("It never came.");
+};
+
 const copies = (bb: { storage: { experimental_directory(): string } }) => {
   const folder = join(bb.storage.experimental_directory(), "covers");
   return existsSync(folder) ? readdirSync(folder) : [];
@@ -207,7 +223,39 @@ describe("covers", () => {
       total: null,
       turns: null,
       createdAt: 1_000,
+      languages: [],
     });
+  });
+
+  it("says what a thread changed, or what its project is written in", async () => {
+    const { add, answers, covers, harness, settle, state, threads } = await load();
+    state.languages = { typescript: 6_200, rust: 2_900, shell: 900, data: 90_000 };
+    add("thr_a", { environmentPath: "/work/garden" });
+    await harness.emitThreadEvent("thread.created", { thread: threads.get("thr_a")! });
+    const project = [
+      { name: "typescript", share: 0.6 },
+      { name: "rust", share: 0.3 },
+    ];
+    await until(async () => (await covers()).get("thr_a")!.languages.length > 0);
+    assert.deepEqual((await covers()).get("thr_a")!.languages, project);
+
+    let seq = 0;
+    const change = (path: string) => ({
+      kind: "work",
+      workKind: "file-change",
+      sourceSeqEnd: ++seq,
+      change: { path },
+    });
+    const first = ["a.swift", "b.swift", "c.swift", "/work/garden/README.md"].map(change);
+    answers.set("thr_a", [{ kind: "turn", children: first }]);
+    assert.deepEqual((await settle("thr_a")).get("thr_a")!.languages, project, "Four are too few");
+    // The same rows come again with the new ones, and notes elsewhere don't count.
+    const next = ["d.swift", "/tmp/notes.md", "/work/garden-2/plan.md"].map(change);
+    answers.set("thr_a", [{ kind: "turn", children: [...first, ...next] }]);
+    assert.deepEqual((await settle("thr_a")).get("thr_a")!.languages, [
+      { name: "swift", share: 0.8 },
+      { name: "text", share: 0.2 },
+    ]);
   });
 
   it("copies what the user sent and what the agent showed, and serves it", async () => {

@@ -1,7 +1,12 @@
 // RPC methods behind the homepage Decisions section and the sidebar's
 // coordinator rows. Spread into `gtdSidebarRpcContract`.
 import { z } from "zod";
-import { COVER_TAG, coverSchema, coversContractEntries } from "./covers-contract.ts";
+import {
+  COVER_TAG,
+  coverSchema,
+  coversContractEntries,
+  languagesSchema,
+} from "./covers-contract.ts";
 import { cardItemSchema, contextImageSchema, coordinatorMetricsSchema } from "./decisions.ts";
 import { rolledUpProjectSchema } from "./coordinator-projects.ts";
 import { topicsContractEntries } from "./topics-contract.ts";
@@ -177,8 +182,9 @@ export const queueSchema = z.object({
       hue: z.number(),
       /** The hash of its thumbnail; null while it has no picture of its own. */
       picture: z.string().nullable(),
-      /** When it was created. The app gives a thread its texture by that. */
       createdAt: z.number(),
+      /** What it's written in, the largest share first. The app draws a thread by that. */
+      languages: languagesSchema,
     }),
   ),
   held: z.array(

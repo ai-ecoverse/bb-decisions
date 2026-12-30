@@ -43,6 +43,7 @@ import {
 } from "./lib/self-snooze.ts";
 import {
   coverMigrations,
+  languageMigrations,
   lastingColourMigrations,
   newestCoversMigrations,
 } from "./lib/cover-store.ts";
@@ -192,6 +193,7 @@ const forkMigrationOrder = [
   ...topicMigrations,
   ...newestCoversMigrations,
   ...lastingColourMigrations,
+  ...languageMigrations,
 ];
 const upstreamMigrationOrder = [
   ...baseMigrations,
@@ -204,6 +206,7 @@ const upstreamMigrationOrder = [
   ...topicMigrations,
   ...newestCoversMigrations,
   ...lastingColourMigrations,
+  ...languageMigrations,
 ];
 const currentUpstreamMigrationOrder = [
   ...baseMigrations,
@@ -216,6 +219,7 @@ const currentUpstreamMigrationOrder = [
   ...topicMigrations,
   ...newestCoversMigrations,
   ...lastingColourMigrations,
+  ...languageMigrations,
 ];
 // Upstream then appended the retired Bots tables, so a pure upstream database
 // from after that has them where the fork's own tables would go.
@@ -230,6 +234,7 @@ const upstreamWithBotsMigrationOrder = [
   ...topicMigrations,
   ...newestCoversMigrations,
   ...lastingColourMigrations,
+  ...languageMigrations,
 ];
 
 function migrationHash(statement: string): string {
