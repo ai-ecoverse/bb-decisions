@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `listSinceRead` and `bb decisions since-read` say how much a thread did since you last read
+  it: the calls it made, spread over the time since, its commits, and the lines it added and
+  removed, also those not committed yet. DoubbleVision sizes the tiles of threads at work by it.
 - `listUpNext` says what the project of each automation is called (`projectName`), and has the
   title of an archived thread that an automation names, where it said "thread".
 - `listQueue` has the colour, the thumbnail and the creation date of each thread that waits,

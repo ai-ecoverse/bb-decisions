@@ -1,11 +1,13 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { coversHostContractEntries } from "./covers-contract.ts";
+import { sinceReadHostContractEntries } from "./since-read-contract.ts";
 import { topicsHostContractEntries } from "./topics-contract.ts";
 
 export const gitButlerHostContract = defineRpcContract({
   ...coversHostContractEntries,
   ...topicsHostContractEntries,
+  ...sinceReadHostContractEntries,
   branchSummary: {
     experimental_retryable: true,
     input: z.object({ cwd: z.string().trim().min(1) }),

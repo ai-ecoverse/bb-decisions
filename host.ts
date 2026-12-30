@@ -4,6 +4,7 @@ import { parseGitButlerBranchSummary } from "./lib/gitbutler.ts";
 import { parseGithubRemote } from "./lib/github-repo.ts";
 import { copyFrom, projectPictures, readmePicture } from "./lib/cover-host.ts";
 import { gitButlerHostContract } from "./lib/gitbutler-contract.ts";
+import { workSince } from "./lib/since-read-host.ts";
 import { breather } from "./lib/topic-groups.ts";
 import { findTopics } from "./lib/topics.ts";
 
@@ -23,6 +24,7 @@ export default experimental_defineHostEntry({
         signal: context.signal,
       }),
     findTopics: (input, context) => findTopics(input, breather(context.signal)),
+    workSince: (input, context) => workSince(input, context.signal),
     async branchSummary({ cwd }, context) {
       try {
         const { stdout } = await execFileAsync("but", ["status", "--json"], {
