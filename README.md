@@ -132,11 +132,11 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 ## Up next
 
-`listUpNext` returns what goes on and what comes, for a widget: the threads at work with when they began, when each is expected to be done and its colour (`running`, up to 8), the automations that start an agent next (up to 12) and the snoozes that end next (up to 12). `omitted` counts the others, `active` all threads at work and `unread` the pieces of work with news. With a `coordinatorId` it's only what belongs to that coordinator, by the rule of the queue. Times are ISO 8601 in UTC. `automations` is null if they couldn't be read, and a `hue` if the colours couldn't be. It's the one that `covers` has. `bb decisions up-next` prints it.
+`listUpNext` returns what goes on and what comes, for a widget: the threads at work with when they began, when each is expected to be done and its colour (`running`, up to 8), the automations that start an agent next, each with its project's name (up to 12), and the snoozes that end next (up to 12). `omitted` counts the others, `active` all threads at work and `unread` the pieces of work with news. With a `coordinatorId` it's only what belongs to that coordinator, by the rule of the queue. Times are ISO 8601 in UTC. `automations` is null if they couldn't be read, and a `hue` if the colours couldn't be. It's the one that `covers` has. `bb decisions up-next` prints it.
 
 It says what DoubbleVision says in its empty Inbox. [test/up-next-cases.json](test/up-next-cases.json) has the cases that both are tested with, so change them together. The rules for who works, what comes and who wakes are all here. Two are the app's to repeat, as they change while a widget shows: `expectedEnd` moves on with the clock, and snoozes that end around the same time are one mark, by the days of the reader's time zone.
 
-It reads bb's list of open threads and its automations, and the plugin's own database. No thread is read, and GitHub isn't asked.
+It reads bb's list of open threads and its automations, and the plugin's own database. If an automation names an archived thread by its id, that thread's title is looked up. GitHub isn't asked.
 
 ## Covers
 

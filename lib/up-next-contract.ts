@@ -35,6 +35,11 @@ export const upNextSchema = z.object({
         at: time,
         /** Null if it begins a thread of its own. */
         threadId: z.string().nullable(),
+        /**
+         * What its project is called, for one whose thread says nothing. Null if bb doesn't
+         * say; always there since it was added, so an app can tell an older plugin.
+         */
+        projectName: z.string().nullable().optional(),
       }),
     )
     .nullable(),

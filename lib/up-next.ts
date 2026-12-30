@@ -45,6 +45,8 @@ export interface UpNextSources<T extends UpNextThread> {
   automations: readonly AutomationRow[] | null;
   coordinators: ReadonlySet<string>;
   projectName(projectId: string): string | undefined;
+  /** What a thread is called that isn't among `threads`, such as an archived one. */
+  otherTitle?: ((threadId: string) => string | undefined) | undefined;
   /** Null for a thread without a colour. */
   hueOf(threadId: string): number | null;
   /** What belongs to the coordinator that is asked about; all without one. */
@@ -92,24 +94,24 @@ const short = (words: string) => {
     : words;
 };
 
-const wholeTitle = (thread: UpNextThread) => {
+export const wholeTitle = (thread: Pick<UpNextThread, "title" | "titleFallback">) => {
   const title = thread.title?.trim() || thread.titleFallback?.trim() || "Untitled thread";
   return title.replace(/\s+[Cc]oordinator$/u, "") || title;
 };
 
+const MENTION =
+  /(?:\b(thread|project)\s+)?(?:@(?:thread|project):)?\b(thr|proj)_[a-z0-9]+\b(?:#msg=\d+)?/giu;
+
 /** Names in the place of ids, as nobody knows a thread by its id. */
 function withNames(words: string, nameOf: (id: string) => string | undefined): string {
-  return words.replace(
-    /(?:\b(thread|project)\s+)?(?:@(?:thread|project):)?\b(thr|proj)_[a-z0-9]+\b(?:#msg=\d+)?/giu,
-    (all: string, before: string | undefined, prefix: string) => {
-      const id = /(?:thr|proj)_[a-z0-9]+/iu.exec(all)![0];
-      const name = nameOf(id);
-      const kind = prefix.toLowerCase() === "thr" ? "thread" : "project";
-      if (name !== undefined) return before === undefined ? name : `${before} ${name}`;
-      // "The thread thr_…" has said so already.
-      return before?.toLowerCase() === kind ? before : [before, kind].filter(Boolean).join(" ");
-    },
-  );
+  return words.replace(MENTION, (all: string, before: string | undefined, prefix: string) => {
+    const id = /(?:thr|proj)_[a-z0-9]+/iu.exec(all)![0];
+    const name = nameOf(id);
+    const kind = prefix.toLowerCase() === "thr" ? "thread" : "project";
+    if (name !== undefined) return before === undefined ? name : `${before} ${name}`;
+    // "The thread thr_…" has said so already.
+    return before?.toLowerCase() === kind ? before : [before, kind].filter(Boolean).join(" ");
+  });
 }
 
 const iso = (time: number) => new Date(time).toISOString();
@@ -159,7 +161,7 @@ function agenda(automations: readonly AutomationRow[], now: number) {
       if (enabled !== true || problem || !nextRunAt || nextRunAt <= now) return [];
       if (id === undefined || execution?.mode !== "agent") return [];
       const threadId = execution.targetThreadId ?? null;
-      return [{ id, name: name ?? "", at: nextRunAt, threadId, projectId: project?.id }];
+      return [{ id, name: name ?? "", at: nextRunAt, threadId, project }];
     })
     .sort(byTime);
 }
@@ -211,10 +213,32 @@ function countUnread<T extends UpNextThread>(
   return new Set(heads.filter(({ pinnedAt }) => pinnedAt === null).map(({ id }) => id)).size;
 }
 
+/** Those to come that belong to the coordinator that is asked about. */
+function wantedAgenda<T extends UpNextThread>(
+  { isWanted = () => true, isWantedProject = () => true }: UpNextSources<T>,
+  ahead: ReturnType<typeof agenda>,
+  byId: ReadonlyMap<string, T>,
+) {
+  return ahead.filter(({ threadId, project }) => {
+    const thread = threadId === null ? undefined : byId.get(threadId);
+    return thread === undefined ? isWantedProject(project?.id) : isWanted(thread);
+  });
+}
+
+/** The threads that the automations on show name and `threads` don't have. */
+export function otherThreadsNamed<T extends UpNextThread>(sources: UpNextSources<T>): string[] {
+  const byId = new Map(sources.threads.map((thread) => [thread.id, thread]));
+  const shown = wantedAgenda(sources, agenda(sources.automations ?? [], sources.now), byId);
+  const named = shown
+    .slice(0, UP_NEXT_LIMITS.automations)
+    .flatMap(({ name }) => name.match(MENTION) ?? [])
+    .flatMap((mention) => /thr_[a-z0-9]+/iu.exec(mention)?.[0] ?? []);
+  return [...new Set(named)].filter((id) => !byId.has(id));
+}
+
 export function upNext<T extends UpNextThread>(sources: UpNextSources<T>): UpNext {
   const { threads, coordinators, now } = sources;
   const isWanted = sources.isWanted ?? (() => true);
-  const isWantedProject = sources.isWantedProject ?? (() => true);
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
   const headOf = headFinder(byId);
 
@@ -227,16 +251,14 @@ export function upNext<T extends UpNextThread>(sources: UpNextSources<T>): UpNex
   const ahead = agenda(sources.automations ?? [], now);
 
   const running = atWork.filter(({ thread }) => isWanted(thread));
-  const automations = ahead.filter(({ threadId, projectId }) => {
-    const thread = threadId === null ? undefined : byId.get(threadId);
-    return thread === undefined ? isWantedProject(projectId) : isWanted(thread);
-  });
+  const automations = wantedAgenda(sources, ahead, byId);
   const snoozes = wakesOf(threads, headOf, sleepers, working, ahead).filter(({ thread }) =>
     isWanted(thread),
   );
   const nameOf = (id: string) => {
     const thread = byId.get(id);
-    return thread === undefined ? sources.projectName(id) : wholeTitle(thread);
+    if (thread !== undefined) return wholeTitle(thread);
+    return /^thr_/iu.test(id) ? sources.otherTitle?.(id) : sources.projectName(id);
   };
   const isKnown = sources.automations !== null;
   const beyond = (all: readonly unknown[], most: number) => Math.max(0, all.length - most);
@@ -252,12 +274,15 @@ export function upNext<T extends UpNextThread>(sources: UpNextSources<T>): UpNex
       };
     }),
     automations: isKnown
-      ? automations.slice(0, UP_NEXT_LIMITS.automations).map(({ id, name, at, threadId }) => ({
-          id,
-          name: short(withNames(name, nameOf)),
-          at: iso(at),
-          threadId,
-        }))
+      ? automations
+          .slice(0, UP_NEXT_LIMITS.automations)
+          .map(({ id, name, at, threadId, project }) => ({
+            id,
+            name: short(withNames(name, nameOf)),
+            at: iso(at),
+            threadId,
+            projectName: project?.name ?? null,
+          }))
       : null,
     snoozes: snoozes.slice(0, UP_NEXT_LIMITS.snoozes).map(({ thread, at }) => ({
       threadId: thread.id,

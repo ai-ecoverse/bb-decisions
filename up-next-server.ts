@@ -1,12 +1,12 @@
 // What goes on and what comes, for a widget: bb's own lists are megabytes, this is a few
-// kilobytes. Nothing is asked of GitHub, and no thread is read.
+// kilobytes. Nothing is asked of GitHub, and of threads only the names.
 import { cliCommand, type BbPluginApi } from "@get-bb/plugin-sdk";
 import type { AutomationRow } from "./lib/automations.ts";
 import { listOpenThreads } from "./lib/coordinator-threads.ts";
 import type { ThreadLifecycleRow } from "./lib/lifecycle.ts";
 import { coordinatorFinder } from "./lib/thread-families.ts";
 import type { UpNext } from "./lib/up-next-contract.ts";
-import { upNext } from "./lib/up-next.ts";
+import { otherThreadsNamed, upNext, wholeTitle } from "./lib/up-next.ts";
 
 type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number];
 
@@ -21,6 +21,20 @@ export interface UpNextDeps {
 }
 
 export function registerUpNext(bb: BbPluginApi, deps: UpNextDeps) {
+  /** Most are archived. One that's gone or can't be read is only "thread". */
+  const titlesOf = async (threadIds: string[]): Promise<ReadonlyMap<string, string>> => {
+    if (threadIds.length === 0) return new Map();
+    try {
+      const { signal } = deps;
+      const limit = threadIds.length;
+      const threads = await bb.sdk.threads.list({ threadIds, archived: true, limit, signal });
+      return new Map(threads.map((thread) => [thread.id, wholeTitle(thread)]));
+    } catch (error) {
+      bb.log.warn(`up next: archived threads could not be read: ${String(error)}`);
+      return new Map();
+    }
+  };
+
   const listUpNext = async ({
     coordinatorId,
   }: {
@@ -44,20 +58,22 @@ export function registerUpNext(bb: BbPluginApi, deps: UpNextDeps) {
       }),
     ]);
     const { ofThread, ofProject } = coordinatorFinder(open, coordinators, projects);
-    return upNext({
+    const sources = {
       threads,
       automations,
       snoozeRow: deps.snoozeRow,
       coordinators: new Set(coordinators.map((thread) => thread.id)),
-      projectName: (id) => projects.get(id)?.name,
-      hueOf: (threadId) => hues?.get(threadId) ?? null,
+      projectName: (id: string) => projects.get(id)?.name,
+      hueOf: (threadId: string) => hues?.get(threadId) ?? null,
       now: Date.now(),
       ...(coordinatorId !== undefined && {
         isWanted: (thread: Thread) => ofThread(thread)?.id === coordinatorId,
         isWantedProject: (id: string | undefined) =>
           id !== undefined && ofProject(id)?.id === coordinatorId,
       }),
-    });
+    };
+    const titles = await titlesOf(otherThreadsNamed(sources));
+    return upNext({ ...sources, otherTitle: (id) => titles.get(id) });
   };
 
   const time = (iso: string) => iso.slice(0, 16).replace("T", " ");

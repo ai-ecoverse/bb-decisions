@@ -17,7 +17,7 @@ const automationRowSchema = z.object({
       .optional(),
     problem: z.string().nullish(),
   }),
-  project: z.object({ id: z.string().optional() }).optional(),
+  project: z.object({ id: z.string().optional(), name: z.string().nullish() }).optional(),
 });
 export type AutomationRow = z.output<typeof automationRowSchema>;
 
