@@ -9,8 +9,10 @@ import { Checkbox } from "../../vendor/ui/src/checkbox.tsx";
 import { cn } from "../../vendor/ui/src/utils.ts";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
+import { extensionOf, mediaKindOf } from "../../lib/card-media";
 import { isPutOff, type CardItem, type ContextImage } from "../../lib/decisions";
 import { formatWakeTime } from "../../lib/lifecycle";
+import { Film, Model, type CardMedia } from "./card-media";
 import { report } from "./report";
 import { ActionButton, Caption, Icon, ReplyBox, Settled } from "./decision-ui";
 
@@ -45,11 +47,10 @@ export function CardItems({
         <CardQuestion
           key={item.id}
           item={item}
-          imageSrc={(index) => cardImageSrc(threadId, item, "index", index, postedAt)}
-          contextPictures={(item.contextImages ?? []).map(({ size }, index) => ({
-            src: cardImageSrc(threadId, item, "contextIndex", index, postedAt),
-            size,
-          }))}
+          optionMedia={(index) => cardMedia(threadId, item, "index", index, postedAt)}
+          contextPictures={(item.contextImages ?? []).map(({ size }, index) =>
+            Object.assign(cardMedia(threadId, item, "contextIndex", index, postedAt), { size }),
+          )}
           pending={act.isPending}
           onAnswer={(answer) => run(item, "answer", answer)}
         />
@@ -197,13 +198,13 @@ function ItemLine({
 
 function CardQuestion({
   item,
-  imageSrc,
+  optionMedia,
   contextPictures,
   pending,
   onAnswer,
 }: {
   item: CardItem;
-  imageSrc: (index: number) => string | null;
+  optionMedia: (index: number) => CardMedia;
   contextPictures: readonly ContextPicture[];
   pending: boolean;
   onAnswer: (answer: string) => void;
@@ -214,7 +215,7 @@ function CardQuestion({
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="text-muted-foreground">{item.text}</span>
         {item.answer && item.images && item.options?.includes(item.answer) ? (
-          <ChosenImage src={imageSrc(item.options.indexOf(item.answer))} label={item.answer} />
+          <ChosenImage media={optionMedia(item.options.indexOf(item.answer))} label={item.answer} />
         ) : null}
         {item.answer ? (
           <span className="inline-flex items-center gap-1.5 text-foreground/90">
@@ -235,7 +236,7 @@ function CardQuestion({
         <OptionGallery
           options={item.options}
           recommended={item.recommended}
-          src={imageSrc}
+          media={optionMedia}
           pending={pending}
           onAnswer={onAnswer}
         />
@@ -271,32 +272,38 @@ function CardQuestion({
 }
 
 /**
- * A card image's source: a URL as given, or the plugin route for a file the card lists, by
- * its `index` in `images` or its `contextIndex` in `contextImages`.
+ * What a card shows at a place, and its source: a URL as given, or the plugin route for a
+ * file the card lists, by its `index` in `images` or its `contextIndex` in `contextImages`.
  */
-function cardImageSrc(
+function cardMedia(
   threadId: string,
   item: CardItem,
   by: "index" | "contextIndex",
   index: number,
   postedAt: number,
-): string | null {
+): CardMedia {
   const ref = by === "index" ? item.images?.[index] : item.contextImages?.[index]?.image;
-  if (ref === undefined) return null;
-  if (/^https?:\/\//i.test(ref)) return ref;
+  if (ref === undefined) return { kind: "image", src: null, still: null, format: "", name: "" };
+  const kind = mediaKindOf(ref);
+  const name = ref.split(/[?#]/)[0]!.split(/[\\/]/).pop()!;
+  const about = { kind, format: extensionOf(ref), name };
+  if (/^https?:\/\//i.test(ref)) return { ...about, src: ref, still: null };
   const query = new URLSearchParams({
     threadId,
     itemId: item.id,
     [by]: String(index),
     v: String(postedAt),
   });
-  return `/api/v1/plugins/decisions/http/decision-image?${query}`;
+  const src = `/api/v1/plugins/decisions/http/decision-image?${query}`;
+  return { ...about, src, still: kind === "film" ? `${src}&still=1` : null };
 }
 
-type ContextPicture = { src: string | null; size: ContextImage["size"] };
+type ContextPicture = CardMedia & { size: ContextImage["size"] };
 
 /** Stands in for a size that isn't known. The picture is fitted in, never cut. */
 const UNKNOWN_SIZE = { width: 1200, height: 900 };
+/** A film's controls need this much, however small the film. */
+const MIN_FILM_WIDTH = 320;
 
 /**
  * Pictures of one row get the same height, each in its own shape, and take their place
@@ -304,19 +311,22 @@ const UNKNOWN_SIZE = { width: 1200, height: 900 };
  * than its file. Of three or more, one left over for the last row stays as small as those
  * above it.
  */
-function contextPictureStyle(size: ContextPicture["size"], count: number): CSSProperties {
+function contextPictureStyle({ kind, size }: ContextPicture, count: number): CSSProperties {
   const { width, height } = size ?? UNKNOWN_SIZE;
+  const most = kind === "film" ? Math.max(width, MIN_FILM_WIDTH) : width;
   // Narrower would be a sliver, as with a whole web page.
   const shape = Math.max(width / height, 0.4);
   const leftOver = count > 2 ? ", max(50% - 0.25rem, 21rem)" : "";
   return {
     aspectRatio: shape,
     flex: `${shape} 1 ${shape * 10}rem`,
-    maxWidth: `min(${shape * 20}rem, ${width}px${leftOver})`,
+    maxWidth: `min(${shape * 20}rem, ${most}px${leftOver})`,
   };
 }
 
-/** What a question is about, such as the screens to approve. A click shows one full size. */
+const KIND_NAMES = { image: "Picture", film: "Film", model: "3D model" } as const;
+
+/** What a question is about, such as the screens to approve. A click shows a picture full size. */
 function ContextPictures({
   question,
   pictures,
@@ -329,21 +339,30 @@ function ContextPictures({
   const shown = pictures.map((picture, index) => ({
     ...picture,
     title: question,
-    alt: count === 1 ? "Picture" : `Picture ${index + 1} of ${count}`,
+    alt:
+      count === 1
+        ? KIND_NAMES[picture.kind]
+        : `${KIND_NAMES[picture.kind]} ${index + 1} of ${count}`,
   }));
   return (
     <>
       <ul className="flex min-w-0 flex-wrap items-start gap-2">
-        {shown.map(({ src, size, alt }, index) => (
-          <li key={src} className="min-w-0" style={contextPictureStyle(size, count)}>
-            <button
-              type="button"
-              aria-label={`View ${alt.toLowerCase()} full size`}
-              onClick={() => setZoomed(index)}
-              className="block size-full cursor-zoom-in overflow-hidden rounded-md ring-1 ring-border outline-none transition-shadow hover:ring-foreground/30 focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <TileImage src={src} alt={alt} className="aspect-auto h-full" />
-            </button>
+        {shown.map((picture, index) => (
+          <li key={picture.src} className="min-w-0" style={contextPictureStyle(picture, count)}>
+            {picture.kind === "image" ? (
+              <button
+                type="button"
+                aria-label={`View ${picture.alt.toLowerCase()} full size`}
+                onClick={() => setZoomed(index)}
+                className="block size-full cursor-zoom-in overflow-hidden rounded-md ring-1 ring-border outline-none transition-shadow hover:ring-foreground/30 focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <TileImage src={picture.src} alt={picture.alt} className="aspect-auto h-full" />
+              </button>
+            ) : (
+              <div className="size-full overflow-hidden rounded-md bg-muted/40 ring-1 ring-border">
+                <FilmOrModel media={picture} label={picture.alt} />
+              </div>
+            )}
           </li>
         ))}
       </ul>
@@ -352,101 +371,143 @@ function ContextPictures({
   );
 }
 
+function FilmOrModel({ media, label }: { media: CardMedia; label: string }) {
+  return media.kind === "film" ? (
+    <Film media={media} label={label} />
+  ) : (
+    <Model media={media} label={label} />
+  );
+}
+
 /**
  * A design question's options as image tiles: click a tile to answer with it,
- * or its zoom button to compare them full size. The grid fills the width it
- * has, so a narrow side panel shows one or two columns.
+ * or its zoom button to compare them full size. A film or a model takes clicks
+ * itself, so there the name below answers. The grid fills the width it has, so
+ * a narrow side panel shows one or two columns.
  */
 function OptionGallery({
   options,
   recommended,
-  src,
+  media,
   pending,
   onAnswer,
 }: {
   options: readonly string[];
   recommended: string | undefined;
-  src: (index: number) => string | null;
+  media: (index: number) => CardMedia;
   pending: boolean;
   onAnswer: (answer: string) => void;
 }) {
   const [zoomed, setZoomed] = useState<number | null>(null);
+  const tiles = options.map((option, index) => ({ ...media(index), title: option, alt: option }));
   return (
     <>
-      <ul className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-2">
-        {options.map((option, index) => (
-          <li key={option} className="group/tile relative flex min-w-0 flex-col">
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => onAnswer(option)}
-              aria-label={`Choose ${option}${option === recommended ? " (recommended)" : ""}`}
-              className={cn(
-                "flex min-w-0 flex-1 flex-col overflow-hidden rounded-md border bg-card text-left outline-none transition-colors",
-                "hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
-                option === recommended ? "border-foreground/40" : "border-border",
-              )}
-            >
-              <TileImage src={src(index)} alt={option} />
-              <span className="flex min-w-0 flex-col px-2 py-1.5 text-[12.5px] leading-4">
-                <span className="line-clamp-2 min-w-0 text-foreground">{option}</span>
-                {option === recommended ? (
-                  <span className="text-[11px] text-muted-foreground">Recommended</span>
-                ) : null}
-              </span>
-            </button>
-            <button
-              type="button"
-              aria-label={`View ${option} full size`}
-              onClick={() => setZoomed(index)}
-              className={cn(
-                "absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-md bg-background/80 text-muted-foreground opacity-0 outline-none transition-opacity",
-                "group-hover/tile:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
-              )}
-            >
-              <Icon name="Maximize" fallback="Search" aria-hidden className="size-3.5" />
-            </button>
-          </li>
-        ))}
+      <ul
+        className={cn(
+          "grid min-w-0 gap-2",
+          tiles.every(({ kind }) => kind === "image")
+            ? "grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))]"
+            : "grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]",
+        )}
+      >
+        {tiles.map((tile, index) => {
+          const option = tile.title;
+          const choose = {
+            type: "button",
+            disabled: pending,
+            onClick: () => onAnswer(option),
+            "aria-label": `Choose ${option}${option === recommended ? " (recommended)" : ""}`,
+          } as const;
+          const border = option === recommended ? "border-foreground/40" : "border-border";
+          const name = (
+            <span className="flex min-w-0 flex-col px-2 py-1.5 text-[12.5px] leading-4">
+              <span className="line-clamp-2 min-w-0 text-foreground">{option}</span>
+              {option === recommended ? (
+                <span className="text-[11px] text-muted-foreground">Recommended</span>
+              ) : null}
+            </span>
+          );
+          if (tile.kind !== "image") {
+            return (
+              <li
+                key={option}
+                className={cn(
+                  "flex min-w-0 flex-col overflow-hidden rounded-md border bg-card",
+                  border,
+                )}
+              >
+                <div className="aspect-[4/3] w-full bg-muted/40">
+                  <FilmOrModel media={tile} label={option} />
+                </div>
+                <button
+                  {...choose}
+                  className="flex-1 border-t border-border text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-60"
+                >
+                  {name}
+                </button>
+              </li>
+            );
+          }
+          return (
+            <li key={option} className="group/tile relative flex min-w-0 flex-col">
+              <button
+                {...choose}
+                className={cn(
+                  "flex min-w-0 flex-1 flex-col overflow-hidden rounded-md border bg-card text-left outline-none transition-colors",
+                  "hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+                  border,
+                )}
+              >
+                <TileImage src={tile.src} alt={option} />
+                {name}
+              </button>
+              <button
+                type="button"
+                aria-label={`View ${option} full size`}
+                onClick={() => setZoomed(index)}
+                className={cn(
+                  "absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-md bg-background/80 text-muted-foreground opacity-0 outline-none transition-opacity",
+                  "group-hover/tile:opacity-100 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring",
+                )}
+              >
+                <Icon name="Maximize" fallback="Search" aria-hidden className="size-3.5" />
+              </button>
+            </li>
+          );
+        })}
       </ul>
-      <PictureViewer
-        pictures={options.map((option, index) => ({
-          src: src(index),
-          title: option,
-          alt: option,
-        }))}
-        zoomed={zoomed}
-        onZoom={setZoomed}
-      />
+      <PictureViewer pictures={tiles} zoomed={zoomed} onZoom={setZoomed} />
     </>
   );
 }
 
-/** One picture full size, with the others of its question to step through. */
+/** One picture full size, with the others of its question to step through. Films and models are left out. */
 function PictureViewer({
   pictures,
   zoomed,
   onZoom,
 }: {
-  pictures: ReadonlyArray<{ src: string | null; title: string; alt: string }>;
+  pictures: ReadonlyArray<CardMedia & { title: string; alt: string }>;
   /** The picture to show, or null for none. */
   zoomed: number | null;
   onZoom: (index: number | null) => void;
 }) {
   const picture = zoomed === null ? undefined : pictures[zoomed];
   if (zoomed === null || picture === undefined) return null;
+  const stops = pictures.flatMap(({ kind }, index) => (kind === "image" ? [index] : []));
+  const at = stops.indexOf(zoomed);
   return (
     <ImageLightbox
       isOpen
       title={picture.title}
       imageAlt={picture.alt}
       imageSrc={picture.src}
-      hasMultipleImages={pictures.length > 1}
-      previousDisabled={zoomed === 0}
-      nextDisabled={zoomed === pictures.length - 1}
-      navigationStatus={`${zoomed + 1} of ${pictures.length}`}
-      onPrevious={() => onZoom(Math.max(0, zoomed - 1))}
-      onNext={() => onZoom(Math.min(pictures.length - 1, zoomed + 1))}
+      hasMultipleImages={stops.length > 1}
+      previousDisabled={at === 0}
+      nextDisabled={at === stops.length - 1}
+      navigationStatus={`${at + 1} of ${stops.length}`}
+      onPrevious={() => onZoom(stops[at - 1] ?? zoomed)}
+      onNext={() => onZoom(stops[at + 1] ?? zoomed)}
       onClose={() => onZoom(null)}
     />
   );
@@ -486,11 +547,20 @@ function TileImage({
   );
 }
 
-function ChosenImage({ src, label }: { src: string | null; label: string }) {
-  if (src === null) return null;
+/** The image that was chosen, or the still of a film. A model has none. */
+function ChosenImage({ media, label }: { media: CardMedia; label: string }) {
+  const [failed, setFailed] = useState(false);
+  const src = media.kind === "image" ? media.src : media.still;
+  if (src === null || (failed && media.kind !== "image")) return null;
   return (
     <span className="mt-1 flex w-40 overflow-hidden rounded-md border border-border bg-muted/40">
-      <img src={src} alt={label} loading="lazy" className="aspect-[4/3] w-full object-contain" />
+      <img
+        src={src}
+        alt={label}
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="aspect-[4/3] w-full object-contain"
+      />
     </span>
   );
 }

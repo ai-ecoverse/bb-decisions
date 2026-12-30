@@ -607,6 +607,14 @@ describe("pictures of what a question is about", () => {
     expect(parse({ contextImages: ["/x/notes.md"] }).success).toBe(false);
   });
 
+  test("films and models can take a picture's place", () => {
+    const films = ["/x/a.mp4", "/x/b.m4v", "/x/c.MOV", "https://e.com/d.webm"];
+    const models = ["/x/a.glb", "/x/b.usdz", "https://e.com/c.stl"];
+    expect(parse({ contextImages: films }).success).toBe(true);
+    expect(parse({ options: ["A", "B", "C"], images: models }).success).toBe(true);
+    expect(parse({ contextImages: ["/x/a.avi"] }).success).toBe(false);
+  });
+
   test("an agent that sends them as the options' images is told where they go", () => {
     const refused = parse({ options: ["Approve", "Not yet"], images: screens });
     expect(refused.error?.issues.map((issue) => issue.message).join()).toContain("contextImages");

@@ -2,6 +2,7 @@ import { experimental_execHostFile as execFileAsync } from "@get-bb/plugin-sdk/p
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { parseGitButlerBranchSummary } from "./lib/gitbutler.ts";
 import { parseGithubRemote } from "./lib/github-repo.ts";
+import { filmStill, readMediaPart } from "./lib/card-media-host.ts";
 import { copyFrom, projectPictures, readmePicture } from "./lib/cover-host.ts";
 import { gitButlerHostContract } from "./lib/gitbutler-contract.ts";
 import { projectLanguages } from "./lib/languages-host.ts";
@@ -12,6 +13,8 @@ import { findTopics } from "./lib/topics.ts";
 export default experimental_defineHostEntry({
   contract: gitButlerHostContract,
   handlers: {
+    readMediaPart: (input) => readMediaPart(input),
+    filmStill: ({ path }, context) => filmStill(path, context.signal),
     copyPicture: (input, context) =>
       copyFrom(input, { tempDir: context.experimental_paths.tempDir, signal: context.signal }),
     projectPictures: (input, context) =>

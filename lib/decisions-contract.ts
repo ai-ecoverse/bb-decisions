@@ -7,6 +7,7 @@ import {
   coversContractEntries,
   languagesSchema,
 } from "./covers-contract.ts";
+import { mediaKindSchema } from "./card-media.ts";
 import { cardItemSchema, contextImageSchema, coordinatorMetricsSchema } from "./decisions.ts";
 import { rolledUpProjectSchema } from "./coordinator-projects.ts";
 import { topicsContractEntries } from "./topics-contract.ts";
@@ -143,14 +144,16 @@ export const queueEntrySchema = z.object({
   text: z.string(),
   short: z.string().max(32).nullable(),
   detail: z.string().nullable(),
-  /** Pictures of what a question is about, to show above its options. */
-  contextImages: z.array(contextImageSchema),
+  /** What a question is about, to show above its options. Without a `kind` it's an image. */
+  contextImages: z.array(contextImageSchema.extend({ kind: mediaKindSchema.optional() })),
   options: z.array(
     z.object({
       value: z.string(),
       label: z.string(),
       description: z.string().nullable(),
       image: z.string().nullable(),
+      /** What `image` is; missing means an image. */
+      kind: mediaKindSchema.optional(),
     }),
   ),
   recommended: z.string().nullable(),
