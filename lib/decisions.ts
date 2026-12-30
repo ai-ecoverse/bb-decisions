@@ -6,6 +6,7 @@
  * GitHub; the browser reads the RPC answers. Both share these shapes.
  */
 import { z } from "zod";
+import { extensionOf, mediaTypeOf } from "./card-media.ts";
 import type { PictureSize } from "./picture-header.ts";
 
 /** Plugin metadata key holding a thread's decision card. */
@@ -34,8 +35,7 @@ export function isImageUrl(ref: string): boolean {
 
 /** The MIME type of an image file path, or null for anything else. */
 export function imageTypeOf(path: string): string | null {
-  const extension = path.split(/[?#]/)[0]!.split(".").pop()?.toLowerCase() ?? "";
-  return IMAGE_TYPES[extension] ?? null;
+  return IMAGE_TYPES[extensionOf(path)] ?? null;
 }
 
 const imageRefSchema = z
@@ -46,10 +46,11 @@ const imageRefSchema = z
   .refine(
     (ref) =>
       isImageUrl(ref) ||
-      ((ref.startsWith("/") || /^[a-z]:[\\/]/i.test(ref)) && imageTypeOf(ref) !== null),
+      ((ref.startsWith("/") || /^[a-z]:[\\/]/i.test(ref)) &&
+        (imageTypeOf(ref) ?? mediaTypeOf(ref)) !== null),
     {
       message:
-        "Each image is an https URL or an absolute path to a png, jpg, gif, webp, avif or svg file.",
+        "Each one is an https URL or an absolute path to a picture (png, jpg, gif, webp, avif, svg), a film (mp4, m4v, mov, webm) or a 3D model (glb, usdz, stl).",
     },
   );
 
@@ -77,7 +78,7 @@ export const decisionCardInputSchema = z.strictObject({
             .max(4)
             .optional()
             .describe(
-              "Pictures of what the question is about, shown above its options. Add them whenever you ask the user to approve or judge something visual. Absolute file paths on this thread's machine (png, jpg, gif, webp or svg) or http(s) URLs.",
+              "Pictures, short films or 3D models of what the question is about, shown above its options. Add them whenever you ask the user to approve or judge something visual. Absolute file paths on this thread's machine (png, jpg, gif, webp or svg; mp4, m4v, mov or webm; glb, usdz or stl) or http(s) URLs.",
             ),
           images: z
             .array(imageRefSchema)
@@ -85,7 +86,7 @@ export const decisionCardInputSchema = z.strictObject({
             .max(4)
             .optional()
             .describe(
-              "Only when the options are themselves pictures to choose from: one image per option, in the same order as `options`, given like `contextImages`. The options then show as a gallery of images.",
+              "Only when the options are themselves pictures, films or models to choose from: one per option, in the same order as `options`, given like `contextImages`. The options then show as a gallery of images.",
             ),
         })
         .refine(
@@ -144,10 +145,10 @@ export const coordinatorStatusInputSchema = z.strictObject({
   ),
 });
 
-/** A picture of what a question is about: a URL, or a file on the thread's machine. */
+/** A picture, film or model of what a question is about: a URL, or a file on the thread's machine. */
 export const contextImageSchema = z.object({
   image: z.string(),
-  /** In pixels. Null if the file doesn't say, and for a URL. */
+  /** In pixels, for a film that of its still. Null if it isn't known, for a model and for a URL. */
   size: z.object({ width: z.number(), height: z.number() }).nullable(),
 });
 export type ContextImage = z.output<typeof contextImageSchema>;
@@ -183,7 +184,7 @@ export const storedStatusSchema = z.object({ headline: z.string(), updatedAt: z.
 
 /**
  * A card from the tool's input; ids are stable positions within the card. `sizes` has
- * those of its image files, by path.
+ * those of its pictures and stills, by path.
  */
 export function cardFromInput(
   input: DecisionCardInput,

@@ -342,6 +342,11 @@ describe("cards in the queue", () => {
       entries.map((entry) => entry.contextImages.map(({ image }) => image)),
       [screens, []],
     );
+    // A card with images only is told as before there were films and models.
+    assert.deepEqual(entries[0]!.contextImages, [
+      { image: screens[0], size: null },
+      { image: screens[1], size: null },
+    ]);
     assert.deepEqual(
       entries[0]!.options.map(({ value, image }) => [value, image]),
       [

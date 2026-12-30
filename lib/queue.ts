@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { mediaKindOf, type MediaKind } from "./card-media.ts";
 import type {
   AnswerPictures,
   AnswerQueueInput,
@@ -325,6 +326,12 @@ const CARD_KINDS = { question: "question", next: "ready", loose: "loose" } as co
 const keyOf = (kind: string, text: string): string =>
   createHash("sha256").update(`${kind}\n${text}`).digest("hex").slice(0, 16);
 
+/** Says what a film or a model is; an image goes without, as before there were others. */
+const kindOf = (ref: string): { kind?: MediaKind } => {
+  const kind = mediaKindOf(ref);
+  return kind === "image" ? {} : { kind };
+};
+
 export function cardItems(base: EntryBase, card: StoredCard): QueueItem[] {
   const seen = new Map<string, number>();
   return card.items.flatMap((item): QueueItem[] => {
@@ -345,13 +352,16 @@ export function cardItems(base: EntryBase, card: StoredCard): QueueItem[] {
           text: item.text,
           short: shortText(item.text),
           detail: card.summary || null,
-          contextImages: item.contextImages ?? [],
-          options: (item.options ?? []).map((option, index) => ({
-            value: option,
-            label: option,
-            description: null,
-            image: item.images?.[index] ?? null,
-          })),
+          contextImages: (item.contextImages ?? []).map(({ image, size }) =>
+            Object.assign({ image, size }, kindOf(image)),
+          ),
+          options: (item.options ?? []).map((option, index) => {
+            const image = item.images?.[index] ?? null;
+            return Object.assign(
+              { value: option, label: option, description: null, image },
+              image === null ? {} : kindOf(image),
+            );
+          }),
           recommended: item.recommended ?? null,
           allowsText: item.kind !== "loose",
           source: { type: "card", itemId: item.id },

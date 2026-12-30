@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Decision cards also take short films (mp4, m4v, mov, webm) and 3D models (glb, stl, usdz),
+  up to 32 MB each, wherever they take pictures. A film plays in the card with the browser's
+  controls and a model turns with the pointer; nothing moves by itself. `listQueue` calls them
+  `film` and `model` in `kind`, and `decision-image` answers `Range` requests and has a film's
+  still with `still=1`.
 - `listCovers`, `listQueue` and `bb decisions cover` say which languages a thread is written
   in: those of the files it changed, or its project's until it changed five. DoubbleVision
   draws threads without a picture by them. Open threads are read once more for this after

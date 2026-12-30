@@ -69,6 +69,17 @@ Source: <https://github.com/hugeicons/hugeicons-react>
 
 ---
 
+## three.js
+
+MIT License, Copyright © 2010-2026 three.js authors.
+
+Draws the 3D models of decision cards. Not compiled in: the plugin's server hands the
+browser the package's own files, with only the addresses of their imports changed.
+
+Source: <https://github.com/mrdoob/three.js>
+
+---
+
 ## zod
 
 MIT License, Copyright (c) 2025 Colin McDonnell.

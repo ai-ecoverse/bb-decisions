@@ -27,7 +27,6 @@ import {
   type CardAction,
   type CoordinatorMetrics,
   type StoredCard,
-  imageTypeOf,
   isImageUrl,
 } from "./lib/decisions.ts";
 import {
@@ -107,8 +106,8 @@ import {
   reportPullLinks,
   resolveArchivedPulls,
 } from "./lib/archived-pulls.ts";
-import { pictureSize, type PictureSize } from "./lib/picture-header.ts";
 import { hasLiveWork, threadFamilies } from "./lib/thread-families.ts";
+import { MEDIA_LIMITS, registerCardMedia } from "./card-media-server.ts";
 import { registerCoordinatorSetup } from "./coordinator-setup-server.ts";
 import { registerCovers, type CoverDeps } from "./covers-server.ts";
 import { registerProjectPictures } from "./project-pictures-server.ts";
@@ -174,7 +173,6 @@ const REPEAT_TEXTS: Readonly<Record<FinishedState, string>> = {
   done: "decision-card-repeat-done",
   handedBack: "decision-card-repeat-handed-back",
 };
-const MAX_IMAGE_BYTES = 8 * 1_048_576;
 
 const QUEUE_CHANGES: ReadonlySet<string> = new Set([
   "status-changed",
@@ -1305,59 +1303,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   });
 
   // ── Card images ───────────────────────────────────────────────────────────
-  /** A card image file, read from the thread's machine, then the server's. */
-  const readImageFile = async (
-    threadId: string,
-    path: string,
-  ): Promise<{ bytes: Buffer; type: string } | null> => {
-    const type = imageTypeOf(path);
-    if (type === null) return null;
-    const find = (archived: boolean) =>
-      bb.sdk.threads.list({ threadIds: [threadId], archived, includeHidden: true, limit: 1 });
-    const thread = (await find(false))[0] ?? (await find(true))[0];
-    const hosts = [thread?.environmentHostId ?? undefined, undefined].filter(
-      (host, index, all) => all.indexOf(host) === index,
-    );
-    for (const hostId of hosts) {
-      try {
-        const file = await bb.sdk.files.read({ path, ...(hostId ? { hostId } : {}) });
-        const bytes = Buffer.from(
-          file.content,
-          file.contentEncoding === "base64" ? "base64" : "utf8",
-        );
-        if (bytes.byteLength > MAX_IMAGE_BYTES) return null;
-        return { bytes, type };
-      } catch {
-        // Try the next machine.
-      }
-    }
-    return null;
-  };
-
-  // Serves only images a card lists, by position: never an arbitrary path.
-  bb.http.route("GET", "/decision-image", async (c) => {
-    const threadId = c.req.query("threadId") ?? "";
-    const itemId = c.req.query("itemId") ?? "";
-    const contextIndex = c.req.query("contextIndex");
-    const card = threadId.length > 0 ? await readCard(threadId) : null;
-    const item = card?.items.find((candidate) => candidate.id === itemId);
-    const ref =
-      contextIndex === undefined
-        ? item?.images?.[Number(c.req.query("index"))]
-        : item?.contextImages?.[Number(contextIndex)]?.image;
-    if (ref === undefined || isImageUrl(ref)) return c.text("Not found", 404);
-    const image = await readImageFile(threadId, ref).catch(() => null);
-    if (image === null) return c.text("Not found", 404);
-    return new Response(new Uint8Array(image.bytes), {
-      headers: {
-        "content-type": image.type,
-        "cache-control": "private, max-age=600",
-        "x-content-type-options": "nosniff",
-        // An svg is drawn as an image; it may not run script or load anything.
-        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-      },
-    });
-  });
+  const media = registerCardMedia(bb, { host: deps.host, signal: deps.signal, readCard });
 
   // ── Agent tools ───────────────────────────────────────────────────────────
   const registerTools = (text: Pick<InstructionFiles, "tool" | "read">) => {
@@ -1396,24 +1342,18 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       },
       parameters: decisionCardInputSchema,
       async execute(input, ctx) {
-        // Every image file must be readable now, so a typo fails here rather
+        // Every file must be readable now, so a typo fails here rather
         // than as a broken tile on the user's homepage.
         const files = (input.questions ?? [])
           .flatMap(({ contextImages = [], images = [] }) => contextImages.concat(images))
           .filter((ref) => !isImageUrl(ref));
-        const unreadable: string[] = [];
-        const sizes = new Map<string, PictureSize | null>();
-        for (const path of files) {
-          const image = await readImageFile(ctx.threadId, path).catch(() => null);
-          if (image === null) unreadable.push(path);
-          else sizes.set(path, pictureSize(image.bytes));
-        }
+        const { unreadable, sizes } = await media.check(ctx.threadId, files);
         if (unreadable.length > 0) {
           return {
             content: [
               {
                 type: "text",
-                text: `Not posted: these image files could not be read on this thread's machine (or are over ${MAX_IMAGE_BYTES / 1_048_576} MB): ${unreadable.join(", ")}. Fix the paths and call the tool again.`,
+                text: `Not posted: these files could not be read on this thread's machine (or are over ${MEDIA_LIMITS}): ${unreadable.join(", ")}. Fix the paths and call the tool again.`,
               },
             ],
             isError: true,

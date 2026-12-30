@@ -1,10 +1,12 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { cardMediaHostContractEntries } from "./card-media.ts";
 import { coversHostContractEntries } from "./covers-contract.ts";
 import { sinceReadHostContractEntries } from "./since-read-contract.ts";
 import { topicsHostContractEntries } from "./topics-contract.ts";
 
 export const gitButlerHostContract = defineRpcContract({
+  ...cardMediaHostContractEntries,
   ...coversHostContractEntries,
   ...topicsHostContractEntries,
   ...sinceReadHostContractEntries,
