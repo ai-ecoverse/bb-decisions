@@ -66,7 +66,18 @@ export function registerSinceRead(
     }
   };
 
-  const callsSince = async (threadId: string, since: number): Promise<readonly number[]> => {
+  /** What was asked for each thread last. Two at once would both add the same events. */
+  const turns = new Map<string, Promise<readonly number[]>>();
+  const callsSince = (threadId: string, since: number) => {
+    const before = turns.get(threadId)?.catch(() => {}) ?? Promise.resolve();
+    const turn = before.then(() => countSince(threadId, since));
+    turns.set(threadId, turn);
+    const end = () => void (turns.get(threadId) === turn && turns.delete(threadId));
+    turn.then(end, end);
+    return turn;
+  };
+
+  const countSince = async (threadId: string, since: number): Promise<readonly number[]> => {
     let calls = known.get(threadId);
     if (calls === undefined || calls.from > since) {
       calls = await readBack(threadId, since);

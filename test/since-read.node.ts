@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { after, before, describe, it } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { SinceRead } from "../lib/since-read-contract.ts";
@@ -88,6 +89,7 @@ describe("listSinceRead", () => {
         data: { item: { type } },
       });
     const pages: object[] = [];
+    const line = { isOpen: Promise.resolve() };
     const thread = makeThreadResponse({
       id: "thr_a",
       projectId: "proj_garden",
@@ -107,11 +109,12 @@ describe("listSinceRead", () => {
         plugins: { list: async () => ({ plugins: [] }) as never },
         projects: { list: async () => [] },
         threads: {
-          list: async () => [thread],
+          list: async () => [{ ...thread }],
           count: async () => ({ total: 0 }),
           events: {
             list: async (args: { afterSeq?: number; beforeSeq?: number; order: string }) => {
               pages.push(args);
+              await line.isOpen;
               const some = events.filter(
                 ({ seq }) => seq > (args.afterSeq ?? 0) && seq < (args.beforeSeq ?? Infinity),
               );
@@ -128,7 +131,7 @@ describe("listSinceRead", () => {
       })) as { threads: SinceRead[] };
       return threads[0]!;
     };
-    return { add, harness, list, pages, start, thread };
+    return { add, harness, line, list, pages, start, thread };
   };
 
   it("counts the calls since the last read, over pages, and then only the new ones", async (test) => {
@@ -155,6 +158,26 @@ describe("listSinceRead", () => {
     thread.lastReadAt = start + 50 * MINUTE;
     assert.equal((await list()).calls, 1);
     assert.equal(pages.length, 4);
+  });
+
+  it("counts a call once when two ask at the same time", async (test) => {
+    const now = Date.now();
+    test.mock.timers.enable({ apis: ["Date"], now });
+    const { add, line, list, start, thread } = await load(now - 30 * MINUTE);
+    add(40);
+    assert.equal((await list()).calls, 1);
+    add(59);
+    test.mock.timers.setTime(now + 30_000);
+    let open = () => {};
+    line.isOpen = new Promise((resolve) => (open = resolve));
+    const first = list();
+    await nextTurn();
+    // The user looked into it in between.
+    thread.lastReadAt = start + 35 * MINUTE;
+    const second = list();
+    await nextTurn();
+    open();
+    assert.deepEqual([(await first).calls, (await second).calls], [2, 2]);
   });
 
   it("goes back to the beginning of a thread that was never read", async () => {
