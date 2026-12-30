@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import { extensionOf, mediaTypeOf } from "./card-media.ts";
+import { deviceSchema, isForDevice, openingDevice, sortedDevices, type Device } from "./devices.ts";
 import type { PictureSize } from "./picture-header.ts";
 
 /** Plugin metadata key holding a thread's decision card. */
@@ -129,6 +130,21 @@ export const decisionCardInputSchema = z.strictObject({
     .describe(
       "The loose ends in this call whose completion you wait for, each quoted exactly as you list it here. You get a message when the user checks one off; the others are checked off silently.",
     ),
+  looseEndDevices: z
+    .array(
+      z.strictObject({
+        item: text(200).describe("The loose end, quoted exactly as you list it in this call."),
+        devices: z
+          .array(deviceSchema)
+          .max(6)
+          .describe("Any one of them is enough. Empty: it can be done anywhere."),
+      }),
+    )
+    .max(6)
+    .optional()
+    .describe(
+      "The loose ends in this call that can only be done on one kind of device, such as a check in an iPhone app. Each is shown on these devices and folded away on all others.",
+    ),
   notRepeats: z
     .array(text(300))
     .max(15)
@@ -169,14 +185,24 @@ export const cardItemSchema = z.object({
   laterUntil: z.number().optional(),
   /** The agent asked for a message when the user checks this loose end off. */
   notifyWhenDone: z.boolean().optional(),
+  /** Where a loose end can be done. Missing or empty: anywhere. */
+  devices: z.array(deviceSchema).optional(),
 });
 export type CardItem = z.output<typeof cardItemSchema>;
+
+/** A loose end whose agent didn't say where it can be done has the device it begins with. */
+function withOpeningDevice(item: CardItem): CardItem {
+  if (item.kind !== "loose" || item.devices !== undefined) return item;
+  const device = openingDevice(item.text);
+  return device === null ? item : { ...item, devices: [device] };
+}
 
 export const storedCardSchema = z.object({
   version: z.literal(1),
   postedAt: z.number(),
   summary: z.string(),
-  items: z.array(cardItemSchema),
+  // Cards from before there were devices get theirs as they are read.
+  items: z.array(cardItemSchema.transform(withOpeningDevice)),
 });
 export type StoredCard = z.output<typeof storedCardSchema>;
 
@@ -219,15 +245,21 @@ export function cardFromInput(
   input.nextSteps?.forEach((step, index) =>
     items.push({ id: `n${index}`, kind: "next", text: step, state: "open" }),
   );
-  input.looseEnds?.forEach((end, index) =>
-    items.push({
-      id: `l${index}`,
-      kind: "loose",
-      text: end,
-      ...(input.notifyWhenDone?.includes(end) ? { notifyWhenDone: true } : {}),
-      state: "open",
-    }),
-  );
+  input.looseEnds?.forEach((end, index) => {
+    const said = input.looseEndDevices?.filter(({ item }) => item === end) ?? [];
+    items.push(
+      withOpeningDevice({
+        id: `l${index}`,
+        kind: "loose",
+        text: end,
+        ...(input.notifyWhenDone?.includes(end) ? { notifyWhenDone: true } : {}),
+        ...(said.length > 0
+          ? { devices: sortedDevices(said.flatMap(({ devices }) => devices)) }
+          : {}),
+        state: "open",
+      }),
+    );
+  });
   return { version: 1, postedAt, summary: input.summary, items };
 }
 
@@ -239,6 +271,32 @@ export function isPutOff(item: CardItem, now: number): boolean {
 /** Open, and for the user to see now. */
 export function isWaiting(item: CardItem, now: number): boolean {
   return item.state === "open" && !isPutOff(item, now);
+}
+
+/**
+ * What cards have for the device they are shown on, and what they have for others, which
+ * waits there and isn't counted here. A card can be in both, with its items shared out.
+ */
+export function splitByDevice<Card extends { items: CardItem[] }>(
+  cards: readonly Card[],
+  device: Device | null,
+  now: number,
+) {
+  /** `elsewhere` is how many items of the card wait on other devices. */
+  const here: Array<Card & { elsewhere?: number }> = [];
+  const others: Card[] = [];
+  let elsewhere = 0;
+  for (const card of cards) {
+    const mine = card.items.filter((item) => isForDevice(item, device));
+    const rest = card.items.filter((item) => !isForDevice(item, device));
+    const waiting = rest.filter((item) => isWaiting(item, now)).length;
+    if (mine.some((item) => isWaiting(item, now))) {
+      here.push(rest.length === 0 ? card : { ...card, items: mine, elsewhere: waiting });
+    }
+    if (waiting > 0) others.push({ ...card, items: rest });
+    elsewhere += waiting;
+  }
+  return { here, others, elsewhere };
 }
 
 /** When the next item that was put off comes back, or null. */

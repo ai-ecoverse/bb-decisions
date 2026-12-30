@@ -11,6 +11,7 @@ import { cn } from "../../vendor/ui/src/utils.ts";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { isWaiting } from "../../lib/decisions";
+import { deviceOf, isForDevice } from "../../lib/devices";
 import { ALL_PROJECTS } from "./decision-inbox";
 import { CardItems } from "./card-items";
 import { Icon } from "./decision-ui";
@@ -31,10 +32,11 @@ export function useThreadDecisionsVisible({ threadId }: ExperimentalThreadContex
 }
 
 function openCounts(card: NonNullable<ReturnType<typeof useThreadCard>>, now: number) {
+  const device = deviceOf(navigator);
   const open = card.items.filter((item) => isWaiting(item, now));
-  const questions = open.filter((item) => item.kind === "question").length;
-  const rest = open.length - questions;
-  return { questions, rest };
+  const here = open.filter((item) => isForDevice(item, device));
+  const questions = here.filter((item) => item.kind === "question").length;
+  return { questions, rest: here.length - questions, elsewhere: open.length - here.length };
 }
 
 export function ThreadDecisionsSummary({
@@ -46,10 +48,11 @@ export function ThreadDecisionsSummary({
   const card = useThreadCard(threadId);
   const now = useMinuteClock();
   if (card === null) return null;
-  const { questions, rest } = openCounts(card, now);
+  const { questions, rest, elsewhere } = openCounts(card, now);
   const label = [
     questions > 0 ? `${questions} question${questions === 1 ? "" : "s"}` : null,
     rest > 0 ? `${rest} open` : null,
+    elsewhere > 0 ? `${elsewhere} on other devices` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -64,7 +67,13 @@ export function ThreadDecisionsSummary({
         "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent",
       )}
     >
-      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[color:var(--warning-text)]" />
+      <span
+        aria-hidden
+        className={cn(
+          "size-1.5 shrink-0 rounded-full",
+          questions + rest > 0 ? "bg-[color:var(--warning-text)]" : "bg-muted-foreground/50",
+        )}
+      />
       <span className="shrink-0 font-medium text-foreground">Decision</span>
       {label ? <span className="truncate text-muted-foreground">{label}</span> : null}
       <Icon

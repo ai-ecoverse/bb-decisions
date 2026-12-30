@@ -5,7 +5,7 @@
 **A decision inbox for bb.** Your threads keep working; Decisions shows you only the ones waiting on you, and lets you clear them where you see them.
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
-- **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. Checking off a loose end does so when the agent asked for it with `notifyWhenDone`. A question can show up to four pictures of what it is about above its answers, such as the screens to approve, and carry one image per option, shown as a gallery. All of them open full size. In place of a picture there can be a short film (mp4, m4v, mov, webm), which plays in the card, or a 3D model (glb, stl), which turns with the pointer; a usdz model opens as a file. A film or a model can have 32 MB.
+- **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. Checking off a loose end does so when the agent asked for it with `notifyWhenDone`. One that can only be done on an iPhone, say, is listed there and folded away everywhere else; see [Devices](#devices). A question can show up to four pictures of what it is about above its answers, such as the screens to approve, and carry one image per option, shown as a gallery. All of them open full size. In place of a picture there can be a short film (mp4, m4v, mov, webm), which plays in the card, or a 3D model (glb, stl), which turns with the pointer; a usdz model opens as a file. A film or a model can have 32 MB.
 - **Covers.** Each thread's colour, pictures and languages, for apps to draw its header with. See [Covers](#covers).
 - **Rising topics and search suggestions.** What you work on more than before, and phrases that complete a search of your threads, for an app's search screen. See [Rising topics](#rising-topics-and-search-suggestions).
 - **One queue for every device.** The same open items in one fixed order, for apps and widgets and on the command line, with answers you can take back for a few seconds. See [The queue](#the-queue).
@@ -125,6 +125,8 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 **Films and models.** An `image` can also be a film or a 3D model; its `kind` is then `film` or `model`, and without a `kind` it's an image. `decision-image` gives them with their own type and answers `Range` requests. With `still=1` it gives a film's still as a JPEG, whose size is the film's `size`. It needs `ffmpeg` on the thread's machine: without it `size` is null and the still a 404, as always for a model. For a film on the web no still is made.
 
+**Devices.** `devices` says where a loose end can be done: `iphone`, `ipad`, `mac`, `vision`, `watch` or `car`, and any one of them is enough. Empty means anywhere. The list is the same for all devices, under `entries` and `later`, so whoever shows or counts it leaves out what is for others. No number that the plugin itself returns includes loose ends. See [Devices](#devices).
+
 **Later.** `later` with an `until` puts one item of a decision card off: a question, a step or a loose end. The thread and the rest of its card stay where they are. Until then the item is under `later` instead of `entries`, also when the agent lists it again in the same words. `now` brings it back early. Anything else is put off by snoozing its thread.
 
 **Holding.** `answerQueue` keeps an answer for `holdSeconds` (5 by default, at most 10) and returns its `answerId`; `undoAnswer` takes it back until it goes out. Every device sees it under `held` meanwhile. The first answer to an entry wins. Before sending, the entry is read again: if it was answered elsewhere, the held answer is dropped. Held answers survive a restart of the plugin. One that was just going out when the plugin stopped is not sent again; its entry shows up again if it is still open.
@@ -134,6 +136,25 @@ Within a group, the entry that holds up the most threads comes first, then the o
 **`waiting`.** The open threads below the one that asks, at any depth, that stand idle with work of their own left (their last message says so), ask nothing themselves and have no snooze, automation or queued message to wait for.
 
 `short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `pulls` and `issues` add up the repositories your coordinators look after, without those you can only read; a coordinator's own row still counts them. `pulls.failing` counts drafts too, and `pulls.draftFailing` says how many, for a chart that has each pull request once. `pulls.passing` counts only the open ones whose checks passed: one whose checks still run, or that has none, is in neither. `mergedLastDay` has those merged in the 24 hours before GitHub was last read, once an hour. They come from the same requests as the other numbers, and are null while one of the repositories hasn't been read for them. `mergedLastHour` is null for now: once an hour is too coarse for it.
+
+## Devices
+
+An agent says in `looseEndDevices` which loose ends of its card can only be done on some kinds of device, with each one quoted as it lists it:
+
+```json
+{
+  "looseEnds": ["Update the app in TestFlight", "Sign the CLA"],
+  "looseEndDevices": [{ "item": "Update the app in TestFlight", "devices": ["iphone", "ipad"] }]
+}
+```
+
+A card with a device that isn't known, or a quote that matches none of its loose ends, is refused, and the agent is told why. Questions and next steps have no devices, since they can be answered anywhere.
+
+If the agent doesn't say, a loose end that clearly begins with its device has it by itself: "On your Mac, …", "On the iPhone, …", and the same for iPad, Vision Pro and watch, with "your" or "the" and a comma right after. This goes for cards that are open already too. The reply to the agent names these items, and an empty list of devices takes them back. "On your Mac, iPhone and iPad, …" isn't clear, so it shows everywhere, and nothing else in the text is looked at.
+
+Devices don't make an item another one. It keeps its id in the queue, stays put off if it was, and doesn't come back once it is finished.
+
+In a browser, the Decisions list shows what can be done on the device it is open on: a Mac, an iPhone or an iPad. An iPad that says it is a Mac is told by its touch screen. On any other machine only what can be done anywhere is listed. A line at the end, such as "2 on other devices", unfolds the rest, to tick off what was done over there; it counts nowhere else. A thread's own card above its composer shows everything, with a small sign for each device.
 
 ## Since you last read it
 

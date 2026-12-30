@@ -25,6 +25,7 @@ import {
   storedCardSchema,
   storedStatusSchema,
   type CardAction,
+  type CardItem,
   type CoordinatorMetrics,
   type StoredCard,
   isImageUrl,
@@ -32,6 +33,7 @@ import {
 import {
   CHECKED_OFF_KEY,
   confirmedItems,
+  filledInDevices,
   FINISHED_ITEMS_KEY,
   findRepeats,
   forgetFinished,
@@ -43,7 +45,7 @@ import {
   REJECTED_CARD_KEY,
   rejectedCard,
   rememberFinished,
-  unmatchedNotify,
+  unmatchedQuotes,
   withRelisted,
   type FinishedItem,
   type FinishedState,
@@ -1307,7 +1309,11 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
 
   // ── Agent tools ───────────────────────────────────────────────────────────
   const registerTools = (text: Pick<InstructionFiles, "tool" | "read">) => {
-    const postReply = (card: StoredCard, news: readonly string[]): string => {
+    const postReply = (
+      card: StoredCard,
+      news: readonly string[],
+      filledIn: readonly CardItem[],
+    ): string => {
       const lines = [
         card.items.length === 0
           ? "Cleared this thread's decision card: it lists nothing for the user, so it is not on their homepage."
@@ -1317,6 +1323,10 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         const shown = news.slice(0, MAX_NEWS).map((end) => `“${end}”`);
         const more = news.length > shown.length ? ` (and ${news.length - shown.length} more)` : "";
         lines.push(text.read("decision-card-checked-off", { items: shown.join("; ") + more }));
+      }
+      if (filledIn.length > 0) {
+        const items = filledIn.map((item) => `“${item.text}” (${item.devices!.join(", ")})`);
+        lines.push(text.read("decision-card-devices", { items: items.join("; ") }));
       }
       return lines.join("\n\n");
     };
@@ -1362,19 +1372,15 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         const now = Date.now();
         const { card: current, finished, rejected } = await readCardState(ctx.threadId);
         const card = cardFromInput(withRelisted(input), now, sizes);
-        // Dropping one silently would leave the agent waiting for a message that never comes.
-        const unmatched = unmatchedNotify(input, card);
+        // Dropping one silently would leave the agent waiting for a message that never comes,
+        // or the user with a check on a device that can't do it.
+        const unmatched = unmatchedQuotes(input, card);
         if (unmatched.length > 0) {
-          const named = unmatched.map((text) => `“${text}”`).join("; ");
-          return {
-            content: [
-              {
-                type: "text",
-                text: `Not posted: \`notifyWhenDone\` must quote items of \`looseEnds\` or \`relistLooseEnds\` exactly, and these match none: ${named}. Fix them and call the tool again.`,
-              },
-            ],
-            isError: true,
-          };
+          const problems = unmatched.map(
+            ({ field, texts }) =>
+              `Not posted: \`${field}\` must quote items of \`looseEnds\` or \`relistLooseEnds\` exactly, and these match none: ${texts.map((text) => `“${text}”`).join("; ")}. Fix them and call the tool again.`,
+          );
+          return { content: [{ type: "text", text: problems.join("\n\n") }], isError: true };
         }
         const confirmed = confirmedItems(input);
         const repeats = findRepeats(card, current, finished, confirmed);
@@ -1395,7 +1401,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
           markTold(finished, finished),
           [REJECTED_CARD_KEY],
         );
-        return postReply(card, newlyCheckedOff(finished, confirmed));
+        return postReply(card, newlyCheckedOff(finished, confirmed), filledInDevices(input, card));
       },
     });
     bb.agents.registerTool({

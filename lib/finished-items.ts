@@ -210,10 +210,23 @@ export function withRelisted(input: DecisionCardInput): DecisionCardInput {
   return { ...input, looseEnds: [...listed, ...added] };
 }
 
-/** Entries of `notifyWhenDone` that quote no loose end of the card. */
-export const unmatchedNotify = (input: DecisionCardInput, card: StoredCard): string[] =>
-  (input.notifyWhenDone ?? []).filter(
-    (text) => !card.items.some((item) => item.kind === "loose" && item.text === text),
+/** The fields that quote loose ends of the card, with what they quote that isn't there. */
+export const unmatchedQuotes = (input: DecisionCardInput, card: StoredCard) =>
+  Object.entries({
+    notifyWhenDone: input.notifyWhenDone ?? [],
+    looseEndDevices: (input.looseEndDevices ?? []).map(({ item }) => item),
+  }).flatMap(([field, quotes]) => {
+    const texts = quotes.filter(
+      (text) => !card.items.some((item) => item.kind === "loose" && item.text === text),
+    );
+    return texts.length === 0 ? [] : [{ field, texts }];
+  });
+
+/** The loose ends with a device that the agent didn't say: they begin with it. */
+export const filledInDevices = (input: DecisionCardInput, card: StoredCard): CardItem[] =>
+  card.items.filter(
+    ({ devices, text }) =>
+      devices !== undefined && !input.looseEndDevices?.some(({ item }) => item === text),
   );
 
 /** A new card with what the user put off on the current one still put off. */

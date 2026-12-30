@@ -8,6 +8,7 @@ import {
   languagesSchema,
 } from "./covers-contract.ts";
 import { mediaKindSchema } from "./card-media.ts";
+import { deviceSchema } from "./devices.ts";
 import { cardItemSchema, contextImageSchema, coordinatorMetricsSchema } from "./decisions.ts";
 import { rolledUpProjectSchema } from "./coordinator-projects.ts";
 import { topicsContractEntries } from "./topics-contract.ts";
@@ -160,6 +161,11 @@ export const queueEntrySchema = z.object({
   multiSelect: z.boolean(),
   allowsText: z.boolean(),
   waiting: z.number(),
+  /**
+   * Where it can be done; empty means anywhere. Only a loose end has any. The list is the
+   * same for every device, so who shows or counts it leaves out what is for others.
+   */
+  devices: z.array(deviceSchema),
   questions: z.array(questionSchema).nullable(),
   source: z.discriminatedUnion("type", [
     z.object({

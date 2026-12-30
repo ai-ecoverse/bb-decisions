@@ -16,6 +16,7 @@ import {
   type StoredCard,
 } from "./lib/decisions.ts";
 import { ALREADY_ANSWERED, createHeldAnswers, type Outcome } from "./lib/held-answers.ts";
+import { deviceNames } from "./lib/devices.ts";
 import type { ThreadLifecycleRow } from "./lib/lifecycle.ts";
 import {
   cardItems,
@@ -556,7 +557,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
   const describeEntry = (entry: QueueEntry, now: number): string[] => [
     `${entry.kind} · ${entry.title}${entry.projectName ? ` · ${entry.projectName}` : ""} · ${ago(entry.since, now)}${
       entry.waiting > 0 ? ` · ${entry.waiting} waiting` : ""
-    }`,
+    }${entry.devices.length > 0 ? ` · only on ${deviceNames(entry.devices)}` : ""}`,
     `  ${entry.text}`,
     ...(entry.kind === "approval" && entry.detail
       ? entry.detail.split("\n").flatMap((line) => (line ? [`  | ${line}`] : []))
