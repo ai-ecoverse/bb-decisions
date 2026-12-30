@@ -18,6 +18,46 @@ const MAX_COPY_BASE64 = 2 * 1_048_576;
 export const pictureOriginSchema = z.enum(["hand", "user", "shown", "agent", "readme", "repo"]);
 export type PictureOrigin = z.output<typeof pictureOriginSchema>;
 
+/** What the apps have a pattern for. Some stand for others like them, as `r` for Julia. */
+export const LANGUAGES = [
+  "javascript",
+  "typescript",
+  "swift",
+  "rust",
+  "go",
+  "python",
+  "shell",
+  "c",
+  "cpp",
+  "text",
+  "html",
+  "data",
+  "vcl",
+  "zig",
+  "sql",
+  "csharp",
+  "java",
+  "kotlin",
+  "ruby",
+  "php",
+  "lua",
+  "haskell",
+  "elixir",
+  "r",
+  "terraform",
+  "wasm",
+  "lisp",
+  "perl",
+  "shader",
+] as const;
+export type Language = (typeof LANGUAGES)[number];
+/** The most languages a picture shows. */
+export const MOST_LANGUAGES = 3;
+export const languagesSchema = z
+  .array(z.object({ name: z.enum(LANGUAGES), share: z.number().min(0).max(1) }))
+  .max(MOST_LANGUAGES);
+export type LanguageShare = z.output<typeof languagesSchema>[number];
+
 export const coverSchema = z.object({
   threadId: z.string(),
   /** The thread's colour as an OKLCH hue, 0 to 359. Only the user changes it. */
@@ -37,8 +77,9 @@ export const coverSchema = z.object({
   total: z.number().nullable(),
   /** When the thread worked: turns per `step` milliseconds, from `from` on. */
   turns: z.object({ from: z.number(), step: z.number(), counts: z.array(z.number()) }).nullable(),
-  /** When the thread was created. The app gives a thread its texture by that. */
   createdAt: z.number(),
+  /** What it's written in, the largest share first: the thread's changes, or its project. */
+  languages: languagesSchema,
 });
 export type Cover = z.output<typeof coverSchema>;
 
@@ -159,6 +200,16 @@ export const coversHostContractEntries = {
         )
         .max(COVER_TILES)
         .nullable(),
+    }),
+  },
+  projectLanguages: {
+    experimental_retryable: true,
+    input: z.object({ cwd: z.string().min(1), known: z.string().nullable() }).strict(),
+    output: z.object({
+      /** What was counted; null without a repository. */
+      commit: z.string().nullable(),
+      /** Bytes by language; null when nothing changed since `known`. */
+      counts: z.record(z.string(), z.number()).nullable(),
     }),
   },
   readmePicture: {

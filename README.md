@@ -6,7 +6,7 @@
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
 - **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. Checking off a loose end does so when the agent asked for it with `notifyWhenDone`. A question can show up to four pictures of what it is about above its answers, such as the screens to approve, and carry one image per option, shown as a gallery. All of them open full size.
-- **Covers.** Each thread's colour and pictures, for apps to draw its header with. See [Covers](#covers).
+- **Covers.** Each thread's colour, pictures and languages, for apps to draw its header with. See [Covers](#covers).
 - **Rising topics and search suggestions.** What you work on more than before, and phrases that complete a search of your threads, for an app's search screen. See [Rising topics](#rising-topics-and-search-suggestions).
 - **One queue for every device.** The same open items in one fixed order, for apps and widgets and on the command line, with answers you can take back for a few seconds. See [The queue](#the-queue).
 - **Coordinator rows.** Long-lived coordinator threads are recognised from how they behave: their age, the worker threads they dispatch, and how many of their turns automations and snooze wakes start. Each row shows open questions (a yellow `? 2`), open, draft and failing PRs, open issues with a drain estimate, a 14-day median time-to-resolution sparkline, and a status line. The hardest projects, by backlog and resolution time, sort to the top; quiet and snoozed ones fold into **More Coordinators**. Make any root thread a coordinator, or take one off, from its row or its thread menu.
@@ -57,7 +57,7 @@ bb decisions answer <entry> --value <option> [--text "<words>"] [--picture <file
 bb decisions answer <entry> --action run|done|handBack|retry|continue|ask|allow|allowAlways|deny|decline
 bb decisions answer <entry> --action later --until <time>  # puts one item of a card off
 bb decisions undo <answer>                        # while the answer is still held
-bb decisions cover [<thread>] [--json]            # a thread's colour and pictures
+bb decisions cover [<thread>] [--json]            # a thread's colour, pictures and languages
 bb decisions cover <thread> --picture <file|hash|auto> --hue <0-359|auto>
 bb decisions search "<words>" [--limit 10] [--json]   # PRs and issues, by title or number
 bb decisions issues <project id> [--limit 20] [--json]   # its open issues, the latest news first
@@ -110,7 +110,7 @@ For an app's search screen: `listTopics` returns the topics that rise this week,
 
 ## The queue
 
-`listQueue` returns everything that waits for you, sorted on the server, so an app, a widget and a watch show the same thing. Its cache tags are `queue` and `covers`. The field `covers` has the hue and the thumbnail of each thread named in it; see [Covers](#covers).
+`listQueue` returns everything that waits for you, sorted on the server, so an app, a widget and a watch show the same thing. Its cache tags are `queue` and `covers`. The field `covers` has the hue, the thumbnail and the languages of each thread named in it; see [Covers](#covers).
 
 | Order | Kind                                     | What it is                                            | Actions                                                                                             |
 | ----- | ---------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -149,11 +149,13 @@ It reads bb's list of open threads and its automations, and the plugin's own dat
 
 ## Covers
 
-A cover is what an app draws a thread's header with: a colour, up to six small pictures, and when the thread worked. `listCovers` gives those of all open threads (cache tag `covers`), and each row of `listCoordinators` carries its own as `cover`. The record holds hashes only. A picture is at `picturePath` plus its hash and never changes, so it can be cached for good. With six pictures on each of 200 threads the list is 130 kB. The covers are read in the background, one thread at a time, 20 seconds after the plugin starts, after each turn and once an hour. Apps are told of new ones at most every 10 seconds, and at once when you choose one.
+A cover is what an app draws a thread's header with: a colour, up to six small pictures, what it is written in, and when the thread worked. `listCovers` gives those of all open threads (cache tag `covers`), and each row of `listCoordinators` carries its own as `cover`. The record holds hashes only. A picture is at `picturePath` plus its hash and never changes, so it can be cached for good. With six pictures on each of 200 threads the list is 130 kB. The covers are read in the background, one thread at a time, 20 seconds after the plugin starts, after each turn and once an hour. Apps are told of new ones at most every 10 seconds, and at once when you choose one.
 
 **Pictures.** One you chose comes first, then those you sent and those the agent showed you, the newest first, then those it looked at, those of the project's readme, and the larger ones in its repository. A file shown again is copied again, as it may have changed. Banners and plain grey pictures go last; badges, logos and icons are left out. `total` is how many the thread has, or null while older parts of it are unread.
 
 **Colour.** `hue` is an OKLCH hue from 0 to 359; an app picks the lightness and chroma, so that text stays readable on it. A thread has it from its creation, from the name of its project, or its own in Personal, with neighbouring hues for the threads of one project. From then on it stays: neither a picture, a new name nor pinning changes it, only you do. Archived threads keep it when their pictures go. Threads from before that rule have the colour they showed then; `hueFrom` says where that came from.
+
+**Languages.** `languages` has up to three, the largest first, each with its share from 0 to 1, for an app to draw a thread without a picture by. From the fifth changed file on it's what the thread changed, before that what its project consists of: the files Git keeps there, by size, read once a day on the project's machine. A language below a tenth is left out, and so are pictures, lock files and what others wrote. JSON, YAML and the like count only where there is nothing else. The names are those of `LANGUAGES` in `lib/covers-contract.ts`; related ones share a name, such as TypeScript with TSX. It's empty for a thread in Personal that changed nothing.
 
 **By hand.** `setCover`, or `bb decisions cover <thread> --picture <file> --hue 210`. A picture leaves the hue as it is. `auto` goes back to the plugin's picture, or to the hue the thread had.
 

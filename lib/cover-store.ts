@@ -6,6 +6,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { PictureCopy, PictureOrigin } from "./covers-contract.ts";
+import { changesSchema, type Changes } from "./languages.ts";
 import { turnsSchema, type Colour, type CoverPicture, type Turns } from "./covers.ts";
 
 type Database = ReturnType<BbPluginApi["storage"]["database"]>;
@@ -64,6 +65,12 @@ export const lastingColourMigrations = [
      WHERE pinned_hue IS NOT NULL`,
 ];
 
+/** Open threads are read once more, for what they changed so far. */
+export const languageMigrations = [
+  `ALTER TABLE covers ADD COLUMN changes TEXT`,
+  `UPDATE covers SET read_at = 0 WHERE settled_at IS NULL AND read_at IS NOT NULL`,
+];
+
 export const COVER_LIMITS = {
   /** All copies together. */
   bytes: 150 * 1_048_576,
@@ -79,6 +86,8 @@ export interface CoverRow {
   /** The thread's last news when it was read; null before the first time. */
   readAt: number | null;
   turns: Turns | null;
+  /** The files it changed, by language; null before the first time. */
+  changes: Changes | null;
   /** Given once, and never again; null for a thread that nobody listed yet. */
   colour: Colour | null;
   /** The user's choice, which goes before it. */
@@ -100,6 +109,7 @@ interface DbCover {
   read_seq: number;
   read_at: number | null;
   turns: string | null;
+  changes: string | null;
   hue: number | null;
   hue_from: string | null;
   hand_hue: number | null;
@@ -123,6 +133,7 @@ const emptyRow = (threadId: string): CoverRow => ({
   readSeq: 0,
   readAt: null,
   turns: null,
+  changes: null,
   colour: null,
   handHue: null,
   isWhole: true,
@@ -134,6 +145,8 @@ const toRow = (row: DbCover): CoverRow => ({
   readSeq: row.read_seq,
   readAt: row.read_at,
   turns: row.turns === null ? null : (turnsSchema.safeParse(JSON.parse(row.turns)).data ?? null),
+  changes:
+    row.changes === null ? null : (changesSchema.safeParse(JSON.parse(row.changes)).data ?? null),
   colour:
     row.hue === null || row.hue_from === null
       ? null
@@ -191,13 +204,14 @@ export function createCoverStore(db: Database, folder: () => string) {
     write(row: CoverRow) {
       db.prepare(
         `INSERT OR REPLACE INTO covers
-           (thread_id, read_seq, read_at, turns, hue, hue_from, hand_hue, is_whole, settled_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (thread_id, read_seq, read_at, turns, changes, hue, hue_from, hand_hue, is_whole, settled_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         row.threadId,
         row.readSeq,
         row.readAt,
         row.turns === null ? null : JSON.stringify(row.turns),
+        row.changes === null ? null : JSON.stringify(row.changes),
         row.colour?.hue ?? null,
         row.colour?.from ?? null,
         row.handHue,
@@ -357,7 +371,7 @@ export function createCoverStore(db: Database, folder: () => string) {
     /**
      * Keeps within the limits: settled threads lose their pictures with age, and
      * the longest settled, then the longest quiet ones, when all take too much.
-     * All keep their colour.
+     * All keep their colour and what they're written in.
      */
     tidy(now: number, limits: { bytes: number; settledMs: number } = COVER_LIMITS): Promise<void> {
       return inTurn(async () => {
@@ -369,8 +383,8 @@ export function createCoverStore(db: Database, folder: () => string) {
           .all(now - limits.settledMs) as Array<{ thread_id: string }>;
         for (const { thread_id } of old) {
           store.dropPictures(thread_id);
-          const { colour, handHue, settledAt } = store.row(thread_id);
-          store.write({ ...emptyRow(thread_id), colour, handHue, settledAt });
+          const { colour, handHue, settledAt, changes } = store.row(thread_id);
+          store.write({ ...emptyRow(thread_id), colour, handHue, settledAt, changes });
         }
         const held = () =>
           (

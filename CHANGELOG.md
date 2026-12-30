@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `listCovers`, `listQueue` and `bb decisions cover` say which languages a thread is written
+  in: those of the files it changed, or its project's until it changed five. DoubbleVision
+  draws threads without a picture by them. Open threads are read once more for this after
+  the update.
 - `listIssues` and `bb decisions issues` go by the `origin` a project's checkout has now. bb
   keeps the address from when the project was made, so a project that moved to a fork since
   had the issues of the upstream.
@@ -22,7 +26,7 @@
   (`prPassing`, `prMergedLastDay`). They come from what GitHub is asked anyway, once an
   hour. Until the first reading after the update they are null.
 - A thread's cover has `createdAt`, when the thread was created. DoubbleVision gives new
-  threads more textures, and older ones keep theirs.
+  threads more textures. Older ones keep theirs until it draws them by their languages.
 - A thread has its colour from its creation, and only you change it. Before, it came from
   the name at first, then from a picture, and a pinned coordinator had another one for as
   long as it was pinned. Threads that exist keep the colour they show now.
