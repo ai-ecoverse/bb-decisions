@@ -1,4 +1,9 @@
-import { cliCommand, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
+import {
+  cliCommand,
+  PluginCliError,
+  type BbPluginApi,
+  type ExperimentalHostClient,
+} from "@get-bb/plugin-sdk";
 import { listOpenThreads } from "./lib/coordinator-threads.ts";
 import {
   listIssuesInputSchema,
@@ -11,6 +16,7 @@ import {
 import { githubRepoFromRemote } from "./lib/decisions.ts";
 import type { GhRunner } from "./lib/gh-cli.ts";
 import { parsePrRefFromTitle } from "./lib/github-repo.ts";
+import type { gitButlerHostContract } from "./lib/gitbutler-contract.ts";
 import { createIssueReader } from "./lib/project-issues.ts";
 import { createWorkSearch, type FoundItem, type RankedRepos } from "./lib/work-search.ts";
 
@@ -28,6 +34,7 @@ type IndexedPull = {
 
 export interface SearchDeps {
   signal: AbortSignal;
+  host: ExperimentalHostClient<typeof gitButlerHostContract>;
   database: ReturnType<BbPluginApi["storage"]["database"]>;
   gh(): Promise<GhRunner | null>;
   projects(): Promise<ReadonlyMap<string, { remote: string | null }>>;
@@ -37,6 +44,8 @@ export interface SearchDeps {
 const RANKED_FRESH_MS = 60_000;
 /** Settled threads that tell where somebody worked last. */
 const SETTLED_READ = 300;
+/** A machine that takes longer to name a checkout's repository isn't waited for. */
+const CHECKOUT_TIMEOUT_MS = 3_000;
 
 const pullKey = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`;
 
@@ -76,7 +85,11 @@ export function registerSearch(bb: BbPluginApi, deps: SearchDeps) {
     return isOpen === (b.archivedAt === null) ? a.latestAttentionAt > b.latestAttentionAt : isOpen;
   };
 
-  const threadIds = async (items: readonly FoundItem[]) => {
+  /** `checkout` is a project whose repository is another than bb has on record. */
+  const threadIds = async (
+    items: readonly FoundItem[],
+    checkout?: { projectId: string; repo: string },
+  ) => {
     const urls = new Map(items.map((item) => [pullKey(item.repo, item.number), item.url]));
     const best = new Map<string, Thread>();
     const take = (url: string | undefined, thread: Thread) => {
@@ -94,7 +107,10 @@ export function registerSearch(bb: BbPluginApi, deps: SearchDeps) {
     for (const thread of open) {
       if (thread.environmentId !== null) take(environments.get(thread.environmentId), thread);
       const named = parsePrRefFromTitle(thread.title ?? "");
-      const own = githubRepoFromRemote(projects.get(thread.projectId)?.remote);
+      const own =
+        thread.projectId === checkout?.projectId
+          ? checkout.repo
+          : githubRepoFromRemote(projects.get(thread.projectId)?.remote);
       const repo = named?.owner && named.repo ? `${named.owner}/${named.repo}` : own;
       if (named !== null && repo !== null) {
         take(urls.get(pullKey(repo, named.number)), thread);
@@ -170,12 +186,34 @@ export function registerSearch(bb: BbPluginApi, deps: SearchDeps) {
   const searchWork = (input: SearchWorkInput) => search(input);
 
   const readIssues = createIssueReader({ gh: deps.gh });
+  /**
+   * The repository a project's checkout has as `origin` now. bb keeps the one from when the
+   * project was made, which for a fork made later is still the upstream.
+   */
+  const checkoutRepo = async (projectId: string): Promise<string | null> => {
+    try {
+      const { sources } = await bb.sdk.projects.get({ projectId, signal: deps.signal });
+      const source = sources.find(({ isDefault }) => isDefault) ?? sources[0];
+      if (source === undefined) return null;
+      const { owner, repo } = await deps.host.call(
+        "githubRepoContext",
+        { cwd: source.path },
+        { hostId: source.hostId, timeoutMs: CHECKOUT_TIMEOUT_MS, signal: deps.signal },
+      );
+      return owner === null || repo === null ? null : `${owner}/${repo}`;
+    } catch (error) {
+      if (!deps.signal.aborted) bb.log.debug(`issues: ${projectId}: ${String(error)}`);
+      return null;
+    }
+  };
   const listIssues = async ({ projectId, limit }: ListIssuesInput): Promise<ProjectIssues> => {
-    const own = githubRepoFromRemote((await deps.projects()).get(projectId)?.remote);
+    const own =
+      (await checkoutRepo(projectId)) ??
+      githubRepoFromRemote((await deps.projects()).get(projectId)?.remote);
     if (own === null) return { repo: null, isUpstream: false, results: [], failure: null };
     const { items, ...answer } = await readIssues(own);
     const shown = items.slice(0, limit);
-    const threads = await threadIds(shown);
+    const threads = await threadIds(shown, { projectId, repo: own });
     const results = shown.map((item) =>
       Object.assign({}, item, { threadId: threads.get(item.url) ?? null }),
     );

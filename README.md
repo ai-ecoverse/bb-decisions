@@ -82,7 +82,7 @@ The brief and the reminder are in [instructions](instructions), and two settings
 
 ## Finding PRs and issues
 
-`listIssues` has the open issues of one project's repository, those with the latest news first, for DoubbleVision's page for a new thread. A fork with issues turned off has those of the repository it was forked from, and `isUpstream` says so. GitHub is asked once a minute at most for each repository.
+`listIssues` has the open issues of one project's repository, those with the latest news first, for DoubbleVision's page for a new thread. The repository is the `origin` of the project's checkout as it is now; if its machine doesn't answer, the one bb has on record. A fork with issues turned off has those of the repository it was forked from, and `isUpstream` says so. GitHub is asked once a minute at most for each repository.
 
 `searchWork` finds pull requests and issues by the words in their title, or by number, in the GitHub repositories of your bb projects and nowhere else. Each comes with its state, its checks and the thread that works on it, whether an open pull request waits in the merge queue, and whether a closed issue was completed or not planned. The repositories of projects with open threads are searched first, up to 50 of them, and the others at the same time in searches of their own. The answer waits 2 seconds for the others, and 6 at most for the first ones. A number is only looked for in the first ones and in what the plugin knows already. If a part is missing, `failure` says so next to the results; ask again and the late ones are there. An answer is kept for a minute, and GitHub gets at most 60 searches a minute. Queries are never logged.
 

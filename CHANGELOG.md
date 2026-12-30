@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `listIssues` and `bb decisions issues` go by the `origin` a project's checkout has now. bb
+  keeps the address from when the project was made, so a project that moved to a fork since
+  had the issues of the upstream.
 - `listSinceRead` and `bb decisions since-read` say how much a thread did since you last read
   it: the calls it made, spread over the time since, its commits, and the lines it added and
   removed, also those not committed yet. DoubbleVision sizes the tiles of threads at work by it.

@@ -1712,6 +1712,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
 
   const search = registerSearch(bb, {
     signal: deps.signal,
+    host: deps.host,
     database: deps.database,
     gh: deps.gh,
     projects,
