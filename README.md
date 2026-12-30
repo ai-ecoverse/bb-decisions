@@ -1,5 +1,7 @@
 # Decisions
 
+![Paper trains run on while one waits at a red signal beside a big lever](https://raw.githubusercontent.com/ai-ecoverse/bb-decisions/main/docs/hero.webp)
+
 **A decision inbox for bb.** Your threads keep working; Decisions shows you only the ones waiting on you, and lets you clear them where you see them.
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
