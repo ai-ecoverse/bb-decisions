@@ -127,8 +127,16 @@ async function load() {
               metadata: metadata.get(threadId) ?? {},
             })),
           }) as never,
-        timeline: async ({ threadId }: { threadId: string }) =>
-          ({ rows: answers.get(threadId) ?? [], timelinePage: { olderCursor: null } }) as never,
+        // As bb does it, a finished turn has its rows only on request.
+        timeline: async (asked: { threadId: string; includeNestedRows?: boolean }) => {
+          const rows = (answers.get(asked.threadId) ?? []) as Array<{ kind: string }>;
+          return {
+            rows: rows.map((row) =>
+              row.kind === "turn" && !asked.includeNestedRows ? { ...row, children: null } : row,
+            ),
+            timelinePage: { olderCursor: null },
+          } as never;
+        },
         events: {
           list: async ({ threadId, afterSeq }: { threadId: string; afterSeq?: number }) =>
             (requests.get(threadId) ?? []).filter(({ seq }) => seq > (afterSeq ?? 0)) as never,

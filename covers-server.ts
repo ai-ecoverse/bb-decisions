@@ -309,6 +309,8 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
         threadId: thread.id,
         segmentLimit: TIMELINE.turns,
         deferContent: true,
+        // Else finished turns come without what was done in them, unless the user has them open.
+        includeNestedRows: true,
         ...before,
         signal: deps.signal,
       });
