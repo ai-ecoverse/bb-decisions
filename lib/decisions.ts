@@ -143,7 +143,7 @@ export const decisionCardInputSchema = z.strictObject({
     .max(6)
     .optional()
     .describe(
-      "The loose ends in this call that can only be done on one kind of device, such as a check in an iPhone app. Each is shown on these devices and folded away on all others; one for the watch or the car is shown on the iPhone too.",
+      "The loose ends in this call that can only be done on one kind of device, such as a check in an iPhone app. Each is shown on these devices and folded away on all others.",
     ),
   notRepeats: z
     .array(text(300))
