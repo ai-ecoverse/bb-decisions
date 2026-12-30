@@ -11,10 +11,11 @@ import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
 import { extensionOf, mediaKindOf } from "../../lib/card-media";
 import { isPutOff, type CardItem, type ContextImage } from "../../lib/decisions";
+import type { Device } from "../../lib/devices";
 import { formatWakeTime } from "../../lib/lifecycle";
 import { Film, Model, type CardMedia } from "./card-media";
 import { report } from "./report";
-import { ActionButton, Caption, Icon, ReplyBox, Settled } from "./decision-ui";
+import { ActionButton, Caption, DeviceSigns, Icon, ReplyBox, Settled } from "./decision-ui";
 
 type CardAction = "answer" | "run" | "notNow" | "handBack" | "done" | "reopen" | "now";
 
@@ -22,11 +23,17 @@ export function CardItems({
   threadId,
   items,
   postedAt,
+  elsewhere = 0,
+  isPart = false,
 }: {
   threadId: string;
   items: readonly CardItem[];
   /** When the card was posted: a new card reuses item ids, so image URLs carry it. */
   postedAt: number;
+  /** How many more of the card wait on other devices. Clearing takes them along, so it says so. */
+  elsewhere?: number;
+  /** Only what is for other devices, which leaves clearing the card to the rest of it. */
+  isPart?: boolean;
 }) {
   const act = useRpcMutation({ contract: gtdSidebarRpcContract, method: "actOnCard" });
   const clear = useRpcMutation({ contract: gtdSidebarRpcContract, method: "clearCard" });
@@ -146,16 +153,18 @@ export function CardItems({
           ))}
         </ItemGroup>
       ) : null}
-      <div className="-ml-2 flex">
-        <ActionButton
-          tone="danger"
-          icon="X"
-          disabled={clear.isPending}
-          onClick={() => void report(clear.mutate({ threadId }), "Could not clear the card")}
-        >
-          Clear card
-        </ActionButton>
-      </div>
+      {isPart ? null : (
+        <div className="-ml-2 flex">
+          <ActionButton
+            tone="danger"
+            icon="X"
+            disabled={clear.isPending}
+            onClick={() => void report(clear.mutate({ threadId }), "Could not clear the card")}
+          >
+            {elsewhere > 0 ? `Clear card, with ${elsewhere} on other devices` : "Clear card"}
+          </ActionButton>
+        </div>
+      )}
     </div>
   );
 }
@@ -166,6 +175,20 @@ function ItemGroup({ label, children }: { label: string; children: ReactNode }) 
       <Caption>{label}</Caption>
       <ul className="flex min-w-0 flex-col">{children}</ul>
     </div>
+  );
+}
+
+/** An item's words with its devices, whose signs never go to a line without a word. */
+function SignedText({ text, devices }: { text: string; devices: readonly Device[] }) {
+  const lastWord = text.lastIndexOf(" ") + 1;
+  return (
+    <>
+      {text.slice(0, lastWord)}
+      <span className="whitespace-nowrap">
+        {text.slice(lastWord)}
+        <DeviceSigns devices={devices} />
+      </span>
+    </>
   );
 }
 
@@ -189,7 +212,7 @@ function ItemLine({
           settled && "text-muted-foreground line-through decoration-muted-foreground/60",
         )}
       >
-        {item.text}
+        {item.devices?.length ? <SignedText text={item.text} devices={item.devices} /> : item.text}
       </span>
       {children ? <span className="ml-auto flex shrink-0">{children}</span> : null}
     </li>

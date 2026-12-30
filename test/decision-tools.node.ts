@@ -7,7 +7,7 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
-import type { CoordinatorRow, Queue } from "../lib/decisions-contract.ts";
+import type { CoordinatorRow, Decisions, Queue } from "../lib/decisions-contract.ts";
 import { cardFromInput, DECISION_CARD_KEY } from "../lib/decisions.ts";
 
 const DAY = 86_400_000;
@@ -156,6 +156,8 @@ describe("decision tools", () => {
             summary: "Pick a target",
             questions: [{ question: "Which version?" }, { question: "Which platform?" }],
             nextSteps: ["Run the release"],
+            // Not a question, so no device changes the count.
+            looseEnds: ["On your Mac, sign in"],
           },
           now,
         );
@@ -621,6 +623,21 @@ describe("decision tools", () => {
       }
     });
 
+    it("is still finished when it comes back for other devices", async () => {
+      const { harness, post, act } = await withCard({ looseEnds: [git] });
+      try {
+        await act("l0", "done");
+        const reply = await post({
+          looseEnds: [git],
+          looseEndDevices: [{ item: git, devices: ["mac"] }],
+        });
+        assert.equal(reply.isError, true);
+        assert.ok(reply.text.includes(`The user checked off on ${day}`), reply.text);
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+
     it("does not reject an item that is still open on the current card", async () => {
       const { harness, post, act, states } = await withCard({
         questions: [beta],
@@ -767,6 +784,74 @@ describe("decision tools", () => {
         await harness.lifecycle.dispose();
       }
     });
+  });
+
+  it("a loose end says where it can be done, and the agent hears what was filled in", async () => {
+    const { harness, metadata } = await loadSidebar(true);
+    const post = async (input: Record<string, unknown>) => {
+      const result = await harness.behavior.callAgentTool(
+        "post_decision_card",
+        { summary: "The build is out.", ...input },
+        { threadId: "coord", projectId: "project" },
+      );
+      return typeof result === "string" ? result : JSON.stringify(result);
+    };
+    const listed = async () => {
+      const { cards } = (await harness.behavior.callRpc("listDecisions", {
+        projectId: null,
+      })) as Decisions;
+      return cards.flatMap(({ items }) => items.map(({ text, devices }) => [text, devices]));
+    };
+    const [update, mac, sign] = ["Update it in TestFlight", "On your Mac, update it", "Sign it"];
+    try {
+      const looseEnds = [update, mac, sign];
+      const reply = await post({
+        looseEnds,
+        looseEndDevices: [{ item: update, devices: ["ipad", "iphone"] }],
+      });
+      assert.match(reply, /^Posted\./);
+      // Only what the agent didn't say itself.
+      assert.ok(reply.includes(`on the others: “${mac}” (mac).`), reply);
+      assert.match(reply, /looseEndDevices/);
+      const all = [
+        [update, ["iphone", "ipad"]],
+        [mac, ["mac"]],
+        [sign, undefined],
+      ];
+      assert.deepEqual(await listed(), all);
+
+      const wrong = await post({
+        looseEnds,
+        looseEndDevices: [{ item: "Update it", devices: ["ipad"] }],
+      });
+      assert.match(wrong, /Not posted: `looseEndDevices` must quote .* match none: “Update it”/);
+      await assert.rejects(
+        post({ looseEnds, looseEndDevices: [{ item: update, devices: ["tv"] }] }),
+        /iphone/,
+      );
+      assert.deepEqual(await listed(), all, "a refused card leaves the one before");
+
+      const anywhere = await post({ looseEnds, looseEndDevices: [{ item: mac, devices: [] }] });
+      assert.doesNotMatch(anywhere, /begin with a device/);
+      assert.deepEqual(await listed(), [
+        [update, undefined],
+        [mac, []],
+        [sign, undefined],
+      ]);
+
+      // A card from before there were devices.
+      metadata.set("coord", {
+        [DECISION_CARD_KEY]: {
+          version: 1,
+          postedAt: Date.now(),
+          summary: "s",
+          items: [{ id: "l0", kind: "loose", text: mac, state: "open" }],
+        },
+      });
+      assert.deepEqual(await listed(), [[mac, ["mac"]]]);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
   });
 
   it("a gallery question serves only the images its card lists", async () => {

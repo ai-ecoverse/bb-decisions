@@ -7,6 +7,8 @@ import { Button } from "../../vendor/ui/src/button.tsx";
 import { Input } from "../../vendor/ui/src/input.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../vendor/ui/src/tooltip.tsx";
 import { cn } from "../../vendor/ui/src/utils.ts";
+import { deviceNames, type Device } from "../../lib/devices";
+import { Icon as HugeIcon, type IconName } from "../hugeicon";
 
 export { Icon };
 
@@ -155,6 +157,33 @@ export function ReplyBox({
 /** A small caption over a group of card items. */
 export function Caption({ children }: { children: ReactNode }) {
   return <span className="text-xs text-muted-foreground">{children}</span>;
+}
+
+const DEVICE_ICONS: Readonly<Record<Device, IconName>> = {
+  iphone: "Phone",
+  ipad: "Tablet",
+  mac: "Laptop",
+  vision: "VisionPro",
+  watch: "Watch",
+  car: "Car",
+};
+
+/** Small signs after an item's words, for the devices it can be done on. */
+export function DeviceSigns({ devices }: { devices: readonly Device[] }) {
+  const label = `Only on ${deviceNames(devices)}`;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="relative ml-1.5 inline-flex gap-0.5 align-[-0.2em] text-muted-foreground">
+          <span className="sr-only">{label}</span>
+          {devices.map((device) => (
+            <HugeIcon key={device} name={DEVICE_ICONS[device]} aria-hidden className="size-3.5" />
+          ))}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 /** A trailing state where an action was, such as "Sent". */

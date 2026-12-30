@@ -6,6 +6,7 @@ import { COVER_TAG } from "../lib/covers-contract.ts";
 import { hueOfName, hueWithin } from "../lib/covers.ts";
 import { DECISION_TAGS, decisionsContractEntries, type Queue } from "../lib/decisions-contract.ts";
 import { cardFromInput, DECISION_CARD_KEY } from "../lib/decisions.ts";
+import { isForDevice } from "../lib/devices.ts";
 import { ALREADY_ANSWERED, ALREADY_OUT } from "../lib/held-answers.ts";
 
 const MINUTE = 60_000;
@@ -858,6 +859,91 @@ describe("the stuck rule in the queue", () => {
       assert.equal(told(), before + 1);
       await app.harness.behavior.runSchedule("queue-stuck");
       assert.equal(told(), before + 1);
+    }),
+  );
+});
+
+describe("devices in the queue", () => {
+  const mac = "On your Mac, dig the bed";
+  const turn = "Turn the hose on";
+
+  it(
+    "go with each loose end in the one list, so that each device can count its own",
+    withApp(async (app) => {
+      app.add("a");
+      app.add("b");
+      const input = {
+        summary: "s",
+        questions: [{ question: mac }],
+        looseEnds: [mac, turn, "Rest"],
+      };
+      app.card(
+        "a",
+        { ...input, looseEndDevices: [{ item: turn, devices: ["watch", "iphone"] }] },
+        1,
+      );
+      app.ask("b", question("int_1", app.now));
+      const { entries } = await app.queue();
+      assert.deepEqual(
+        entries.map(({ kind, text, devices }) => [kind, text].concat(devices).join(" · ")).sort(),
+        [
+          `loose · ${mac} · mac`,
+          "loose · Rest",
+          `loose · ${turn} · iphone · watch`,
+          `question · ${mac}`,
+          "question · Which bed do we dig first?",
+        ],
+      );
+      const counts = (["mac", "iphone", "ipad"] as const).map(
+        (device) => entries.filter((entry) => isForDevice(entry, device)).length,
+      );
+      assert.deepEqual(counts, [4, 4, 3]);
+      const { stdout } = await app.harness.behavior.runCli(["queue"]);
+      assert.match(stdout, / · only on iPhone or Watch\n {2}Turn the hose on\n/);
+    }),
+  );
+
+  it(
+    "come to a card that is open already, and change neither its entries nor what is put off",
+    withApp(async (app) => {
+      app.add("a");
+      const post = (input: Record<string, unknown>) =>
+        app.harness.behavior.callAgentTool(
+          "post_decision_card",
+          { summary: "s", looseEnds: [mac, turn], ...input },
+          { threadId: "a", projectId: "proj_garden" },
+        );
+      const items = [mac, turn].map((text, index) => ({
+        id: `l${index}`,
+        kind: "loose",
+        text,
+        state: "open",
+      }));
+      app.metadata.set("a", {
+        [DECISION_CARD_KEY]: { version: 1, postedAt: 1, summary: "s", items },
+      });
+      const seen = async () => {
+        const { entries, later } = await app.queue();
+        return new Map(
+          [...entries, ...later].map(({ text, id, devices }) => [text, { id, devices }]),
+        );
+      };
+      const before = await seen();
+      assert.deepEqual(before.get(mac)!.devices, ["mac"]);
+      const until = app.now + HOUR;
+      for (const { id } of before.values()) {
+        assert.equal((await app.answer(id, "later", { until, holdSeconds: 0 })).ok, true);
+      }
+      await post({ looseEndDevices: [{ item: turn, devices: ["iphone"] }] });
+      const after = await seen();
+      assert.deepEqual(after.get(turn), { id: before.get(turn)!.id, devices: ["iphone"] });
+      assert.deepEqual(after.get(mac), before.get(mac));
+      const { entries, later } = await app.queue();
+      assert.deepEqual([entries.length, later.length], [0, 2]);
+      assert.deepEqual(
+        later.map((entry) => entry.until),
+        [until, until],
+      );
     }),
   );
 });

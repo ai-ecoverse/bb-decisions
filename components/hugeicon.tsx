@@ -2,6 +2,7 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   AlarmClockIcon,
   AnchorIcon,
+  AppleVisionProIcon,
   Archive02Icon,
   ArrowDown01Icon,
   ArrowLeft01Icon,
@@ -10,6 +11,7 @@ import {
   ArrowUp01Icon,
   BotIcon,
   Cancel01Icon,
+  Car01Icon,
   CircleIcon,
   Clock01Icon,
   Edit02Icon,
@@ -17,11 +19,15 @@ import {
   Globe02Icon,
   HierarchyIcon,
   Home01Icon,
+  LaptopIcon,
   MoreHorizontalIcon,
   PinIcon,
   PinOffIcon,
   PlusSignIcon,
   Settings01Icon,
+  SmartPhone02Icon,
+  SmartPhoneLandscapeIcon,
+  SmartWatch02Icon,
   Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "../vendor/ui/src/utils.ts";
@@ -32,6 +38,7 @@ const ICON_MAP = {
   Archive: Archive02Icon,
   ArrowTurnBackward: ArrowTurnBackwardIcon,
   Bot: BotIcon,
+  Car: Car01Icon,
   Check: Tick02Icon,
   ChevronDown: ArrowDown01Icon,
   ChevronLeft: ArrowLeft01Icon,
@@ -44,11 +51,17 @@ const ICON_MAP = {
   Globe: Globe02Icon,
   Hierarchy: HierarchyIcon,
   Home: Home01Icon,
+  Laptop: LaptopIcon,
   MoreHorizontal: MoreHorizontalIcon,
   Pin: PinIcon,
   PinOff: PinOffIcon,
+  Phone: SmartPhone02Icon,
   Plus: PlusSignIcon,
   Settings: Settings01Icon,
+  // On its side: upright, it is a phone at this size.
+  Tablet: SmartPhoneLandscapeIcon,
+  VisionPro: AppleVisionProIcon,
+  Watch: SmartWatch02Icon,
   X: Cancel01Icon,
 } as const satisfies Record<string, IconSvgElement>;
 

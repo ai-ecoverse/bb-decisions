@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -25,7 +26,9 @@ import { TooltipProvider } from "../../vendor/ui/src/tooltip.tsx";
 import { cn } from "../../vendor/ui/src/utils.ts";
 import { toast } from "sonner";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
+import { splitByDevice } from "../../lib/decisions";
 import type { Decisions } from "../../lib/decisions-contract";
+import { deviceOf } from "../../lib/devices";
 import { relativeTimeLabel } from "../../lib/relative-time";
 import { snoozeWakeLabel, soonestWake } from "../../lib/lifecycle";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
@@ -40,7 +43,8 @@ const REFRESH_MS = 5 * 60_000;
 
 type Base = Decisions["failed"][number];
 type Question = Decisions["questions"][number];
-type CardRow = Decisions["cards"][number];
+/** `elsewhere` counts what else of the card waits on other devices. */
+type CardRow = Decisions["cards"][number] & { elsewhere?: number };
 type RowIdentity = Pick<Base, "threadId" | "projectId" | "projectName" | "title" | "at">;
 
 /** False under a project's own heading, where each row repeating its name is noise. */
@@ -51,7 +55,13 @@ export const ALL_PROJECTS = { projectId: null } as const;
 
 /** The homepage section: the composer's project first, then everything else. */
 export function DecisionInbox({ projectId }: PluginHomepageSectionProps) {
-  return <DecisionList focusProjectId={projectId} />;
+  // On a phone bb's composer fades out the last 6rem above it. As the last section, the
+  // list ends above that, or its line for other devices could hardly be read.
+  return (
+    <div className="max-md:[section:last-child_&]:pb-20">
+      <DecisionList focusProjectId={projectId} />
+    </div>
+  );
 }
 
 /** The same list in a thread's side panel, with the thread's project first. */
@@ -105,6 +115,10 @@ function DecisionList({ focusProjectId }: { focusProjectId: string | null }) {
     }, REFRESH_MS);
     return () => clearInterval(timer);
   }, [refetch]);
+  const cards = useMemo(
+    () => splitByDevice(data?.cards ?? [], deviceOf(navigator), data?.generatedAt ?? 0),
+    [data],
+  );
 
   if (data === undefined) {
     return isLoading ? (
@@ -118,7 +132,7 @@ function DecisionList({ focusProjectId }: { focusProjectId: string | null }) {
       </div>
     );
   }
-  const [mine, rest] = splitByProject(data, focusProjectId);
+  const [mine, rest] = splitByProject({ ...data, cards: cards.here }, focusProjectId);
   const mineCount = countOf(mine);
   const restCount = countOf(rest);
   const projectName =
@@ -130,7 +144,7 @@ function DecisionList({ focusProjectId }: { focusProjectId: string | null }) {
         {mineCount + restCount === 0 ? (
           <p className="flex items-center gap-2 py-1 text-muted-foreground">
             <Icon name="CircleCheck" fallback="Check" aria-hidden className="size-4 text-success" />
-            Nothing needs you.
+            {cards.elsewhere > 0 ? "Nothing needs you on this device." : "Nothing needs you."}
           </p>
         ) : null}
         {mineCount > 0 ? (
@@ -156,6 +170,7 @@ function DecisionList({ focusProjectId }: { focusProjectId: string | null }) {
         ) : null}
         {data.fyi.length > 0 ? <FyiLine fyi={data.fyi} /> : null}
         {data.snoozed.length > 0 ? <SnoozedSection snoozed={data.snoozed} /> : null}
+        {cards.elsewhere > 0 ? <OtherDevices cards={cards.others} count={cards.elsewhere} /> : null}
       </div>
     </TooltipProvider>
   );
@@ -534,7 +549,12 @@ const CardRowView = memo(function CardRowView({ row }: { row: CardRow }) {
   return (
     <Row glyph={<CardGlyph />} row={row}>
       <Context>{row.summary}</Context>
-      <CardItems threadId={row.threadId} items={row.items} postedAt={row.postedAt} />
+      <CardItems
+        threadId={row.threadId}
+        items={row.items}
+        postedAt={row.postedAt}
+        elsewhere={row.elsewhere ?? 0}
+      />
     </Row>
   );
 });
@@ -622,6 +642,36 @@ function SnoozedSection({ snoozed }: { snoozed: Decisions["snoozed"] }) {
         {names.length > 6 ? `, and ${names.length - 6} more` : ""}
       </p>
     </InfoSection>
+  );
+}
+
+/**
+ * What can only be done on other devices: one line at the end, outside every count, that
+ * unfolds it. An item can be ticked off here too, for one that was done over there.
+ */
+function OtherDevices({ cards, count }: { cards: readonly CardRow[]; count: number }) {
+  const [isOpen, setOpen] = useState(false);
+  return (
+    <div className="flex min-w-0 flex-col gap-1 border-t border-border pt-3">
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setOpen((open) => !open)}
+        className="-mx-1.5 inline-flex h-6 items-center gap-1.5 self-start rounded-md px-1.5 text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {count} on other devices
+        <Icon name={isOpen ? "ChevronUp" : "ChevronDown"} aria-hidden className="size-3 shrink-0" />
+      </button>
+      {isOpen ? (
+        <ul className="flex min-w-0 flex-col">
+          {cards.map((row) => (
+            <Row key={row.threadId} glyph={<CardGlyph />} row={row}>
+              <CardItems threadId={row.threadId} items={row.items} postedAt={row.postedAt} isPart />
+            </Row>
+          ))}
+        </ul>
+      ) : null}
+    </div>
   );
 }
 

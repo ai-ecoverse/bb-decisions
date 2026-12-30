@@ -86,6 +86,7 @@ const blank = {
   multiSelect: false,
   allowsText: false,
   waiting: 0,
+  devices: [],
   questions: null,
 } satisfies Partial<QueueEntry>;
 
@@ -364,6 +365,7 @@ export function cardItems(base: EntryBase, card: StoredCard): QueueItem[] {
           }),
           recommended: item.recommended ?? null,
           allowsText: item.kind !== "loose",
+          devices: item.devices ?? [],
           source: { type: "card", itemId: item.id },
         },
       },
