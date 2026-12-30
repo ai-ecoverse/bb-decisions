@@ -382,7 +382,8 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
       );
       if (counts === null) return;
       store.writeProject(name, JSON.stringify({ commit, counts }), now);
-      changed(false);
+      // Coordinators' rows have their covers in them.
+      changed(true);
     } catch (error) {
       if (deps.signal.aborted) return;
       bb.log.warn(`covers: languages of ${project.id} could not be read: ${String(error)}`);
