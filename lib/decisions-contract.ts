@@ -164,6 +164,7 @@ export const queueEntrySchema = z.object({
   /**
    * Where it can be done; empty means anywhere. Only a loose end has any. The list is the
    * same for every device, so who shows or counts it leaves out what is for others.
+   * What is for the watch or the car is for the iPhone too; see `isForDevice`.
    */
   devices: z.array(deviceSchema),
   questions: z.array(questionSchema).nullable(),

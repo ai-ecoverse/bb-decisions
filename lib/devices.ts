@@ -55,7 +55,21 @@ export function deviceOf({
   return maxTouchPoints > 1 ? "ipad" : "mac";
 }
 
-export const isForDevice = (
+/** What goes along with a device, so that what is for it is for that device too. */
+const GOES_WITH: Readonly<Partial<Record<Device, readonly Device[]>>> = {
+  iphone: ["watch", "car"],
+};
+
+/**
+ * Whether an item is for the device it is shown on. Every list and count goes by this one
+ * rule, which DoubbleVision has too: the watch and the car go with the iPhone, but what is
+ * for the iPhone isn't for them.
+ */
+export function isForDevice(
   { devices }: { devices?: readonly Device[] | undefined },
   device: Device | null,
-): boolean => !devices?.length || (device !== null && devices.includes(device));
+): boolean {
+  if (!devices?.length) return true;
+  if (device === null) return false;
+  return [device, ...(GOES_WITH[device] ?? [])].some((one) => devices.includes(one));
+}

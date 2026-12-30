@@ -7,7 +7,7 @@ import {
   storedCardSchema,
   type DecisionCardInput,
 } from "../lib/decisions";
-import { deviceNames, deviceOf, openingDevice, type Device } from "../lib/devices";
+import { deviceNames, deviceOf, isForDevice, openingDevice, type Device } from "../lib/devices";
 import {
   findRepeats,
   isUnchangedRepost,
@@ -194,6 +194,30 @@ describe("the device a page is open on", () => {
   });
 });
 
+describe("what is for a device", () => {
+  const all: Device[] = ["iphone", "ipad", "mac", "vision", "watch", "car"];
+  // By the device it is shown on: the only ones an item can be for to be shown there.
+  test.each<[Device, Device[]]>([
+    ["iphone", ["iphone", "watch", "car"]],
+    ["ipad", ["ipad"]],
+    ["mac", ["mac"]],
+    ["vision", ["vision"]],
+    ["watch", ["watch"]],
+    ["car", ["car"]],
+  ])("on %p it is what is for %p", (device, shown) => {
+    expect(all.filter((one) => isForDevice({ devices: [one] }, device))).toEqual(shown);
+  });
+
+  test("one of its devices is enough, and none means anywhere", () => {
+    const on = (devices: Device[] | undefined) =>
+      [...all, null].filter((device) => isForDevice({ devices }, device));
+    expect(on(["watch", "car"])).toEqual(["iphone", "watch", "car"]);
+    expect(on(["mac", "watch"])).toEqual(["iphone", "mac", "watch"]);
+    expect(on([])).toEqual([...all, null]);
+    expect(on(undefined)).toEqual([...all, null]);
+  });
+});
+
 describe("cards by device", () => {
   const mixed = card({
     questions: [{ question: "Ship it?" }],
@@ -218,6 +242,21 @@ describe("cards by device", () => {
     expect(split.here).toHaveLength(shown);
     expect(split.elsewhere).toBe(elsewhere);
     expect(texts(split.others).flat()).toHaveLength(elsewhere);
+  });
+
+  test("what is for the watch and the car is on the iPhone's list, and elsewhere on a Mac", () => {
+    const text = "Answer by voice";
+    const spoken = card({ looseEnds: [text], ...on(text, "watch", "car") });
+    expect(splitByDevice([spoken], "iphone", 1)).toEqual({
+      here: [spoken],
+      others: [],
+      elsewhere: 0,
+    });
+    expect(splitByDevice([spoken], "mac", 1)).toEqual({
+      here: [],
+      others: [spoken],
+      elsewhere: 1,
+    });
   });
 
   test("a card is shared out between both, and one that isn't stays the same object", () => {

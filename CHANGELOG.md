@@ -6,8 +6,9 @@
   `looseEndDevices` of `post_decision_card`, and one that begins with "On your Mac, …" or
   "On the iPhone, …" has its device by itself, also on cards that are open already. The
   Decisions list shows what is for the device it is open on and folds the others into
-  "2 on other devices" at its end. A thread's card shows all, with a small sign of the
-  device. `listQueue` and the cards' items have them as `devices`, for DoubbleVision.
+  "2 on other devices" at its end. What is for the watch or the car is for the iPhone too,
+  as in DoubbleVision. A thread's card shows all, with a small sign of the device.
+  `listQueue` and the cards' items have them as `devices`, for DoubbleVision.
 - On a phone the Decisions list ends above the composer's fade, which hid its last line.
 - Decision cards also take short films (mp4, m4v, mov, webm) and 3D models (glb, stl, usdz),
   up to 32 MB each, wherever they take pictures. A film plays in the card with the browser's

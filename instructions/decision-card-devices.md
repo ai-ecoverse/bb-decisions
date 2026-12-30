@@ -1,1 +1,1 @@
-These loose ends begin with a device, so the user sees them on that device and folded away on the others: {{items}}. If one can be done elsewhere too, post the card again and quote it in `looseEndDevices` with all its devices, or with an empty list for anywhere.
+These loose ends begin with a device, so the user sees them on that device and folded away on the others: {{items}}. One for the watch shows on the iPhone too. If one can be done elsewhere too, post the card again and quote it in `looseEndDevices` with all its devices, or with an empty list for anywhere.

@@ -125,7 +125,7 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 **Films and models.** An `image` can also be a film or a 3D model; its `kind` is then `film` or `model`, and without a `kind` it's an image. `decision-image` gives them with their own type and answers `Range` requests. With `still=1` it gives a film's still as a JPEG, whose size is the film's `size`. It needs `ffmpeg` on the thread's machine: without it `size` is null and the still a 404, as always for a model. For a film on the web no still is made.
 
-**Devices.** `devices` says where a loose end can be done: `iphone`, `ipad`, `mac`, `vision`, `watch` or `car`, and any one of them is enough. Empty means anywhere. The list is the same for all devices, under `entries` and `later`, so whoever shows or counts it leaves out what is for others. No number that the plugin itself returns includes loose ends. See [Devices](#devices).
+**Devices.** `devices` says where a loose end can be done: `iphone`, `ipad`, `mac`, `vision`, `watch` or `car`, and any one of them is enough. Empty means anywhere. The list is the same for all devices, under `entries` and `later`, so whoever shows or counts it leaves out what is for others. What is for the watch or the car is for the iPhone too. No number that the plugin itself returns includes loose ends. See [Devices](#devices).
 
 **Later.** `later` with an `until` puts one item of a decision card off: a question, a step or a loose end. The thread and the rest of its card stay where they are. Until then the item is under `later` instead of `entries`, also when the agent lists it again in the same words. `now` brings it back early. Anything else is put off by snoozing its thread.
 
@@ -154,7 +154,7 @@ If the agent doesn't say, a loose end that clearly begins with its device has it
 
 Devices don't make an item another one. It keeps its id in the queue, stays put off if it was, and doesn't come back once it is finished.
 
-In a browser, the Decisions list shows what can be done on the device it is open on: a Mac, an iPhone or an iPad. An iPad that says it is a Mac is told by its touch screen. On any other machine only what can be done anywhere is listed. A line at the end, such as "2 on other devices", unfolds the rest, to tick off what was done over there; it counts nowhere else. A thread's own card above its composer shows everything, with a small sign for each device.
+In a browser, the Decisions list shows what can be done on the device it is open on: a Mac, an iPhone or an iPad. What is for the watch or the car counts as for the iPhone too, since they go with it, but not the other way round. An iPad that says it is a Mac is told by its touch screen. On any other machine only what can be done anywhere is listed. A line at the end, such as "2 on other devices", unfolds the rest, to tick off what was done over there; it counts nowhere else. A thread's own card above its composer shows everything, with a small sign for each device.
 
 ## Since you last read it
 
