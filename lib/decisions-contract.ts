@@ -176,6 +176,8 @@ export const queueSchema = z.object({
       hue: z.number(),
       /** The hash of its thumbnail; null while it has no picture of its own. */
       picture: z.string().nullable(),
+      /** When it was created. The app gives a thread its texture by that. */
+      createdAt: z.number(),
     }),
   ),
   held: z.array(
