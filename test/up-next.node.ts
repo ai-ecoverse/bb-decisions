@@ -6,7 +6,7 @@ import type { Cover } from "../lib/covers-contract.ts";
 import plugin from "../server.ts";
 import type { AutomationRow } from "../lib/automations.ts";
 import { UP_NEXT_LIMITS, upNextSchema, type UpNext } from "../lib/up-next-contract.ts";
-import { upNext, type UpNextThread } from "../lib/up-next.ts";
+import { otherThreadsNamed, upNext, type UpNextThread } from "../lib/up-next.ts";
 
 const MINUTE = 60_000;
 const file = JSON.parse(readFileSync(new URL("./up-next-cases.json", import.meta.url), "utf8")) as {
@@ -177,12 +177,45 @@ describe("up next, for a widget", () => {
       ["Ask Garden about Garden", "Wake the thread", "Look at thread"],
     );
   });
+
+  it("says each automation's project, and null where bb doesn't", () => {
+    const { automations } = answer([], {
+      automations: [
+        { ...automation("a"), project: { id: "proj_garden", name: "Garden" } },
+        automation("b"),
+      ],
+    });
+    assert.deepEqual(
+      automations!.map(({ projectName }) => projectName),
+      ["Garden", null],
+    );
+  });
+
+  it("looks only for the threads it names and doesn't have", () => {
+    const names = ["thr_a, @thread:thr_b and thread thr_c#msg=2", "thr_c, proj_garden", "x"];
+    const automations = [
+      ...names.map((name, index) => automation(`a${index}`, { name })),
+      automation("script", { name: "thr_d", execution: { mode: "script" } }),
+      ...Array.from({ length: 9 }, (_, index) => automation(`b${index}`)),
+      automation("beyond", { name: "thr_e", nextRunAt: 90 }),
+    ];
+    const sources = {
+      threads: [thread("thr_a")],
+      snoozeRow: () => undefined,
+      automations,
+      coordinators: new Set<string>(),
+      projectName: () => undefined,
+      hueOf: () => null,
+      now,
+    };
+    assert.deepEqual(otherThreadsNamed(sources), ["thr_b", "thr_c"]);
+  });
 });
 
 describe("listUpNext", () => {
   const load = async (automations: () => unknown) => {
     const started = Date.now();
-    const calls = { lists: 0, automations: 0 };
+    const calls = { lists: 0, automations: 0, archived: [] as unknown[] };
     const make = (id: string, projectId: string, extra: object = {}) =>
       makeThreadResponse({
         id,
@@ -232,7 +265,9 @@ describe("listUpNext", () => {
           get: async ({ threadId }) => open.find(({ id }) => id === threadId)!,
           list: async (args) => {
             calls.lists += 1;
-            return (args.archived ? [] : open)
+            if (args.archived && args.threadIds) calls.archived.push(args.threadIds);
+            const settled = [make("thr_old", "proj_garden", { title: "Old Coordinator" })];
+            return (args.archived ? settled : open)
               .filter(({ id }) => !args.threadIds || args.threadIds.includes(id))
               .slice(args.offset ?? 0);
           },
@@ -301,6 +336,25 @@ describe("listUpNext", () => {
       const next = await inUpNext();
       assert.deepEqual(next, { ...first, worker: 123 });
       assert.deepEqual(await inCovers(Object.keys(first)), next);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("has the title of an archived thread, and asks for none without need", async () => {
+    let name = "Wake thr_old, then thr_gone";
+    const { harness, calls, list } = await load(() => {
+      const next = rows();
+      for (const { automation: one } of next.automations) one.name = name;
+      return next;
+    });
+    try {
+      const names = async () => (await list()).automations!.map((row) => row.name);
+      assert.deepEqual(await names(), Array(2).fill("Wake Old, then thread"));
+      assert.deepEqual(calls.archived, [["thr_old", "thr_gone"]]);
+      name = "Wake up";
+      assert.deepEqual(await names(), Array(2).fill("Wake up"));
+      assert.equal(calls.archived.length, 1);
     } finally {
       await harness.lifecycle.dispose();
     }
