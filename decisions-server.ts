@@ -116,6 +116,7 @@ import { registerProjectStates } from "./project-states-server.ts";
 import { registerQueue, type RepoCounts } from "./queue-server.ts";
 import { registerSearch } from "./search-server.ts";
 import { registerTopics } from "./topics-server.ts";
+import { registerSinceRead } from "./since-read-server.ts";
 import { registerUpNext } from "./up-next-server.ts";
 import { registerWork } from "./work-server.ts";
 import type { TopicNamer } from "./lib/topic-names.ts";
@@ -1690,6 +1691,8 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     huesOf: covers.huesOf,
   });
 
+  const sinceRead = registerSinceRead(bb, { signal: deps.signal, host: deps.host });
+
   const setup = registerCoordinatorSetup(bb, {
     signal: deps.signal,
     text: deps.text,
@@ -1719,6 +1722,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       ...handlers,
       ...queue.handlers,
       ...next.handlers,
+      ...sinceRead.handlers,
       ...search.handlers,
       ...setup.handlers,
       ...topics.handlers,
@@ -1728,6 +1732,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     },
     queue,
     next,
+    sinceRead,
     search,
     setup,
     covers,

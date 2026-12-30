@@ -62,6 +62,7 @@ bb decisions issues <project id> [--limit 20] [--json]   # its open issues, the 
 bb decisions topics [--limit 8] [--refresh] [--json]  # what you work on more than before
 bb decisions suggest "<letters>" [--limit 6] [--json] # completes a search of your threads
 bb decisions up-next [--coordinator <thread>] [--json] # who is at work, and what comes next
+bb decisions since-read [<thread>] [--json]           # what it did since you last read it
 bb decisions words [--json]                           # what a keyboard shouldn't correct
 ```
 
@@ -129,6 +130,12 @@ Within a group, the entry that holds up the most threads comes first, then the o
 **`waiting`.** The open threads below the one that asks, at any depth, that stand idle with work of their own left (their last message says so), ask nothing themselves and have no snooze, automation or queued message to wait for.
 
 `short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `pulls` and `issues` add up the repositories your coordinators look after, without those you can only read; a coordinator's own row still counts them. `pulls.failing` counts drafts too, and `pulls.draftFailing` says how many, for a chart that has each pull request once. `pulls.passing` counts only the open ones whose checks passed: one whose checks still run, or that has none, is in neither. `mergedLastDay` has those merged in the 24 hours before GitHub was last read, once an hour. They come from the same requests as the other numbers, and are null while one of the repositories hasn't been read for them. `mergedLastHour` is null for now: once an hour is too coarse for it.
+
+## Since you last read it
+
+`listSinceRead` takes up to 60 thread ids and says how much each did since you last read it, or since it began if you never did. `calls` counts the tools it called, and `bars` spreads them over 60 stretches of the time since, each as long. `work` has its commits and lines: commits written since then that no other branch of the remote has, and all that isn't committed yet, new files too. Lock files, snapshots and files that grew by more than 5,000 lines are left out. It's null without a Git repository. `bb decisions since-read` prints the numbers.
+
+Of a thread's events, only the starts of calls are read, and only new ones the second time. A thread that went unread for long has its latest 4,000 or so. An answer is kept for 20 seconds. Git runs on the thread's own machine and takes no locks there.
 
 ## Up next
 
