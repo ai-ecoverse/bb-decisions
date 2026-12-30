@@ -267,6 +267,10 @@ describe("the queue", () => {
         ["coord", null],
         ["worker", null],
       ]);
+      assert.deepEqual(
+        covers.map(({ createdAt }) => createdAt),
+        [app.now - 5 * HOUR, app.now - 5 * HOUR],
+      );
       assert.equal(covers.find(({ threadId }) => threadId === "worker")?.hue, 200);
     }),
   );

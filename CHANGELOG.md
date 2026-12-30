@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- `listQueue` has the colour and the thumbnail of each thread that waits, and of its
-  coordinator, so that widgets and a watch show a thread as the app does.
+- `listQueue` has the colour, the thumbnail and the creation date of each thread that waits,
+  and of its coordinator, so that widgets and a watch show a thread as the app does.
 - `listUpNext` and `bb decisions up-next` say what goes on and what comes, small enough for
   a widget: the threads at work with their colour and expected end, the next automations
   that start an agent, the next snoozes to end, and how many threads work or have news.

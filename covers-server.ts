@@ -688,9 +688,10 @@ export function registerCovers(bb: BbPluginApi, deps: CoverDeps) {
 
   /** Each thread's colour and thumbnail, for lists that name threads. */
   const looksOf = async (threads: readonly Thread[]) =>
-    [...(await coversOf(threads)).values()].map(({ threadId, hue, pictures }) => ({
+    [...(await coversOf(threads)).values()].map(({ threadId, hue, pictures, createdAt }) => ({
       threadId,
       hue,
+      createdAt,
       // Its project's would be the same for all threads there.
       picture: pictures.find(({ from }) => from !== "readme" && from !== "repo")?.hash ?? null,
     }));
