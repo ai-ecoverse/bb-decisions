@@ -21,14 +21,17 @@ import {
   Home01Icon,
   LaptopIcon,
   MoreHorizontalIcon,
+  PauseIcon,
   PinIcon,
   PinOffIcon,
+  PlayIcon,
   PlusSignIcon,
   Settings01Icon,
   SmartPhone02Icon,
   SmartPhoneLandscapeIcon,
   SmartWatch02Icon,
   Tick02Icon,
+  VolumeOffIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "../vendor/ui/src/utils.ts";
 
@@ -55,12 +58,15 @@ const ICON_MAP = {
   MoreHorizontal: MoreHorizontalIcon,
   Pin: PinIcon,
   PinOff: PinOffIcon,
+  Pause: PauseIcon,
   Phone: SmartPhone02Icon,
+  Play: PlayIcon,
   Plus: PlusSignIcon,
   Settings: Settings01Icon,
   // On its side: upright, it is a phone at this size.
   Tablet: SmartPhoneLandscapeIcon,
   VisionPro: AppleVisionProIcon,
+  VolumeOff: VolumeOffIcon,
   Watch: SmartWatch02Icon,
   X: Cancel01Icon,
 } as const satisfies Record<string, IconSvgElement>;

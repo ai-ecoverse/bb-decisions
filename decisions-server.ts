@@ -1354,7 +1354,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         const files = (input.questions ?? [])
           .flatMap(({ contextImages = [], images = [] }) => contextImages.concat(images))
           .filter((ref) => !isImageUrl(ref));
-        const { unreadable, sizes } = await media.check(ctx.threadId, files);
+        const { unreadable, sizes, seconds } = await media.check(ctx.threadId, files);
         if (unreadable.length > 0) {
           return {
             content: [
@@ -1368,7 +1368,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         }
         const now = Date.now();
         const { card: current, finished, rejected } = await readCardState(ctx.threadId);
-        const card = cardFromInput(withRelisted(input), now, sizes);
+        const card = cardFromInput(withRelisted(input), now, sizes, seconds);
         // Dropping one silently would leave the agent waiting for a message that never comes,
         // or the user with a check on a device that can't do it.
         const unmatched = unmatchedQuotes(input, card);

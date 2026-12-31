@@ -9,10 +9,11 @@ import { Checkbox } from "../../vendor/ui/src/checkbox.tsx";
 import { cn } from "../../vendor/ui/src/utils.ts";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
-import { extensionOf, mediaKindOf } from "../../lib/card-media";
+import { extensionOf, fileNameOf, mediaKindOf } from "../../lib/card-media";
 import { isPutOff, type CardItem, type ContextImage } from "../../lib/decisions";
 import { formatWakeTime } from "../../lib/lifecycle";
 import { Film, Model, type CardMedia } from "./card-media";
+import { Recording } from "./card-recording";
 import { report } from "./report";
 import {
   ActionButton,
@@ -308,10 +309,17 @@ function cardMedia(
   postedAt: number,
 ): CardMedia {
   const ref = by === "index" ? item.images?.[index] : item.contextImages?.[index]?.image;
-  if (ref === undefined) return { kind: "image", src: null, still: null, format: "", name: "" };
+  if (ref === undefined) {
+    return { kind: "image", src: null, still: null, format: "", name: "", seconds: null };
+  }
   const kind = mediaKindOf(ref);
-  const name = ref.split(/[?#]/)[0]!.split(/[\\/]/).pop()!;
-  const about = { kind, format: extensionOf(ref), name };
+  const recording = by === "index" ? item.recordings?.[index] : item.contextImages?.[index];
+  const about = {
+    kind,
+    format: extensionOf(ref),
+    name: recording?.name ?? fileNameOf(ref),
+    seconds: recording?.seconds ?? null,
+  };
   if (/^https?:\/\//i.test(ref)) return { ...about, src: ref, still: null };
   const query = new URLSearchParams({
     threadId,
@@ -334,9 +342,10 @@ const MIN_FILM_WIDTH = 320;
  * Pictures of one row get the same height, each in its own shape, and take their place
  * before they load, so the answers below never move. None is higher than 20rem or larger
  * than its file. Of three or more, one left over for the last row stays as small as those
- * above it.
+ * above it. A recording has no shape, and gets a row to itself.
  */
 function contextPictureStyle({ kind, size }: ContextPicture, count: number): CSSProperties {
+  if (kind === "recording") return { flex: "1 0 100%" };
   const { width, height } = size ?? UNKNOWN_SIZE;
   const most = kind === "film" ? Math.max(width, MIN_FILM_WIDTH) : width;
   // Narrower would be a sliver, as with a whole web page.
@@ -349,7 +358,12 @@ function contextPictureStyle({ kind, size }: ContextPicture, count: number): CSS
   };
 }
 
-const KIND_NAMES = { image: "Picture", film: "Film", model: "3D model" } as const;
+const KIND_NAMES = {
+  image: "Picture",
+  film: "Film",
+  model: "3D model",
+  recording: "Recording",
+} as const;
 
 /** What a question is about, such as the screens to approve. A click shows a picture full size. */
 function ContextPictures({
@@ -361,6 +375,7 @@ function ContextPictures({
 }) {
   const [zoomed, setZoomed] = useState<number | null>(null);
   const count = pictures.length;
+  const shapes = pictures.filter(({ kind }) => kind !== "recording").length;
   const shown = pictures.map((picture, index) => ({
     ...picture,
     title: question,
@@ -373,7 +388,7 @@ function ContextPictures({
     <>
       <ul className="flex min-w-0 flex-wrap items-start gap-2">
         {shown.map((picture, index) => (
-          <li key={picture.src} className="min-w-0" style={contextPictureStyle(picture, count)}>
+          <li key={picture.src} className="min-w-0" style={contextPictureStyle(picture, shapes)}>
             {picture.kind === "image" ? (
               <button
                 type="button"
@@ -383,6 +398,10 @@ function ContextPictures({
               >
                 <TileImage src={picture.src} alt={picture.alt} className="aspect-auto h-full" />
               </button>
+            ) : picture.kind === "recording" ? (
+              <div className="max-w-md rounded-md bg-muted/40 ring-1 ring-border">
+                <Recording key={picture.src} media={picture} label={picture.name} isNamed />
+              </div>
             ) : (
               <div className="size-full overflow-hidden rounded-md bg-muted/40 ring-1 ring-border">
                 <FilmOrModel media={picture} label={picture.alt} />
@@ -407,8 +426,8 @@ function FilmOrModel({ media, label }: { media: CardMedia; label: string }) {
 
 /**
  * A design question's options as image tiles: click a tile to answer with it,
- * or its zoom button to compare them full size. A film or a model takes clicks
- * itself, so there the name below answers. The grid fills the width it has, so
+ * or its zoom button to compare them full size. A film, a model or a recording
+ * takes clicks itself, so there the name below answers. The grid fills the width it has, so
  * a narrow side panel shows one or two columns.
  */
 function OptionGallery({
@@ -462,9 +481,15 @@ function OptionGallery({
                   border,
                 )}
               >
-                <div className="aspect-[4/3] w-full bg-muted/40">
-                  <FilmOrModel media={tile} label={option} />
-                </div>
+                {tile.kind === "recording" ? (
+                  <div className="bg-muted/40">
+                    <Recording key={tile.src} media={tile} label={option} />
+                  </div>
+                ) : (
+                  <div className="aspect-[4/3] w-full bg-muted/40">
+                    <FilmOrModel media={tile} label={option} />
+                  </div>
+                )}
                 <button
                   {...choose}
                   className="flex-1 border-t border-border text-left outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-60"
@@ -507,7 +532,7 @@ function OptionGallery({
   );
 }
 
-/** One picture full size, with the others of its question to step through. Films and models are left out. */
+/** One picture full size, with the others of its question to step through. Anything else is left out. */
 function PictureViewer({
   pictures,
   zoomed,
@@ -573,7 +598,7 @@ function TileImage({
   );
 }
 
-/** The image that was chosen, or the still of a film. A model has none. */
+/** The image that was chosen, or the still of a film. A model and a recording have none. */
 function ChosenImage({ media, label }: { media: CardMedia; label: string }) {
   const [failed, setFailed] = useState(false);
   const src = media.kind === "image" ? media.src : media.still;

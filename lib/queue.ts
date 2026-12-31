@@ -329,7 +329,7 @@ const CARD_KINDS = { question: "question", next: "ready", loose: "loose" } as co
 const keyOf = (kind: string, text: string): string =>
   createHash("sha256").update(`${kind}\n${text}`).digest("hex").slice(0, 16);
 
-/** Says what a film or a model is; an image goes without, as before there were others. */
+/** Says what a film, a model or a recording is; an image goes without, as before there were others. */
 const kindOf = (ref: string): { kind?: MediaKind } => {
   const kind = mediaKindOf(ref);
   return kind === "image" ? {} : { kind };
@@ -357,14 +357,15 @@ export function cardItems(base: EntryBase, card: StoredCard): QueueItem[] {
           short: shortText(item.text),
           detail: card.summary || null,
           detailLinks: card.summaryLinks ?? [],
-          contextImages: (item.contextImages ?? []).map(({ image, size }) =>
-            Object.assign({ image, size }, kindOf(image)),
+          contextImages: (item.contextImages ?? []).map((shown) =>
+            Object.assign({}, shown, kindOf(shown.image)),
           ),
           options: (item.options ?? []).map((option, index) => {
             const image = item.images?.[index] ?? null;
             return Object.assign(
               { value: option, label: option, description: null, image },
               image === null ? {} : kindOf(image),
+              item.recordings?.[index] ? { ...item.recordings[index], size: null } : {},
             );
           }),
           recommended: item.recommended ?? null,

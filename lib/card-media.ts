@@ -1,8 +1,8 @@
-// What a card can show besides pictures: short films and 3D models. Pure; the server, the
-// host entry and the browser share it.
+// What a card can have besides pictures: short films, 3D models and recordings. Pure; the
+// server, the host entry and the browser share it.
 import { z } from "zod";
 
-export const mediaKindSchema = z.enum(["image", "film", "model"]);
+export const mediaKindSchema = z.enum(["image", "film", "model", "recording"]);
 export type MediaKind = z.output<typeof mediaKindSchema>;
 
 export const FILM_TYPES: Readonly<Record<string, string>> = {
@@ -16,8 +16,18 @@ export const MODEL_TYPES: Readonly<Record<string, string>> = {
   usdz: "model/vnd.usdz+zip",
   stl: "model/stl",
 };
+export const RECORDING_TYPES: Readonly<Record<string, string>> = {
+  wav: "audio/wav",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  caf: "audio/x-caf",
+  aif: "audio/aiff",
+  aiff: "audio/aiff",
+  flac: "audio/flac",
+};
 
-/** The largest film or model a card takes. What agents make has 30 MB at most. */
+/** The largest film, model or recording a card takes. What agents make has 30 MB at most. */
 export const MAX_MEDIA_BYTES = 32 * 1_048_576;
 /** Read at a time. As base64 it stays well below the 8 MiB that a host may answer with. */
 export const MEDIA_PART_BYTES = 2 * 1_048_576;
@@ -25,21 +35,44 @@ export const MEDIA_PART_BYTES = 2 * 1_048_576;
 /** Where the plugin serves the files of three.js, under their own names. */
 export const threePath = (version: string, file: string): string => `/three/${version}/${file}`;
 
+/** Only a web address has a query. In the name of a file, "?" and "#" are signs like others. */
+const withoutQuery = (ref: string): string =>
+  /^https?:\/\//i.test(ref) ? ref.split(/[?#]/)[0]! : ref;
+
 /** The extension of a path or web address, in lower case and without the dot. */
 export function extensionOf(ref: string): string {
-  return ref.split(/[?#]/)[0]!.split(".").pop()?.toLowerCase() ?? "";
+  return withoutQuery(ref).split(".").pop()?.toLowerCase() ?? "";
 }
 
-/** The MIME type of a film or a model, or null for anything else. */
+/** The name of a file, without its folder. */
+export function fileNameOf(ref: string): string {
+  return withoutQuery(ref).split(/[\\/]/).pop()!;
+}
+
+/** What a recording is called: the name of its file without the ending. Never empty. */
+export function recordingNameOf(ref: string): string {
+  let file = fileNameOf(ref);
+  if (/^https?:/i.test(ref)) {
+    try {
+      file = fileNameOf(decodeURIComponent(file));
+    } catch {
+      // A "%" that stands for itself.
+    }
+  }
+  return file.replace(/\.[^.]*$/u, "").trim() || "Recording";
+}
+
+/** The MIME type of a film, a model or a recording, or null for anything else. */
 export function mediaTypeOf(ref: string): string | null {
   const extension = extensionOf(ref);
-  return FILM_TYPES[extension] ?? MODEL_TYPES[extension] ?? null;
+  return FILM_TYPES[extension] ?? MODEL_TYPES[extension] ?? RECORDING_TYPES[extension] ?? null;
 }
 
 /** What a card's file or address shows. A picture, unless its name says otherwise. */
 export function mediaKindOf(ref: string): MediaKind {
   const extension = extensionOf(ref);
   if (Object.hasOwn(FILM_TYPES, extension)) return "film";
+  if (Object.hasOwn(RECORDING_TYPES, extension)) return "recording";
   return Object.hasOwn(MODEL_TYPES, extension) ? "model" : "image";
 }
 
@@ -65,7 +98,7 @@ export function byteRange(
 }
 
 export const cardMediaHostContractEntries = {
-  /** A part of a film or a model, and the size of the whole; null if there is none. */
+  /** A part of a film, a model or a recording, and the size of the whole; null if there is none. */
   readMediaPart: {
     experimental_retryable: true,
     input: z
@@ -81,5 +114,11 @@ export const cardMediaHostContractEntries = {
   filmStill: {
     input: z.object({ path: z.string().min(1) }).strict(),
     output: z.string().nullable(),
+  },
+  /** How long a recording is; null without `ffprobe`, or if it can't tell. */
+  recordingSeconds: {
+    experimental_retryable: true,
+    input: z.object({ path: z.string().min(1) }).strict(),
+    output: z.number().nullable(),
   },
 } as const;

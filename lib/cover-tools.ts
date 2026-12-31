@@ -1,5 +1,6 @@
 // Has a tool of the machine read what plain JavaScript can't: WebP, GIF, HEIC and AVIF,
-// and drawings in SVG, and a still of a film. None of them has to be there. Host only.
+// and drawings in SVG, a still of a film, and the length of a recording. None of them has
+// to be there. Host only.
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -109,4 +110,26 @@ export function stillFromFilm(path: string, signal: AbortSignal): Promise<Buffer
     null,
     signal,
   ).then((still) => (still !== null && still.length > 0 ? still : null));
+}
+
+/** What ffmpeg calls the formats of recordings, by their endings. */
+const RECORDING_FORMATS: Readonly<Record<string, string>> = { m4a: "mov", aif: "aiff" };
+
+/** How long a recording is, or null. The format is given for the same reason as for a film. */
+export async function secondsOfRecording(
+  path: string,
+  signal: AbortSignal,
+): Promise<number | null> {
+  const extension = extensionOf(path);
+  const told = await run(
+    "ffprobe",
+    // prettier-ignore
+    ["-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file",
+     "-f", RECORDING_FORMATS[extension] ?? extension, "-show_entries", "format=duration",
+     "-of", "default=noprint_wrappers=1:nokey=1", `file:${path}`],
+    null,
+    signal,
+  );
+  const seconds = Number.parseFloat(told?.toString("utf8") ?? "");
+  return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) / 1000 : null;
 }

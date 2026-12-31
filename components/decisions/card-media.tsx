@@ -13,7 +13,10 @@ export interface CardMedia {
   still: string | null;
   /** The extension of the file. */
   format: string;
+  /** The file's name, for a recording without the ending. */
   name: string;
+  /** How long a recording is, if that is known. */
+  seconds: number | null;
 }
 
 export function Film({ media, label }: { media: CardMedia; label: string }) {
