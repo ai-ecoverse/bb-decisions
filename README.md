@@ -5,7 +5,7 @@
 **A decision inbox for bb.** Your threads keep working; Decisions shows you only the ones waiting on you, and lets you clear them where you see them.
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
-- **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. Checking off a loose end does so when the agent asked for it with `notifyWhenDone`. One that can only be done on an iPhone, say, is listed there and folded away everywhere else; see [Devices](#devices). A question can show up to four pictures of what it is about above its answers, such as the screens to approve, and carry one image per option, shown as a gallery. All of them open full size. In place of a picture there can be a short film (mp4, m4v, mov, webm), which plays in the card, or a 3D model (glb, stl), which turns with the pointer; a usdz model opens as a file. A film or a model can have 32 MB.
+- **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. Checking off a loose end does so when the agent asked for it with `notifyWhenDone`. One that can only be done on an iPhone, say, is listed there and folded away everywhere else; see [Devices](#devices). The words of an item can have links, to the page or the pull request it is about; see [Links on a card](#links-on-a-card). A question can show up to four pictures of what it is about above its answers, such as the screens to approve, and carry one image per option, shown as a gallery. All of them open full size. In place of a picture there can be a short film (mp4, m4v, mov, webm), which plays in the card, or a 3D model (glb, stl), which turns with the pointer; a usdz model opens as a file. A film or a model can have 32 MB.
 - **Covers.** Each thread's colour, pictures and languages, for apps to draw its header with. See [Covers](#covers).
 - **Rising topics and search suggestions.** What you work on more than before, and phrases that complete a search of your threads, for an app's search screen. See [Rising topics](#rising-topics-and-search-suggestions).
 - **One queue for every device.** The same open items in one fixed order, for apps and widgets and on the command line, with answers you can take back for a few seconds. See [The queue](#the-queue).
@@ -127,6 +127,15 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 **Devices.** `devices` says where a loose end can be done: `iphone`, `ipad`, `mac`, `vision`, `watch` or `car`, and any one of them is enough. Empty means anywhere. The list is the same for all devices, under `entries` and `later`, so whoever shows or counts it leaves out what is for others. What is for the watch or the car is for the iPhone too. No number that the plugin itself returns includes loose ends. See [Devices](#devices).
 
+**Links.** `links` says which words of `text` are a link, and `detailLinks` the same for `detail`: `at` and `length` count UTF-16 units, and `url` is https or http. They are in order and never overlap, there are four at most, and both lists are empty where there are none. Only entries of a decision card have any. The texts themselves are plain words, so they can be shown or read out as they are. See [Links on a card](#links-on-a-card).
+
+```json
+{
+  "text": "Delete the expired invitation in Users and Access",
+  "links": [{ "at": 33, "length": 16, "url": "https://appstoreconnect.apple.com/access/users" }]
+}
+```
+
 **Later.** `later` with an `until` puts one item of a decision card off: a question, a step or a loose end. The thread and the rest of its card stay where they are. Until then the item is under `later` instead of `entries`, also when the agent lists it again in the same words. `now` brings it back early. Anything else is put off by snoozing its thread.
 
 **Holding.** `answerQueue` keeps an answer for `holdSeconds` (5 by default, at most 10) and returns its `answerId`; `undoAnswer` takes it back until it goes out. Every device sees it under `held` meanwhile. The first answer to an entry wins. Before sending, the entry is read again: if it was answered elsewhere, the held answer is dropped. Held answers survive a restart of the plugin. One that was just going out when the plugin stopped is not sent again; its entry shows up again if it is still open.
@@ -136,6 +145,32 @@ Within a group, the entry that holds up the most threads comes first, then the o
 **`waiting`.** The open threads below the one that asks, at any depth, that stand idle with work of their own left (their last message says so), ask nothing themselves and have no snooze, automation or queued message to wait for.
 
 `short` is an agent's own label or a text of at most 32 characters, never a cut one, and otherwise null. `pulls` and `issues` add up the repositories your coordinators look after, without those you can only read; a coordinator's own row still counts them. `pulls.failing` counts drafts too, and `pulls.draftFailing` says how many, for a chart that has each pull request once. `pulls.passing` counts only the open ones whose checks passed: one whose checks still run, or that has none, is in neither. `mergedLastDay` has those merged in the 24 hours before GitHub was last read, once an hour. They come from the same requests as the other numbers, and are null while one of the repositories hasn't been read for them. `mergedLastHour` is null for now: once an hour is too coarse for it.
+
+## Links on a card
+
+An agent writes a link as in any message, in Markdown, in the text of a question, a next step, a loose end or the summary: `Delete the expired invitation in [Users and Access](https://appstoreconnect.apple.com/access/users)`. A bare web address is a link too. In the browser it opens in a new tab, and a click on it does nothing else on the card.
+
+The plugin takes the Markdown out when the card is posted. From then on the text is plain words, and the links stand beside it. The messages to the agent, the queue, `short` and what is compared to find repeats all have the plain words. `bb decisions queue` prints the address below the text.
+
+**What a card is refused for.** Its agent is told why:
+
+- An address that isn't https or http, such as `bb://`, `bbvision://`, `mailto:` or a file's path. So is one that isn't complete, that has a space in it or more than 2,048 characters.
+- More than four links in one text.
+- A link in an option of a question, whose words are sent back as the answer. It belongs in the question.
+- A picture (`![words](address)`), and a link in the words of another one. Pictures go in `contextImages`.
+- Too long a text. The limits of 200, 300 and 600 characters count the plain words only. A bare address is its own words, so it counts.
+
+**How the text is read:**
+
+- Only links are taken out. All other Markdown stays as it is written, such as `**`, and so do brackets with a backslash before them, which make no link. In the words of a link a backslash before a bracket goes.
+- There are no links in code, so `` `[words](address)` `` stays as it is. That is also the way to write something that only looks like one.
+- `[](address)` has its address as its words, and so has `<address>`. The title in `[words](address "title")` is left out.
+- A bare address ends before punctuation that belongs to the sentence, and before a bracket that wasn't opened in it. Bare addresses of other kinds, such as `s3://bucket`, are words and no link.
+- `url` is spelled as a browser does it: `https://example.com` becomes `https://example.com/`, and an umlaut is encoded.
+
+**What an item is.** Only its plain words count: an item that gets a link, or another one, keeps its id in the queue, stays put off if it was, and doesn't come back once it is finished. Quotes in `looseEndDevices`, `notifyWhenDone`, `notRepeats` and `relistLooseEnds` match with or without the Markdown.
+
+**Cards from before.** They are read the same way when they are listed, so an address in them is a link too, and nothing stored is changed for it. What would refuse a new card stays there as it was written, and of more than four links the first four work. An item keeps the id it had, even if its text had Markdown in it.
 
 ## Devices
 

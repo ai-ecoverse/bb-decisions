@@ -854,6 +854,73 @@ describe("decision tools", () => {
     }
   });
 
+  it("a card has its links apart from its words, and one with a wrong link isn't posted", async () => {
+    const { harness, metadata } = await loadSidebar(true);
+    const url = "https://github.com/ai-ecoverse/bb-decisions/pull/12";
+    const post = (input: Record<string, unknown>) =>
+      harness.behavior.callAgentTool(
+        "post_decision_card",
+        { summary: `See [the report](${url}).`, ...input },
+        { threadId: "coord", projectId: "project" },
+      );
+    const act = (itemId: string, action: string) =>
+      harness.behavior.callRpc("actOnCard", { threadId: "coord", itemId, action });
+    try {
+      const looseEnds = [`Review [PR 12](${url})`];
+      await post({ looseEnds });
+      const listed = (await harness.behavior.callRpc("listDecisions", {
+        projectId: null,
+      })) as Decisions;
+      const [card] = listed.cards;
+      assert.deepEqual(
+        [card!.summary, card!.summaryLinks],
+        ["See the report.", [{ at: 4, length: 10, url }]],
+      );
+      assert.deepEqual(card!.items, [
+        {
+          id: "l0",
+          kind: "loose",
+          text: "Review PR 12",
+          links: [{ at: 7, length: 5, url }],
+          state: "open",
+        },
+      ]);
+      const before = structuredClone(metadata.get("coord"));
+      const refused = [
+        [{ looseEnds: ["Open [it](bbvision://settings)"] }, /looseEnds\.0: .*bbvision: address/],
+        [{ nextSteps: ["Open [it](bb://threads/x)"] }, /nextSteps\.0: .*bb: address/],
+        [{ questions: [{ question: "?", options: ["a", `[b](${url})`] }] }, /text of the question/],
+      ] as const;
+      for (const [input, why] of refused) await assert.rejects(post(input), why);
+      assert.deepEqual(metadata.get("coord"), before);
+
+      // Once it is checked off, no other link makes it a new one, and the agent reads the words.
+      await act("l0", "done");
+      const reply = (await post({ looseEnds: ["Review [PR 12](https://a.b/)"] })) as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      assert.equal(reply.isError, true);
+      assert.ok(reply.content[0]!.text.includes("You listed: “Review PR 12”"));
+      assert.match(reply.content[0]!.text, /checked off on .*: “Review PR 12”/);
+      assert.match(String(await post({ looseEnds, notRepeats: looseEnds })), /^Posted\./);
+
+      // What an earlier version stored goes out without its Markdown, too.
+      metadata.set("coord", {
+        [DECISION_CARD_KEY]: {
+          version: 1,
+          postedAt: 1,
+          summary: "s",
+          items: [{ id: "l0", kind: "loose", text: looseEnds[0], state: "open" }],
+        },
+      });
+      const old = await harness.behavior.callRpc("listDecisions", { projectId: null });
+      assert.deepEqual((old as Decisions).cards[0]!.items, card!.items);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
   it("a gallery question serves only the images its card lists", async () => {
     const { harness } = await loadSidebar(true);
     try {

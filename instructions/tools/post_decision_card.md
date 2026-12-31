@@ -25,6 +25,13 @@ For every item, ask: if the user ignores it, does work stall, or does a risk sta
   - When a check can only be done on one kind of device, always say so in `looseEndDevices`: quote the item in `item`, exactly as you list it, with its `devices` (`iphone`, `ipad`, `mac`, `vision`, `watch`, `car`), such as `["iphone"]` for "Update the app in TestFlight" when it is the iPhone app, or `["iphone", "ipad"]` when either will do. The user then sees it on those devices, and folded away on the others. What is for the `watch` or the `car` shows on the iPhone too, since they go with it. Leave out an item that can be done anywhere, or when you aren't sure. A quote that matches no loose end refuses the card, and so does an unknown device.
   - Devices never make an item a new one: leave its words as they are when you add them. An item that begins with its device, such as "On your Mac, …" or "On the iPhone, …", gets it by itself, and the reply says so. Quote it with an empty list if it can be done anywhere after all. Quote the devices again on every new card.
 
+LINKS
+
+- Link what the user has to open, such as the page to sign in to, a pull request or a report. Write it in Markdown, as in any message, in the words of a question, a next step, a loose end or the `summary`: "Delete the expired invitation in [Users and Access](https://appstoreconnect.apple.com/access/users)".
+- The user may read the card on a watch or have it read out, so the words have to make sense without the link. Link the words that name the page. Never write "click here", nor a bare address where words would do.
+- Only https:// and http:// addresses work, at most four in one item. Any other address refuses the card, such as bb:// or the path of a file, and so does a picture in the text. An option takes no link; put it into the question.
+- The limits on length count only the words, and only the words tell items apart: "Merge [PR 12](…)" and "Merge [PR 13](…)" are two items, "Merge [this](…)" twice is one. A quote of an item matches with or without its links.
+
 ITEMS THE USER FINISHED
 
 - An item is finished once the user answers it, runs it, checks it off, or hands it back to you. Do not list it again, in any wording.
@@ -41,7 +48,7 @@ NOT CARD ITEMS
 
 INPUTS
 
-- `summary`: one or two plain sentences on what happened and why the user is needed.
+- `summary`: one or two plain sentences, links aside, on what happened and why the user is needed.
 - With nothing left for the user, call it with only `summary`. That clears the card; then say "Nothing needs you" in your reply.
 
 RETURNS

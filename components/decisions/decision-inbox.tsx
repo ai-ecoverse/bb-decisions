@@ -33,7 +33,7 @@ import { relativeTimeLabel } from "../../lib/relative-time";
 import { snoozeWakeLabel, soonestWake } from "../../lib/lifecycle";
 import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { CardItems } from "./card-items";
-import { ActionButton, IconAction, Icon, ReplyBox } from "./decision-ui";
+import { ActionButton, IconAction, Icon, LinkedText, ReplyBox } from "./decision-ui";
 import { report } from "./report";
 import { Icon as HugeIcon } from "../hugeicon";
 
@@ -548,7 +548,9 @@ function ApprovalRow({ row }: { row: Decisions["approvals"][number] }) {
 const CardRowView = memo(function CardRowView({ row }: { row: CardRow }) {
   return (
     <Row glyph={<CardGlyph />} row={row}>
-      <Context>{row.summary}</Context>
+      <Context>
+        <LinkedText text={row.summary} links={row.summaryLinks} />
+      </Context>
       <CardItems
         threadId={row.threadId}
         items={row.items}

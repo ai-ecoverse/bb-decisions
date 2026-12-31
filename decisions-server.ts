@@ -38,6 +38,7 @@ import {
   findRepeats,
   forgetFinished,
   isUnchangedRepost,
+  keepIds,
   keepPutOff,
   markTold,
   newlyCheckedOff,
@@ -536,12 +537,8 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         shownIds.add(threadId);
         continue;
       }
-      cards.push({
-        ...base(thread, card.postedAt),
-        summary: card.summary,
-        postedAt: card.postedAt,
-        items: card.items,
-      });
+      // The contract leaves out what only the server needs of a card.
+      cards.push({ ...base(thread, card.postedAt), ...card });
       shownIds.add(threadId);
     }
 
@@ -1397,7 +1394,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         }
         await writeCard(
           ctx.threadId,
-          card.items.length === 0 ? null : keepPutOff(card, current, now),
+          card.items.length === 0 ? null : keepIds(keepPutOff(card, current, now), current),
           markTold(finished, finished),
           [REJECTED_CARD_KEY],
         );

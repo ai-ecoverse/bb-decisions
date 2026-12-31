@@ -14,7 +14,7 @@ import { isWaiting } from "../../lib/decisions";
 import { deviceOf, isForDevice } from "../../lib/devices";
 import { ALL_PROJECTS } from "./decision-inbox";
 import { CardItems } from "./card-items";
-import { Icon } from "./decision-ui";
+import { Icon, LinkedText } from "./decision-ui";
 
 function useThreadCard(threadId: string) {
   const { data } = useRpcQuery({
@@ -96,7 +96,9 @@ export function ThreadDecisionsDetails({
   return (
     <TooltipProvider delayDuration={400}>
       <div className="flex min-w-0 flex-col gap-3 px-3 pt-1 pb-3 text-[13px] leading-5">
-        <p className="min-w-0 text-muted-foreground">{card.summary}</p>
+        <p className="min-w-0 text-muted-foreground">
+          <LinkedText text={card.summary} links={card.summaryLinks} />
+        </p>
         <CardItems threadId={threadId} items={card.items} postedAt={card.postedAt} />
       </div>
     </TooltipProvider>

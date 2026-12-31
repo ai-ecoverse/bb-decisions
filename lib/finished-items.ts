@@ -14,6 +14,7 @@ import {
   type DecisionCardInput,
   type StoredCard,
 } from "./decisions.ts";
+import { plainWords } from "./links.ts";
 
 /** Plugin metadata key holding the items the user finished, across cards. */
 export const FINISHED_ITEMS_KEY = "finishedItems";
@@ -35,9 +36,12 @@ export const REPEAT_THRESHOLD = 0.45;
 const finishedStateSchema = z.enum(["answered", "sent", "done", "handedBack"]);
 export type FinishedState = z.output<typeof finishedStateSchema>;
 
+/** Plain words, also where an earlier version stored the Markdown of links along with them. */
+const wordsSchema = z.string().transform(plainWords);
+
 const finishedItemSchema = z.object({
   kind: cardItemSchema.shape.kind,
-  text: z.string(),
+  text: wordsSchema,
   state: finishedStateSchema,
   at: z.number(),
   /** The start of the user's answer to a question. */
@@ -47,7 +51,9 @@ const finishedItemSchema = z.object({
 });
 export type FinishedItem = z.output<typeof finishedItemSchema>;
 
-const checkedOffSchema = z.array(z.object({ text: z.string(), at: z.number(), told: z.boolean() }));
+const checkedOffSchema = z.array(
+  z.object({ text: wordsSchema, at: z.number(), told: z.boolean() }),
+);
 
 const rejectedCardSchema = z.object({
   at: z.number(),
@@ -198,14 +204,14 @@ export interface Repeat {
 
 /** The items the agent says are not repeats, by their exact wording. */
 export function confirmedItems(input: DecisionCardInput): string[] {
-  return [...(input.notRepeats ?? []), ...(input.relistLooseEnds ?? [])];
+  return [...(input.notRepeats ?? []), ...(input.relistLooseEnds ?? [])].map(plainWords);
 }
 
 /** `relistLooseEnds` as open loose ends; one also in `looseEnds` is listed once. */
 export function withRelisted(input: DecisionCardInput): DecisionCardInput {
   const listed = input.looseEnds ?? [];
   const added = (input.relistLooseEnds ?? []).filter(
-    (end) => !listed.some((other) => sameWording(end, other)),
+    (end) => !listed.some((other) => sameWording(plainWords(end), plainWords(other))),
   );
   return { ...input, looseEnds: [...listed, ...added] };
 }
@@ -217,7 +223,7 @@ export const unmatchedQuotes = (input: DecisionCardInput, card: StoredCard) =>
     looseEndDevices: (input.looseEndDevices ?? []).map(({ item }) => item),
   }).flatMap(([field, quotes]) => {
     const texts = quotes.filter(
-      (text) => !card.items.some((item) => item.kind === "loose" && item.text === text),
+      (text) => !card.items.some((item) => item.kind === "loose" && item.text === plainWords(text)),
     );
     return texts.length === 0 ? [] : [{ field, texts }];
   });
@@ -226,7 +232,8 @@ export const unmatchedQuotes = (input: DecisionCardInput, card: StoredCard) =>
 export const filledInDevices = (input: DecisionCardInput, card: StoredCard): CardItem[] =>
   card.items.filter(
     ({ devices, text }) =>
-      devices !== undefined && !input.looseEndDevices?.some(({ item }) => item === text),
+      devices !== undefined &&
+      !input.looseEndDevices?.some(({ item }) => plainWords(item) === text),
   );
 
 /** A new card with what the user put off on the current one still put off. */
@@ -243,6 +250,18 @@ export function keepPutOff(card: StoredCard, current: StoredCard | null, now: nu
     }),
   };
 }
+
+/**
+ * An item that was posted with Markdown in its text, before links were taken out of it,
+ * keeps its id in the queue when it's listed again in the same words.
+ */
+export const keepIds = (card: StoredCard, current: StoredCard | null): StoredCard => ({
+  ...card,
+  items: card.items.map((item) => {
+    const same = current?.items.find(({ kind, text }) => kind === item.kind && text === item.text);
+    return same?.postedText === undefined ? item : { ...item, postedText: same.postedText };
+  }),
+});
 
 /** The finished item a posted one most resembles, or null when none comes close. */
 function closestFinished(posted: CardItem, finished: readonly FinishedItem[]) {

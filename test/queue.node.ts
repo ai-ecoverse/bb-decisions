@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
@@ -944,6 +945,116 @@ describe("devices in the queue", () => {
         later.map((entry) => entry.until),
         [until, until],
       );
+    }),
+  );
+});
+
+describe("links in the queue", () => {
+  const url = "https://appstoreconnect.apple.com/access/users";
+  const marked = `Delete the expired invitation in [Users and Access](${url})`;
+  const words = "Delete the expired invitation in Users and Access";
+  const links = [{ at: 33, length: 16, url }];
+  const post = (app: App, input: Record<string, unknown>) =>
+    app.harness.behavior.callAgentTool(
+      "post_decision_card",
+      { summary: "s", ...input },
+      { threadId: "a", projectId: "proj_garden" },
+    );
+
+  it(
+    "stand beside the plain words, under entries and later, and nothing else changes",
+    withApp(async (app) => {
+      app.add("a");
+      app.add("b");
+      app.ask("b", question("int_1", app.now));
+      await post(app, {
+        summary: `Apple refused it, see [the mail](${url}).`,
+        questions: [{ question: `Ship [1.4](${url})?`, options: ["Ship", "Wait"] }],
+        nextSteps: ["Merge it"],
+        looseEnds: [marked],
+        looseEndDevices: [{ item: words, devices: ["mac"] }],
+        notifyWhenDone: [marked],
+      });
+      const detail = "Apple refused it, see the mail.";
+      const detailLinks = [{ at: 22, length: 8, url }];
+      const listed = (await app.queue()).entries.map((entry) => [
+        entry.text,
+        entry.links,
+        entry.short,
+        entry.detail,
+        entry.detailLinks,
+      ]);
+      assert.deepEqual(listed, [
+        ["Which bed do we dig first?", [], "First bed", null, []],
+        ["Ship 1.4?", [{ at: 5, length: 3, url }], "Ship 1.4?", detail, detailLinks],
+        ["Merge it", [], "Merge it", detail, detailLinks],
+        [words, links, null, detail, detailLinks],
+      ]);
+      const { stdout } = await app.harness.behavior.runCli(["queue"]);
+      assert.ok(stdout.includes(`  ${words}\n  → Users and Access: ${url}\n`), stdout);
+
+      const loose = (await app.queue()).entries.at(-1)!;
+      const until = app.now + HOUR;
+      await app.answer(loose.id, "later", { until, holdSeconds: 0 });
+      assert.deepEqual((await app.queue()).later, [{ ...loose, until }]);
+      const json = (await app.harness.behavior.runCli(["queue", "--json"])).stdout;
+      assert.deepEqual(JSON.parse(json).later[0].links, links);
+      assert.doesNotMatch(json, /\]\(/);
+
+      // Another link, or none, is the same item, still put off.
+      for (const item of [
+        words,
+        `Delete the expired invitation in [Users and Access](https://a.b/)`,
+      ]) {
+        await post(app, { looseEnds: [item] });
+        assert.deepEqual(
+          (await app.queue()).later.map((entry) => [entry.id, entry.until]),
+          [[loose.id, until]],
+        );
+      }
+      await post(app, { looseEnds: [marked], notifyWhenDone: [words] });
+      await app.answer(loose.id, "now", { holdSeconds: 0 });
+      await app.answer(loose.id, "done", { holdSeconds: 0 });
+      assert.deepEqual(app.calls, [{ do: "send", threadId: "a", text: `Done: ${words}` }]);
+    }),
+  );
+
+  it(
+    "are found on a card from before, whose items keep their ids",
+    withApp(async (app) => {
+      app.add("a");
+      const ids = async () => (await app.queue()).entries.map((entry) => entry.id);
+      const items = [marked, "Sign in at https://a.b/c."].map((text, index) => ({
+        id: `l${index}`,
+        kind: "loose",
+        text,
+        state: "open",
+      }));
+      const stored = { version: 1, postedAt: 1, summary: "See https://a.b/.", items };
+      app.metadata.set("a", { [DECISION_CARD_KEY]: stored });
+      const before = items
+        .map(({ text }) => createHash("sha256").update(`loose\n${text}`).digest("hex"))
+        .map((hash) => `card:a:${hash.slice(0, 16)}`);
+      assert.deepEqual((await ids()).sort(), [...before].sort());
+      // Reading it stores nothing.
+      assert.deepEqual(app.metadata.get("a"), { [DECISION_CARD_KEY]: stored });
+      const [first, second] = before.map(
+        (id) => async () => (await app.queue()).entries.find((entry) => entry.id === id)!,
+      );
+      assert.deepEqual([(await first!()).text, (await first!()).links], [words, links]);
+      const { text, links: found, detailLinks } = await second!();
+      assert.deepEqual(
+        [text, found],
+        [items[1]!.text, [{ at: 11, length: 13, url: "https://a.b/c" }]],
+      );
+      assert.deepEqual(detailLinks, [{ at: 4, length: 12, url: "https://a.b/" }]);
+      // Neither does what the user does with one item change the others, nor a new card.
+      await app.answer(before[1]!, "done", { holdSeconds: 0 });
+      assert.deepEqual(await ids(), [before[0]]);
+      for (const item of [marked, words]) {
+        await post(app, { looseEnds: [item] });
+        assert.deepEqual(await ids(), [before[0]]);
+      }
     }),
   );
 });
