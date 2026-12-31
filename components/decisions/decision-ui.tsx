@@ -1,13 +1,14 @@
 // The Decisions surfaces' controls: bb's own buttons, fields and icons at the
 // density of a list row. One primary fill per choice, quiet ghosts for the
 // rest, and icon-only actions named by a tooltip.
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode, type SyntheticEvent } from "react";
 import { experimental_Icon as Icon } from "@get-bb/plugin-sdk/app";
 import { Button } from "../../vendor/ui/src/button.tsx";
 import { Input } from "../../vendor/ui/src/input.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../vendor/ui/src/tooltip.tsx";
 import { cn } from "../../vendor/ui/src/utils.ts";
 import { deviceNames, type Device } from "../../lib/devices";
+import { textParts, type TextLink } from "../../lib/links";
 import { Icon as HugeIcon, type IconName } from "../hugeicon";
 
 export { Icon };
@@ -183,6 +184,62 @@ export function DeviceSigns({ devices }: { devices: readonly Device[] }) {
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** A click or a key on a link is for the link only, not for what it stands in. */
+const keepToLink = (event: SyntheticEvent) => event.stopPropagation();
+
+function TextPart({ url, children }: { url?: string | undefined; children: ReactNode }) {
+  if (url === undefined) return children;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={url}
+      onClick={keepToLink}
+      onKeyDown={keepToLink}
+      className="rounded-sm text-foreground underline underline-offset-2 outline-none [overflow-wrap:anywhere] hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {children}
+    </a>
+  );
+}
+
+/**
+ * A text of a card, whose links open in a new tab. With `signs` after it, those never go to
+ * a line without a word: the last one, or the end of a long address, stays with them.
+ */
+export function LinkedText({
+  text,
+  links,
+  signs,
+}: {
+  text: string;
+  links?: readonly TextLink[] | undefined;
+  signs?: ReactNode;
+}) {
+  const parts = textParts(text, links);
+  const last = signs ? parts.pop() : undefined;
+  const lastWord = last ? last.words.search(/\S{1,16}$/u) : 0;
+  return (
+    <>
+      {parts.map(({ at, words, url }) => (
+        <TextPart key={at} url={url}>
+          {words}
+        </TextPart>
+      ))}
+      {last ? (
+        <span className="whitespace-nowrap">
+          <TextPart url={last.url}>
+            <span className="whitespace-normal">{last.words.slice(0, lastWord)}</span>
+            {last.words.slice(lastWord)}
+          </TextPart>
+          {signs}
+        </span>
+      ) : null}
+    </>
   );
 }
 

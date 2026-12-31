@@ -8,6 +8,7 @@
 import { z } from "zod";
 import { extensionOf, mediaTypeOf } from "./card-media.ts";
 import { deviceSchema, isForDevice, openingDevice, sortedDevices, type Device } from "./devices.ts";
+import { MAX_ADDRESS, MAX_LINKS, plainWords, readText, textLinkSchema } from "./links.ts";
 import type { PictureSize } from "./picture-header.ts";
 
 /** Plugin metadata key holding a thread's decision card. */
@@ -18,6 +19,38 @@ export const POST_DECISION_CARD_TOOL = "post_decision_card";
 export const SET_COORDINATOR_STATUS_TOOL = "set_coordinator_status";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
+/** Room for the Markdown of the links, over what the words may have. */
+const quote = (max: number) => text(max + MAX_LINKS * (MAX_ADDRESS + 100));
+
+/** A text with links in Markdown. Only its plain words count as its length. */
+const linkedText = (max: number, about = "") =>
+  quote(max)
+    .superRefine((source, context) => {
+      const { text: words, problems } = readText(source);
+      const tooLong =
+        words.length > max
+          ? [
+              `It has ${words.length} characters, and ${max} fit. The addresses of Markdown links don't count.`,
+            ]
+          : [];
+      for (const message of [...problems, ...tooLong])
+        context.addIssue({ code: "custom", message });
+    })
+    .describe(
+      `${about}At most ${max} characters, without the addresses of links: [words](https://…).`,
+    );
+
+/** Words that are sent back as the answer, so nothing in them is a link. */
+const optionText = text(60).refine(
+  (option) => {
+    const { links, problems } = readText(option);
+    return links.length + problems.length === 0;
+  },
+  {
+    message:
+      "An option can't have a link. Put the link into the text of the question, and only words into the option. If it's code, put it in backticks.",
+  },
+);
 
 /** Image types a card gallery serves from a file. */
 export const IMAGE_TYPES: Readonly<Record<string, string>> = {
@@ -56,16 +89,17 @@ const imageRefSchema = z
   );
 
 export const decisionCardInputSchema = z.strictObject({
-  summary: text(600).describe(
-    "One or two sentences on what happened and why the user is needed. Plain text.",
+  summary: linkedText(
+    600,
+    "One or two sentences on what happened and why the user is needed. Plain text, except for links. ",
   ),
   questions: z
     .array(
       z
         .strictObject({
-          question: text(300).describe("The decision, phrased as a question."),
+          question: linkedText(300, "The decision, phrased as a question. "),
           options: z
-            .array(text(60))
+            .array(optionText)
             .min(2)
             .max(4)
             .optional()
@@ -103,28 +137,28 @@ export const decisionCardInputSchema = z.strictObject({
     .optional()
     .describe("Choices only the user can make."),
   nextSteps: z
-    .array(text(200))
+    .array(linkedText(200))
     .max(5)
     .optional()
     .describe(
       "Work you will start only after the user's go-ahead: costly, risky, irreversible, or out of scope. Not work you will do anyway.",
     ),
   looseEnds: z
-    .array(text(200))
+    .array(linkedText(200))
     .max(6)
     .optional()
     .describe(
       "Things only the user can do or must knowingly accept, starting with what they do. Not your own follow-ups or anything waiting on CI or other threads.",
     ),
   relistLooseEnds: z
-    .array(text(200))
+    .array(linkedText(200))
     .max(6)
     .optional()
     .describe(
       "Loose ends the user already checked off that must really be done again. Each is listed as open; leave it out of `looseEnds`.",
     ),
   notifyWhenDone: z
-    .array(text(200))
+    .array(quote(200))
     .max(6)
     .optional()
     .describe(
@@ -133,7 +167,7 @@ export const decisionCardInputSchema = z.strictObject({
   looseEndDevices: z
     .array(
       z.strictObject({
-        item: text(200).describe("The loose end, quoted exactly as you list it in this call."),
+        item: quote(200).describe("The loose end, quoted exactly as you list it in this call."),
         devices: z
           .array(deviceSchema)
           .max(6)
@@ -146,7 +180,7 @@ export const decisionCardInputSchema = z.strictObject({
       "The loose ends in this call that can only be done on one kind of device, such as a check in an iPhone app. Each is shown on these devices and folded away on all others.",
     ),
   notRepeats: z
-    .array(text(300))
+    .array(quote(300))
     .max(15)
     .optional()
     .describe(
@@ -172,7 +206,9 @@ export type ContextImage = z.output<typeof contextImageSchema>;
 export const cardItemSchema = z.object({
   id: z.string(),
   kind: z.enum(["question", "next", "loose"]),
+  /** Plain words. What is a link in them is in `links`. */
   text: z.string(),
+  links: z.array(textLinkSchema).optional(),
   options: z.array(z.string()).optional(),
   recommended: z.string().optional(),
   /** One image per option, for a gallery: URLs or file paths on the thread's machine. */
@@ -190,21 +226,55 @@ export const cardItemSchema = z.object({
 });
 export type CardItem = z.output<typeof cardItemSchema>;
 
+/** As it is stored, for the server only. */
+const storedItemSchema = cardItemSchema.extend({
+  /**
+   * The text as it was posted, with Markdown in it, if that was before links were taken
+   * out. The queue made the item's id from it, so it's kept for that.
+   */
+  postedText: z.string().optional(),
+});
+type StoredItem = z.output<typeof storedItemSchema>;
+
+/** Cards from before links were taken out get theirs as they are read. */
+function withLinks(item: StoredItem): StoredItem {
+  if (item.links !== undefined) return item;
+  const { text, links } = readText(item.text);
+  if (links.length === 0) return item;
+  return { ...item, text, links, ...(text === item.text ? {} : { postedText: item.text }) };
+}
+
 /** A loose end whose agent didn't say where it can be done has the device it begins with. */
-function withOpeningDevice(item: CardItem): CardItem {
+function withOpeningDevice(item: StoredItem): StoredItem {
   if (item.kind !== "loose" || item.devices !== undefined) return item;
   const device = openingDevice(item.text);
   return device === null ? item : { ...item, devices: [device] };
 }
 
-export const storedCardSchema = z.object({
-  version: z.literal(1),
-  postedAt: z.number(),
-  summary: z.string(),
-  // Cards from before there were devices get theirs as they are read.
-  items: z.array(cardItemSchema.transform(withOpeningDevice)),
-});
+export const storedCardSchema = z
+  .object({
+    version: z.literal(1),
+    postedAt: z.number(),
+    summary: z.string(),
+    summaryLinks: z.array(textLinkSchema).optional(),
+    // Cards from before there were devices get theirs as they are read.
+    items: z.array(storedItemSchema.transform((item) => withOpeningDevice(withLinks(item)))),
+  })
+  .transform((card) =>
+    card.summaryLinks === undefined ? { ...card, ...linkedSummary(card.summary) } : card,
+  );
 export type StoredCard = z.output<typeof storedCardSchema>;
+
+/** The words of a posted text, with its links if it has any. */
+function linked(source: string) {
+  const { text, links } = readText(source);
+  return links.length === 0 ? { text } : { text, links };
+}
+
+function linkedSummary(source: string) {
+  const { text: summary, links: summaryLinks } = linked(source);
+  return summaryLinks === undefined ? { summary } : { summary, summaryLinks };
+}
 
 export const storedStatusSchema = z.object({ headline: z.string(), updatedAt: z.number() });
 
@@ -227,7 +297,7 @@ export function cardFromInput(
     items.push({
       id: `q${index}`,
       kind: "question",
-      text: question.question,
+      ...linked(question.question),
       ...(options ? { options } : {}),
       ...(recommended ? { recommended } : {}),
       ...(question.images ? { images: question.images } : {}),
@@ -243,16 +313,18 @@ export function cardFromInput(
     });
   });
   input.nextSteps?.forEach((step, index) =>
-    items.push({ id: `n${index}`, kind: "next", text: step, state: "open" }),
+    items.push({ id: `n${index}`, kind: "next", ...linked(step), state: "open" }),
   );
   input.looseEnds?.forEach((end, index) => {
-    const said = input.looseEndDevices?.filter(({ item }) => item === end) ?? [];
+    const words = linked(end);
+    const isThis = (quoted: string) => plainWords(quoted) === words.text;
+    const said = input.looseEndDevices?.filter(({ item }) => isThis(item)) ?? [];
     items.push(
       withOpeningDevice({
         id: `l${index}`,
         kind: "loose",
-        text: end,
-        ...(input.notifyWhenDone?.includes(end) ? { notifyWhenDone: true } : {}),
+        ...words,
+        ...(input.notifyWhenDone?.some(isThis) ? { notifyWhenDone: true } : {}),
         ...(said.length > 0
           ? { devices: sortedDevices(said.flatMap(({ devices }) => devices)) }
           : {}),
@@ -260,7 +332,7 @@ export function cardFromInput(
       }),
     );
   });
-  return { version: 1, postedAt, summary: input.summary, items };
+  return { version: 1, postedAt, ...linkedSummary(input.summary), items };
 }
 
 /** Open, but the user wants to see it again only later. */

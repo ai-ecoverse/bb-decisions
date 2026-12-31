@@ -18,6 +18,7 @@ import {
 import { ALREADY_ANSWERED, createHeldAnswers, type Outcome } from "./lib/held-answers.ts";
 import { deviceNames } from "./lib/devices.ts";
 import type { ThreadLifecycleRow } from "./lib/lifecycle.ts";
+import { readText, textParts } from "./lib/links.ts";
 import {
   cardItems,
   changedFiles,
@@ -559,6 +560,10 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
       entry.waiting > 0 ? ` · ${entry.waiting} waiting` : ""
     }${entry.devices.length > 0 ? ` · only on ${deviceNames(entry.devices)}` : ""}`,
     `  ${entry.text}`,
+    // The text has only the words of a link, unless they are its address.
+    ...textParts(entry.text, entry.links).flatMap(({ words, url }) =>
+      url === undefined || readText(words).links[0]?.url === url ? [] : [`  → ${words}: ${url}`],
+    ),
     ...(entry.kind === "approval" && entry.detail
       ? entry.detail.split("\n").flatMap((line) => (line ? [`  | ${line}`] : []))
       : []),

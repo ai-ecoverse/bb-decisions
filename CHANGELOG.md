@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Questions, next steps, loose ends and the summary of a decision card can have links, written
+  in Markdown: "Review [PR 12](https://…)". A bare web address is one too, also on cards that
+  are open already. On the page the words open in a new tab, and a click on them does nothing
+  else. Everywhere else the text is plain words: `listQueue` has the links beside it as `links`
+  and `detailLinks`, the cards of `listDecisions` as `links` and `summaryLinks`, for
+  DoubbleVision. Only https and http work; any other address refuses the card, and so does a
+  link in an option. Lengths, ids and repeats go by the plain words.
 - A loose end can say which devices it can be done on. Agents name them in the new
   `looseEndDevices` of `post_decision_card`, and one that begins with "On your Mac, …" or
   "On the iPhone, …" has its device by itself, also on cards that are open already. The

@@ -78,8 +78,10 @@ export interface PendingLike {
 }
 
 const blank = {
+  links: [],
   short: null,
   detail: null,
+  detailLinks: [],
   contextImages: [],
   options: [],
   recommended: null,
@@ -336,7 +338,7 @@ const kindOf = (ref: string): { kind?: MediaKind } => {
 export function cardItems(base: EntryBase, card: StoredCard): QueueItem[] {
   const seen = new Map<string, number>();
   return card.items.flatMap((item): QueueItem[] => {
-    const key = keyOf(item.kind, item.text);
+    const key = keyOf(item.kind, item.postedText ?? item.text);
     const repeat = (seen.get(key) ?? 0) + 1;
     seen.set(key, repeat);
     if (item.state !== "open") return [];
@@ -351,8 +353,10 @@ export function cardItems(base: EntryBase, card: StoredCard): QueueItem[] {
           kind: CARD_KINDS[item.kind],
           since: card.postedAt,
           text: item.text,
+          links: item.links ?? [],
           short: shortText(item.text),
           detail: card.summary || null,
+          detailLinks: card.summaryLinks ?? [],
           contextImages: (item.contextImages ?? []).map(({ image, size }) =>
             Object.assign({ image, size }, kindOf(image)),
           ),

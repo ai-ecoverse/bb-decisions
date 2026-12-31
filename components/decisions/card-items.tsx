@@ -11,11 +11,18 @@ import { useMinuteClock } from "../../hooks/use-minute-clock";
 import { gtdSidebarRpcContract } from "../../lib/rpc-contract";
 import { extensionOf, mediaKindOf } from "../../lib/card-media";
 import { isPutOff, type CardItem, type ContextImage } from "../../lib/decisions";
-import type { Device } from "../../lib/devices";
 import { formatWakeTime } from "../../lib/lifecycle";
 import { Film, Model, type CardMedia } from "./card-media";
 import { report } from "./report";
-import { ActionButton, Caption, DeviceSigns, Icon, ReplyBox, Settled } from "./decision-ui";
+import {
+  ActionButton,
+  Caption,
+  DeviceSigns,
+  Icon,
+  LinkedText,
+  ReplyBox,
+  Settled,
+} from "./decision-ui";
 
 type CardAction = "answer" | "run" | "notNow" | "handBack" | "done" | "reopen" | "now";
 
@@ -178,20 +185,6 @@ function ItemGroup({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
-/** An item's words with its devices, whose signs never go to a line without a word. */
-function SignedText({ text, devices }: { text: string; devices: readonly Device[] }) {
-  const lastWord = text.lastIndexOf(" ") + 1;
-  return (
-    <>
-      {text.slice(0, lastWord)}
-      <span className="whitespace-nowrap">
-        {text.slice(lastWord)}
-        <DeviceSigns devices={devices} />
-      </span>
-    </>
-  );
-}
-
 /** One next step or loose end: a leading mark, the text, and its action at the end. */
 function ItemLine({
   item,
@@ -209,10 +202,15 @@ function ItemLine({
       <span
         className={cn(
           "min-w-[10rem] flex-1 text-foreground/90",
-          settled && "text-muted-foreground line-through decoration-muted-foreground/60",
+          settled &&
+            "text-muted-foreground line-through decoration-muted-foreground/60 [&_a]:text-inherit",
         )}
       >
-        {item.devices?.length ? <SignedText text={item.text} devices={item.devices} /> : item.text}
+        <LinkedText
+          text={item.text}
+          links={item.links}
+          signs={item.devices?.length ? <DeviceSigns devices={item.devices} /> : null}
+        />
       </span>
       {children ? <span className="ml-auto flex shrink-0">{children}</span> : null}
     </li>
@@ -236,7 +234,9 @@ function CardQuestion({
   if (item.state !== "open") {
     return (
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-muted-foreground">{item.text}</span>
+        <span className="text-muted-foreground [&_a]:text-inherit">
+          <LinkedText text={item.text} links={item.links} />
+        </span>
         {item.answer && item.images && item.options?.includes(item.answer) ? (
           <ChosenImage media={optionMedia(item.options.indexOf(item.answer))} label={item.answer} />
         ) : null}
@@ -251,7 +251,9 @@ function CardQuestion({
   }
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <span className="font-medium text-foreground">{item.text}</span>
+      <span className="font-medium text-foreground">
+        <LinkedText text={item.text} links={item.links} />
+      </span>
       {contextPictures.length > 0 ? (
         <ContextPictures question={item.text} pictures={contextPictures} />
       ) : null}

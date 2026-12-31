@@ -11,6 +11,7 @@ import { mediaKindSchema } from "./card-media.ts";
 import { deviceSchema } from "./devices.ts";
 import { cardItemSchema, contextImageSchema, coordinatorMetricsSchema } from "./decisions.ts";
 import { rolledUpProjectSchema } from "./coordinator-projects.ts";
+import { textLinkSchema } from "./links.ts";
 import { topicsContractEntries } from "./topics-contract.ts";
 import { sinceReadContractEntries } from "./since-read-contract.ts";
 import { upNextContractEntries } from "./up-next-contract.ts";
@@ -65,6 +66,7 @@ export const decisionsSchema = z.object({
     z.object({
       ...base,
       summary: z.string(),
+      summaryLinks: z.array(textLinkSchema).optional(),
       postedAt: z.number(),
       items: z.array(cardItemSchema),
     }),
@@ -142,9 +144,17 @@ export const queueEntrySchema = z.object({
   title: z.string(),
   coordinator: z.object({ threadId: z.string(), title: z.string() }).nullable(),
   since: z.number(),
+  /** Plain words, never with the Markdown of a link. */
   text: z.string(),
+  /**
+   * What of `text` is a link: `at` and `length` count UTF-16 units in it, and `url` is
+   * always https or http. In order, never overlapping, four at most. Only cards have any.
+   */
+  links: z.array(textLinkSchema),
   short: z.string().max(32).nullable(),
   detail: z.string().nullable(),
+  /** The same for `detail`. */
+  detailLinks: z.array(textLinkSchema),
   /** What a question is about, to show above its options. Without a `kind` it's an image. */
   contextImages: z.array(contextImageSchema.extend({ kind: mediaKindSchema.optional() })),
   options: z.array(
