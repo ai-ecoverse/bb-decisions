@@ -58,6 +58,7 @@
     "card-media-server.ts",
     "coordinator-setup-server.ts",
     "covers-server.ts",
+    "decision-history-server.ts",
     "decisions-server.ts",
     "dist/app.css",
     "dist/app.js",
@@ -68,6 +69,7 @@
     "dist/server.meta.json",
     "hooks/",
     "instructions/",
+    "learned-rules-server.ts",
     "lib/",
     "licenses/",
     "project-pictures-server.ts",
@@ -82,6 +84,7 @@
     "topics-server.ts",
     "up-next-server.ts",
     "vendor/",
+    "weekly-review-server.ts",
     "work-server.ts"
   ],
   "dependencies": {
@@ -145,7 +148,7 @@
     "dev": "bb plugin dev .",
     "build": "bb plugin build .",
     "typecheck": "tsc --noEmit",
-    "test": "bun test --isolate --timeout=30000 test/*.test.ts && node --import ./scripts/test-tmp-root-preload.mjs --experimental-strip-types --test test/feature-settings.node.ts test/snooze-family.node.ts test/family-folds.node.ts test/deletion-refresh.node.ts test/cli.node.ts test/automation-shelf.node.ts test/self-snooze.node.ts test/decision-tools.node.ts test/card-media.node.ts test/coordinator-projects.node.ts test/coordinator-setup.node.ts test/queue.node.ts test/search.node.ts test/project-issues.node.ts test/covers.node.ts test/project-pictures.node.ts test/topics.node.ts test/work.node.ts test/up-next.node.ts test/since-read.node.ts",
+    "test": "bun test --isolate --timeout=30000 test/*.test.ts && node --import ./scripts/test-tmp-root-preload.mjs --experimental-strip-types --test test/feature-settings.node.ts test/snooze-family.node.ts test/family-folds.node.ts test/deletion-refresh.node.ts test/cli.node.ts test/automation-shelf.node.ts test/self-snooze.node.ts test/decision-tools.node.ts test/card-media.node.ts test/coordinator-projects.node.ts test/coordinator-setup.node.ts test/weekly-review.node.ts test/queue.node.ts test/search.node.ts test/project-issues.node.ts test/covers.node.ts test/project-pictures.node.ts test/topics.node.ts test/work.node.ts test/up-next.node.ts test/since-read.node.ts",
     "clean": "rm -rf dist",
     "lint": "oxlint --format=agent .",
     "fmt": "oxfmt"

@@ -7,6 +7,7 @@ import type {
   QueueKind,
 } from "./decisions-contract.ts";
 import type { StoredCard } from "./decisions.ts";
+import { describeLearned } from "./learned-rules.ts";
 
 export const SHORT_MAX = 32;
 
@@ -356,8 +357,9 @@ export function cardItems(base: EntryBase, card: StoredCard): QueueItem[] {
           text: item.text,
           links: item.links ?? [],
           short: shortText(item.text),
-          detail: card.summary || null,
-          detailLinks: card.summaryLinks ?? [],
+          // The rules have to be readable where only the queue is shown.
+          detail: item.learned ? describeLearned(item.learned) : card.summary || null,
+          detailLinks: item.learned ? [] : (card.summaryLinks ?? []),
           contextImages: (item.contextImages ?? []).map((shown) =>
             Object.assign({}, shown, kindOf(shown.image)),
           ),

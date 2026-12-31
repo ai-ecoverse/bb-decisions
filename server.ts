@@ -48,6 +48,14 @@ import {
   newestCoversMigrations,
 } from "./lib/cover-store.ts";
 import { topicMigrations } from "./lib/topic-store.ts";
+import { decisionHistoryMigrations } from "./lib/decision-history.ts";
+import { DEFAULT_LEARNED_LIMIT, MAX_INSTRUCTIONS } from "./lib/learned-rules.ts";
+import {
+  DEFAULT_REVIEW_DAY,
+  DEFAULT_REVIEW_TIME,
+  REVIEW_DAYS,
+  REVIEW_TIMES,
+} from "./lib/weekly-review.ts";
 import { heldAnswersMigration } from "./lib/held-answers.ts";
 import { DECISION_TAGS } from "./lib/decisions-contract.ts";
 import { instructionFiles } from "./vendor/instructions/src/instructions.ts";
@@ -194,6 +202,7 @@ const forkMigrationOrder = [
   ...newestCoversMigrations,
   ...lastingColourMigrations,
   ...languageMigrations,
+  ...decisionHistoryMigrations,
 ];
 const upstreamMigrationOrder = [
   ...baseMigrations,
@@ -207,6 +216,7 @@ const upstreamMigrationOrder = [
   ...newestCoversMigrations,
   ...lastingColourMigrations,
   ...languageMigrations,
+  ...decisionHistoryMigrations,
 ];
 const currentUpstreamMigrationOrder = [
   ...baseMigrations,
@@ -220,6 +230,7 @@ const currentUpstreamMigrationOrder = [
   ...newestCoversMigrations,
   ...lastingColourMigrations,
   ...languageMigrations,
+  ...decisionHistoryMigrations,
 ];
 // Upstream then appended the retired Bots tables, so a pure upstream database
 // from after that has them where the fork's own tables would go.
@@ -235,6 +246,7 @@ const upstreamWithBotsMigrationOrder = [
   ...newestCoversMigrations,
   ...lastingColourMigrations,
   ...languageMigrations,
+  ...decisionHistoryMigrations,
 ];
 
 function migrationHash(statement: string): string {
@@ -353,6 +365,15 @@ const LATEST_RELEASE_CACHE_MS = 30 * 60 * 1000;
 const WEBHOOK_SECRET_KEY = "github-webhook-secret";
 const WEBHOOK_LAST_URL_KEY = "github-webhook-last-url";
 
+const oneOf = <T extends string>(options: readonly T[], value: string | undefined) =>
+  options.find((option) => option === value);
+
+/** No less than one or two rules take, and no more than there is room for at all. */
+const learnedLimit = (value: unknown): number => {
+  const limit = Math.floor(Number(value));
+  return limit >= 200 ? Math.min(limit, MAX_INSTRUCTIONS) : DEFAULT_LEARNED_LIMIT;
+};
+
 export default async function plugin(bb: BbPluginApi) {
   const host = bb.hosts.experimental_client({ contract: gitButlerHostContract });
   const pluginSettings = bb.settings.define({
@@ -456,6 +477,40 @@ export default async function plugin(bb: BbPluginApi) {
       description: "Empty: the built-in one. Fills in {{projects}}, {{snoozeMinutes}}.",
       default: "",
     },
+    weeklyReview: {
+      type: "boolean",
+      label: "Weekly review of decisions",
+      description:
+        "A thread reads your answers on decision cards and suggests rules for all agents. Nothing changes without your yes.",
+      default: false,
+    },
+    weeklyReviewDay: {
+      type: "select",
+      label: "Weekly review: day",
+      options: [...REVIEW_DAYS],
+      default: DEFAULT_REVIEW_DAY,
+    },
+    weeklyReviewTime: {
+      type: "select",
+      label: "Weekly review: time",
+      description: "By the clock of bb's server.",
+      options: REVIEW_TIMES,
+      default: DEFAULT_REVIEW_TIME,
+    },
+    learnedRulesLimit: {
+      type: "number",
+      label: "Learned rules: most characters",
+      description: `They share the ${MAX_INSTRUCTIONS} of your custom instructions with what you wrote there.`,
+      default: DEFAULT_LEARNED_LIMIT,
+    },
+    weeklyReviewPrompt: {
+      type: "string",
+      experimental_multiline: true,
+      label: "Prompt for the weekly review",
+      description:
+        "Empty: the built-in one. Fills in {{since}}, {{until}}, {{answers}}, {{limit}}.",
+      default: "",
+    },
   });
   // Agents snooze their own thread. The tool is offered only while the
   // setting is on; `configure` is synchronous, so the setting is mirrored.
@@ -520,6 +575,15 @@ export default async function plugin(bb: BbPluginApi) {
         topicNamer: values.topicNames === "claude-haiku" ? "claude-haiku" : "off",
         brief: values.coordinatorBrief ?? "",
         reminder: values.coordinatorReminder ?? "",
+        weeklyReview: {
+          isOn: values.weeklyReview,
+          plan: {
+            day: oneOf(REVIEW_DAYS, values.weeklyReviewDay) ?? DEFAULT_REVIEW_DAY,
+            time: oneOf(REVIEW_TIMES, values.weeklyReviewTime) ?? DEFAULT_REVIEW_TIME,
+          },
+          prompt: values.weeklyReviewPrompt ?? "",
+        },
+        learnedLimit: learnedLimit(values.learnedRulesLimit),
       };
     },
     text: agentText,
@@ -536,6 +600,7 @@ export default async function plugin(bb: BbPluginApi) {
     signal: shutdownForDecisions.signal,
   });
   decisions.registerTools(agentText);
+  pluginSettings.onChange(() => void decisions.review.settle());
   const { renameCommand } = registerThreadNaming(bb, {
     settings: pluginSettings,
     isCoordinator: (threadId) => decisions.isCoordinator(threadId),
@@ -2287,6 +2352,9 @@ export default async function plugin(bb: BbPluginApi) {
         ...decisions.covers.commands,
         ...decisions.topics.commands,
         ...decisions.setup.commands,
+        ...decisions.history.commands,
+        ...decisions.learned.commands,
+        ...decisions.review.commands,
         coordinator: cliCommand({
           summary:
             "Show whether a thread counts as a coordinator and why, and which projects it looks after. Override with --set on|off|auto; list its projects with --projects; start a new one with --start.",

@@ -87,7 +87,7 @@ const wordsOf = (value: string): string[] =>
 
 const wordingOf = (value: string) => wordsOf(value).join(" ") || value.trim();
 
-const sameWording = (a: string, b: string) => wordingOf(a) === wordingOf(b);
+export const sameWording = (a: string, b: string) => wordingOf(a) === wordingOf(b);
 
 /** The distinct words that carry meaning, without common endings. */
 function keyWords(value: string): Set<string> {
@@ -134,7 +134,7 @@ export function similarity(a: string, b: string): number {
 
 // ── Memory of finished items ────────────────────────────────────────────────
 
-const clip = (value: string, max: number) =>
+export const clip = (value: string, max: number) =>
   value.length > max ? `${value.slice(0, max - 1).trimEnd()}…` : value;
 
 /** Newest first, without items that are too old or too many. */
