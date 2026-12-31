@@ -151,6 +151,12 @@ export const queueEntrySchema = z.object({
    * always https or http. In order, never overlapping, four at most. Only cards have any.
    */
   links: z.array(textLinkSchema),
+  /**
+   * `text` with its links as a Markdown quote, to put above the user's words in a message
+   * about the entry.
+   * A server that has it also sends the `text` of `done` and `handBack` on a loose end.
+   */
+  quote: z.string(),
   short: z.string().max(32).nullable(),
   detail: z.string().nullable(),
   /** The same for `detail`. */
@@ -338,6 +344,7 @@ export const answerQueueInputSchema = z
       "now",
     ]),
     values: z.array(z.string().min(1)).max(8).optional(),
+    /** The user's own words. With `done` or `handBack` on a loose end, its thread gets them with the item as a quote. */
     text: z.string().trim().min(1).max(4096).optional(),
     answers: answersSchema.optional(),
     /** For an item of a card, such as a design the user drew on. */

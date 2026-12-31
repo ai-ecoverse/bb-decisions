@@ -691,6 +691,44 @@ describe("answers", () => {
   );
 
   it(
+    "sends words about a loose end with the item as a quote, and takes back both",
+    withApp(async (app) => {
+      app.add("cards");
+      app.card(
+        "cards",
+        {
+          summary: "s",
+          looseEnds: ["Look at [the beds](https://a.b/c)", "Try the hose", "Dig"],
+          notifyWhenDone: ["Look at the beds"],
+        },
+        app.now,
+      );
+      const { entries } = await app.queue();
+      const [beds, hose, dig] = ["Look at the beds", "Try the hose", "Dig"].map((words) =>
+        entries.find((entry) => entry.text === words),
+      );
+      assert.equal(beds!.quote, "> Look at [the beds](https://a.b/c)");
+      const text = "They look good, but the last one is dry.";
+      const sent = () => app.calls.map((call) => String(call.text)).sort();
+      const held = await app.answer(beds!.id, "done", { text });
+      assert.equal((await app.undo(held.answerId!)).ok, true);
+      await afterHold();
+      assert.deepEqual(sent(), []);
+
+      await app.answer(beds!.id, "done", { text });
+      await app.answer(hose!.id, "handBack", { text: "It leaks." });
+      await app.answer(dig!.id, "done");
+      assert.deepEqual(sent(), []);
+      await afterHold();
+      assert.deepEqual(sent(), [
+        `> Look at [the beds](https://a.b/c)\n\nDone: ${text}`,
+        "> Try the hose\n\nPlease take care of this: It leaks.",
+      ]);
+      assert.deepEqual((await app.queue()).entries, []);
+    }),
+  );
+
+  it(
     "takes along what was drawn on a design, after a restart too",
     withApp(async (app) => {
       app.add("cards");
@@ -999,7 +1037,8 @@ describe("links in the queue", () => {
       assert.deepEqual((await app.queue()).later, [{ ...loose, until }]);
       const json = (await app.harness.behavior.runCli(["queue", "--json"])).stdout;
       assert.deepEqual(JSON.parse(json).later[0].links, links);
-      assert.doesNotMatch(json, /\]\(/);
+      assert.equal(JSON.parse(json).later[0].quote, `> ${marked}`);
+      assert.doesNotMatch(json.replaceAll(/"quote": .*/g, ""), /\]\(/);
 
       // Another link, or none, is the same item, still put off.
       for (const item of [

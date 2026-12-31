@@ -26,6 +26,8 @@ import {
   type FamilyMember,
 } from "../lib/stuck.ts";
 
+/** An entry before the list adds the quote. */
+const listed = queueEntrySchema.omit({ quote: true });
 const base: EntryBase = {
   threadId: "thr_garden",
   projectId: "proj_garden",
@@ -117,7 +119,7 @@ describe("interactions in the queue", () => {
       item.entry.options.map(({ value }) => value),
       ["allow", "allowAlways", "deny"],
     );
-    queueEntrySchema.parse(item.entry);
+    listed.parse(item.entry);
     const resolution = (action: string) => {
       const planned = planAnswer(item, input({ action }));
       return planned.ok && planned.delivery.do === "decide" ? planned.delivery.resolution : null;
@@ -306,7 +308,7 @@ describe("cards in the queue", () => {
       ],
       postedAt: 7,
     });
-    const entries = cardItems(base, card).map(({ entry }) => queueEntrySchema.parse(entry));
+    const entries = cardItems(base, card).map(({ entry }) => listed.parse(entry));
     assert.deepEqual(
       entries.map(({ kind, text, since, recommended }) => [kind, text, since, recommended]),
       [
@@ -337,7 +339,7 @@ describe("cards in the queue", () => {
       },
       1,
     );
-    const entries = cardItems(base, card).map(({ entry }) => queueEntrySchema.parse(entry));
+    const entries = cardItems(base, card).map(({ entry }) => listed.parse(entry));
     assert.deepEqual(
       entries.map((entry) => entry.contextImages.map(({ image }) => image)),
       [screens, []],
@@ -370,6 +372,20 @@ describe("cards in the queue", () => {
     assert.equal(ids(["Same", "Same"]).size, 1);
     const twice = cardItems(base, cardFromInput({ summary: "s", looseEnds: ["Same", "Same"] }, 1));
     assert.equal(new Set(twice.map(({ entry }) => entry.id)).size, twice.length);
+  });
+
+  it("takes words along with a loose end, and only there", () => {
+    const [step, loose] = cardItems(
+      base,
+      cardFromInput({ summary: "s", nextSteps: ["Merge it"], looseEnds: ["Dig"] }, 1),
+    );
+    const said = (item: typeof step, action: string) => {
+      const planned = planAnswer(item!, input({ action, text: "Deeper." }));
+      return planned.ok && planned.delivery.do === "card" ? planned.delivery.answer : null;
+    };
+    assert.equal(said(loose, "done"), "Deeper.");
+    assert.equal(said(loose, "handBack"), "Deeper.");
+    assert.equal(said(step, "run"), undefined);
   });
 
   it("tells 'not now' from handing a loose end back", () => {

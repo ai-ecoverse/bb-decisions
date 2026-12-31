@@ -21,7 +21,7 @@ const ORDER: Readonly<Record<QueueKind, number>> = {
   loose: 4,
 };
 
-export function compareEntries(a: QueueEntry, b: QueueEntry): number {
+export function compareEntries(a: QueueItem["entry"], b: QueueItem["entry"]): number {
   return (
     ORDER[a.kind] - ORDER[b.kind] ||
     b.waiting - a.waiting ||
@@ -63,7 +63,8 @@ export type EntryBase = Pick<
 >;
 
 export interface QueueItem {
-  entry: QueueEntry;
+  /** The list adds the quote. */
+  entry: Omit<QueueEntry, "quote">;
   questions: QueueQuestion[];
   grants?: { once: Grant | null; session: Grant | null };
   /** When the user wants to see it again, as they last said. */
@@ -544,10 +545,19 @@ function planCard(item: QueueItem, input: AnswerQueueInput): Planned {
   }
   const act = CARD_ACTS[`${entry.kind} ${input.action}` as keyof typeof CARD_ACTS];
   if (act === undefined) return CANNOT;
-  return { ok: true, label: act.label, delivery: { do: "card", itemId, action: act.action } };
+  const words = entry.kind === "loose" && input.text ? { answer: input.text } : {};
+  return {
+    ok: true,
+    label: act.label,
+    delivery: { do: "card", itemId, action: act.action, ...words },
+  };
 }
 
-function planCardAnswer(entry: QueueEntry, itemId: string, input: AnswerQueueInput): Planned {
+function planCardAnswer(
+  entry: QueueItem["entry"],
+  itemId: string,
+  input: AnswerQueueInput,
+): Planned {
   const values = input.values ?? [];
   if (values.length > 1) return refuse("Pick only one option.");
   if (values.some((value) => !entry.options.some((option) => option.value === value))) {
@@ -562,7 +572,7 @@ function planCardAnswer(entry: QueueEntry, itemId: string, input: AnswerQueueInp
   };
 }
 
-export const takesPictures = ({ source, kind }: QueueEntry, { action }: AnswerQueueInput) =>
+export const takesPictures = ({ source, kind }: QueueItem["entry"], { action }: AnswerQueueInput) =>
   source.type === "card" &&
   ((kind === "question" && action === "answer") || (kind === "ready" && action === "ask"));
 

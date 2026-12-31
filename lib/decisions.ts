@@ -8,7 +8,14 @@
 import { z } from "zod";
 import { extensionOf, mediaKindOf, mediaTypeOf, recordingNameOf } from "./card-media.ts";
 import { deviceSchema, isForDevice, openingDevice, sortedDevices, type Device } from "./devices.ts";
-import { MAX_ADDRESS, MAX_LINKS, plainWords, readText, textLinkSchema } from "./links.ts";
+import {
+  markdownOf,
+  MAX_ADDRESS,
+  MAX_LINKS,
+  plainWords,
+  readText,
+  textLinkSchema,
+} from "./links.ts";
 import type { PictureSize } from "./picture-header.ts";
 
 /** Plugin metadata key holding a thread's decision card. */
@@ -438,12 +445,24 @@ export function openItemCount(card: StoredCard): number {
 export type CardAction =
   | { kind: "answer"; answer: string }
   | { kind: "run" }
-  | { kind: "handBack" }
+  /** `words` are what the user said with it. */
+  | { kind: "handBack"; words?: string | undefined }
   | { kind: "notNow" }
-  | { kind: "done" }
+  | { kind: "done"; words?: string | undefined }
   | { kind: "reopen" }
   | { kind: "later"; until: number }
   | { kind: "now" };
+
+/**
+ * What the user says something about, as a quote in Markdown with its links, the way
+ * DoubbleVision quotes it.
+ */
+export const quoted = ({ text, links }: Pick<CardItem, "text" | "links">): string =>
+  markdownOf(text, links)
+    .trim()
+    .split("\n")
+    .map((line) => (line === "" ? ">" : `> ${line}`))
+    .join("\n");
 
 /**
  * Apply a user action to one card item. Returns the new card and the message
@@ -474,7 +493,9 @@ export function applyCardAction(
     case "handBack":
       if (item.kind === "question") return null;
       next = { ...item, state: "handedBack" };
-      message = `Please take care of this: ${item.text}`;
+      message = action.words
+        ? `${quoted(item)}\n\nPlease take care of this: ${action.words}`
+        : `Please take care of this: ${item.text}`;
       break;
     case "notNow":
       if (item.kind !== "next") return null;
@@ -484,7 +505,11 @@ export function applyCardAction(
     case "done":
       if (item.kind !== "loose") return null;
       next = { ...item, state: "done" };
-      if (item.notifyWhenDone) message = `Done: ${item.text}`;
+      if (action.words) {
+        // The agent hears of it, so it also has to when this is unchecked again.
+        next.notifyWhenDone = true;
+        message = `${quoted(item)}\n\nDone: ${action.words}`;
+      } else if (item.notifyWhenDone) message = `Done: ${item.text}`;
       break;
     case "reopen":
       if (item.kind !== "loose" || item.state !== "done") return null;

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Words can go along when a loose end is checked off or handed back: `answerQueue` and
+  `bb decisions answer` take them as `text`. The agent gets one message, the item as a quote
+  with its links, then "Done: …" or "Please take care of this: …" with the words, and undo
+  takes back both. Until now the words were dropped. Each entry of `listQueue` has its text in
+  that form as `quote`, for the Audio plugin.
 - Decision cards also take recordings (wav, mp3, m4a, aac, caf, aif, aiff, flac), up to 32 MB
   each, wherever they take pictures. One has a play button, its name, which is that of its
   file, and its length. When the options are sounds, each can be played without choosing it,

@@ -219,6 +219,20 @@ export function readText(source: string): ReadText {
 /** A text without the Markdown of its links, as cards have it and agents may quote it. */
 export const plainWords = (source: string): string => readText(source).text;
 
+/** A text with its links in it again, in Markdown. An address that is written out stays as it is. */
+export const markdownOf = (text: string, links: readonly TextLink[] = []): string =>
+  textParts(text, links)
+    .map(({ words, url }) => {
+      if (url === undefined || isAddress(words, url)) return words;
+      // A bracket in the address would end it.
+      return `[${words.replace(/[\\[\]]/g, "\\$&")}](${/[()]/.test(url) ? `<${url}>` : url})`;
+    })
+    .join("");
+
+/** Whether the words of a link are its address, however it's spelled. */
+export const isAddress = (words: string, url: string): boolean =>
+  readText(words).links[0]?.url === url;
+
 /** A text cut at its links. The words of a link have its `url`. */
 export function textParts(
   text: string,
