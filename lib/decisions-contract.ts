@@ -165,6 +165,10 @@ export const queueEntrySchema = z.object({
       image: z.string().nullable(),
       /** What `image` is; missing means an image. */
       kind: mediaKindSchema.optional(),
+      /** Only a recording has these three. */
+      name: z.string().optional(),
+      seconds: z.number().nullable().optional(),
+      size: z.null().optional(),
     }),
   ),
   recommended: z.string().nullable(),

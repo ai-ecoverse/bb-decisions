@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Decision cards also take recordings (wav, mp3, m4a, aac, caf, aif, aiff, flac), up to 32 MB
+  each, wherever they take pictures. One has a play button, its name, which is that of its
+  file, and its length. When the options are sounds, each can be played without choosing it,
+  and only one plays at a time. `listQueue` calls them `recording` in `kind`, with `name` and
+  `seconds`, and `decision-image` serves them like films, for DoubbleVision.
+- A "?" or "#" in the name of a card's file no longer hides its ending, as in "Take #2.wav".
 - Questions, next steps, loose ends and the summary of a decision card can have links, written
   in Markdown: "Review [PR 12](https://…)". A bare web address is one too, also on cards that
   are open already. On the page the words open in a new tab, and a click on them does nothing

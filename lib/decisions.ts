@@ -6,7 +6,7 @@
  * GitHub; the browser reads the RPC answers. Both share these shapes.
  */
 import { z } from "zod";
-import { extensionOf, mediaTypeOf } from "./card-media.ts";
+import { extensionOf, mediaKindOf, mediaTypeOf, recordingNameOf } from "./card-media.ts";
 import { deviceSchema, isForDevice, openingDevice, sortedDevices, type Device } from "./devices.ts";
 import { MAX_ADDRESS, MAX_LINKS, plainWords, readText, textLinkSchema } from "./links.ts";
 import type { PictureSize } from "./picture-header.ts";
@@ -84,7 +84,7 @@ const imageRefSchema = z
         (imageTypeOf(ref) ?? mediaTypeOf(ref)) !== null),
     {
       message:
-        "Each one is an https URL or an absolute path to a picture (png, jpg, gif, webp, avif, svg), a film (mp4, m4v, mov, webm) or a 3D model (glb, usdz, stl).",
+        "Each one is an https URL or an absolute path to a picture (png, jpg, gif, webp, avif, svg), a film (mp4, m4v, mov, webm), a 3D model (glb, usdz, stl) or a recording (wav, mp3, m4a, aac, caf, aif, aiff, flac).",
     },
   );
 
@@ -113,7 +113,7 @@ export const decisionCardInputSchema = z.strictObject({
             .max(4)
             .optional()
             .describe(
-              "Pictures, short films or 3D models of what the question is about, shown above its options. Add them whenever you ask the user to approve or judge something visual. Absolute file paths on this thread's machine (png, jpg, gif, webp or svg; mp4, m4v, mov or webm; glb, usdz or stl) or http(s) URLs.",
+              "Pictures, short films, 3D models or recordings of what the question is about, shown above its options. Add them whenever you ask the user to approve or judge something they have to see or hear. Absolute file paths on this thread's machine (png, jpg, gif, webp or svg; mp4, m4v, mov or webm; glb, usdz or stl; wav, mp3, m4a, aac, caf, aif, aiff or flac) or http(s) URLs. A recording is shown by the name of its file.",
             ),
           images: z
             .array(imageRefSchema)
@@ -121,7 +121,7 @@ export const decisionCardInputSchema = z.strictObject({
             .max(4)
             .optional()
             .describe(
-              "Only when the options are themselves pictures, films or models to choose from: one per option, in the same order as `options`, given like `contextImages`. The options then show as a gallery of images.",
+              "Only when the options are themselves pictures, films, models or recordings to choose from, such as three sounds: one per option, in the same order as `options`, given like `contextImages`. The options then show as a gallery, each with its picture or its own play button.",
             ),
         })
         .refine(
@@ -195,11 +195,25 @@ export const coordinatorStatusInputSchema = z.strictObject({
   ),
 });
 
-/** A picture, film or model of what a question is about: a URL, or a file on the thread's machine. */
+/** What a card says of a recording. Pictures, films and models have none of it. */
+export const recordingSchema = z.object({
+  kind: z.literal("recording"),
+  /** The name of its file without the ending. Never empty. */
+  name: z.string(),
+  /** How long it is. Null if that isn't known, as for a URL. */
+  seconds: z.number().nullable(),
+});
+export type Recording = z.output<typeof recordingSchema>;
+
+/**
+ * A picture, film, model or recording of what a question is about: a URL, or a file on the
+ * thread's machine.
+ */
 export const contextImageSchema = z.object({
   image: z.string(),
-  /** In pixels, for a film that of its still. Null if it isn't known, for a model and for a URL. */
+  /** In pixels, for a film that of its still. Null if it isn't known, for a model, a recording and a URL. */
   size: z.object({ width: z.number(), height: z.number() }).nullable(),
+  ...recordingSchema.partial().shape,
 });
 export type ContextImage = z.output<typeof contextImageSchema>;
 
@@ -213,6 +227,8 @@ export const cardItemSchema = z.object({
   recommended: z.string().optional(),
   /** One image per option, for a gallery: URLs or file paths on the thread's machine. */
   images: z.array(z.string()).optional(),
+  /** Which of `images` are recordings, at the same places. Missing if none is. */
+  recordings: z.array(recordingSchema.nullable()).optional(),
   /** What the question is about, shown above its options. */
   contextImages: z.array(contextImageSchema).optional(),
   state: z.enum(["open", "answered", "sent", "done", "handedBack"]),
@@ -244,6 +260,30 @@ function withLinks(item: StoredItem): StoredItem {
   return { ...item, text, links, ...(text === item.text ? {} : { postedText: item.text }) };
 }
 
+/** Recordings get their names, also on cards that had one before there was such a kind. */
+function withRecordings(
+  item: StoredItem,
+  secondsOf: ReadonlyMap<string, number | null> = new Map(),
+): StoredItem {
+  const recordingOf = (ref: string): Recording | null =>
+    mediaKindOf(ref) === "recording"
+      ? { kind: "recording", name: recordingNameOf(ref), seconds: secondsOf.get(ref) ?? null }
+      : null;
+  const { images, contextImages } = item;
+  const recordings = item.recordings ?? images?.map(recordingOf);
+  return {
+    ...item,
+    ...(recordings?.some((recording) => recording !== null) ? { recordings } : {}),
+    ...(contextImages
+      ? {
+          contextImages: contextImages.map((shown) =>
+            shown.kind === undefined ? Object.assign({}, shown, recordingOf(shown.image)) : shown,
+          ),
+        }
+      : {}),
+  };
+}
+
 /** A loose end whose agent didn't say where it can be done has the device it begins with. */
 function withOpeningDevice(item: StoredItem): StoredItem {
   if (item.kind !== "loose" || item.devices !== undefined) return item;
@@ -258,7 +298,9 @@ export const storedCardSchema = z
     summary: z.string(),
     summaryLinks: z.array(textLinkSchema).optional(),
     // Cards from before there were devices get theirs as they are read.
-    items: z.array(storedItemSchema.transform((item) => withOpeningDevice(withLinks(item)))),
+    items: z.array(
+      storedItemSchema.transform((item) => withRecordings(withOpeningDevice(withLinks(item)))),
+    ),
   })
   .transform((card) =>
     card.summaryLinks === undefined ? { ...card, ...linkedSummary(card.summary) } : card,
@@ -279,13 +321,14 @@ function linkedSummary(source: string) {
 export const storedStatusSchema = z.object({ headline: z.string(), updatedAt: z.number() });
 
 /**
- * A card from the tool's input; ids are stable positions within the card. `sizes` has
- * those of its pictures and stills, by path.
+ * A card from the tool's input; ids are stable positions within the card. By path, `sizes`
+ * has those of its pictures and stills, and `seconds` how long its recordings are.
  */
 export function cardFromInput(
   input: DecisionCardInput,
   postedAt: number,
   sizes: ReadonlyMap<string, PictureSize | null> = new Map(),
+  seconds: ReadonlyMap<string, number | null> = new Map(),
 ): StoredCard {
   const items: CardItem[] = [];
   input.questions?.forEach((question, index) => {
@@ -294,23 +337,28 @@ export function cardFromInput(
       question.recommended !== undefined && options?.includes(question.recommended)
         ? question.recommended
         : undefined;
-    items.push({
-      id: `q${index}`,
-      kind: "question",
-      ...linked(question.question),
-      ...(options ? { options } : {}),
-      ...(recommended ? { recommended } : {}),
-      ...(question.images ? { images: question.images } : {}),
-      ...(question.contextImages
-        ? {
-            contextImages: question.contextImages.map((image) => ({
-              image,
-              size: sizes.get(image) ?? null,
-            })),
-          }
-        : {}),
-      state: "open",
-    });
+    items.push(
+      withRecordings(
+        {
+          id: `q${index}`,
+          kind: "question",
+          ...linked(question.question),
+          ...(options ? { options } : {}),
+          ...(recommended ? { recommended } : {}),
+          ...(question.images ? { images: question.images } : {}),
+          ...(question.contextImages
+            ? {
+                contextImages: question.contextImages.map((image) => ({
+                  image,
+                  size: sizes.get(image) ?? null,
+                })),
+              }
+            : {}),
+          state: "open",
+        },
+        seconds,
+      ),
+    );
   });
   input.nextSteps?.forEach((step, index) =>
     items.push({ id: `n${index}`, kind: "next", ...linked(step), state: "open" }),

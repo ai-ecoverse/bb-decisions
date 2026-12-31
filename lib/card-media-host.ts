@@ -1,9 +1,9 @@
-// The host entry's part of a card's films and models: reads them where they lie, a part at
-// a time. Host only.
+// The host entry's part of a card's films, models and recordings: reads them where they lie,
+// a part at a time. Host only.
 import { open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { mediaKindOf, mediaTypeOf } from "./card-media.ts";
-import { stillFromFilm } from "./cover-tools.ts";
+import { secondsOfRecording, stillFromFilm } from "./cover-tools.ts";
 
 const isMediaFile = async (path: string): Promise<boolean> =>
   isAbsolute(path) &&
@@ -36,4 +36,9 @@ export async function filmStill(path: string, signal: AbortSignal): Promise<stri
   if (mediaKindOf(path) !== "film" || !(await isMediaFile(path))) return null;
   const still = await stillFromFilm(path, signal).catch(() => null);
   return still?.toString("base64") ?? null;
+}
+
+export async function recordingSeconds(path: string, signal: AbortSignal): Promise<number | null> {
+  if (mediaKindOf(path) !== "recording" || !(await isMediaFile(path))) return null;
+  return secondsOfRecording(path, signal).catch(() => null);
 }

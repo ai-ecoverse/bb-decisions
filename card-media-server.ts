@@ -1,6 +1,6 @@
-// The files of decision cards: pictures, films and models, read on the thread's machine.
-// Pictures are read whole. Films and models go through in parts, so that none is ever held
-// in memory.
+// The files of decision cards: pictures, films, models and recordings, read on the thread's machine.
+// Pictures are read whole. The others go through in parts, so that none is ever held in
+// memory.
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
@@ -62,7 +62,7 @@ function serveThree(bb: BbPluginApi) {
 }
 
 /** What a file may take, for the message to an agent whose file is over it. */
-export const MEDIA_LIMITS = `${MAX_IMAGE_BYTES / 1_048_576} MB, a film or a model over ${MAX_MEDIA_BYTES / 1_048_576} MB`;
+export const MEDIA_LIMITS = `${MAX_IMAGE_BYTES / 1_048_576} MB, a film, a model or a recording over ${MAX_MEDIA_BYTES / 1_048_576} MB`;
 
 export function registerCardMedia(
   bb: BbPluginApi,
@@ -110,7 +110,7 @@ export function registerCardMedia(
       { hostId, timeoutMs: PART_TIMEOUT_MS, signal: deps.signal },
     );
 
-  /** Where a film or a model lies and how large it is, by the same rule as for a picture. */
+  /** Where any other file lies and how large it is, by the same rule as for a picture. */
   const findMedia = async (
     threadId: string,
     path: string,
@@ -131,6 +131,15 @@ export function registerCardMedia(
       .catch(() => null);
     return still === null ? null : Buffer.from(still, "base64");
   };
+
+  const readSeconds = (hostId: string, path: string): Promise<number | null> =>
+    deps.host
+      .call(
+        "recordingSeconds",
+        { path },
+        { hostId, timeoutMs: PART_TIMEOUT_MS, signal: deps.signal },
+      )
+      .catch(() => null);
 
   /** From `start` to `end`, both included, a part at a time and only as fast as it's taken. */
   const streamMedia = (
@@ -229,10 +238,14 @@ export function registerCardMedia(
   });
 
   return {
-    /** Which of these files can't be read, and how large the pictures and stills are. */
+    /**
+     * Which of these files can't be read, how large the pictures and stills are, and how
+     * long the recordings.
+     */
     async check(threadId: string, paths: readonly string[]) {
       const unreadable: string[] = [];
       const sizes = new Map<string, PictureSize | null>();
+      const seconds = new Map<string, number | null>();
       for (const path of paths) {
         const kind = mediaKindOf(path);
         if (kind === "image") {
@@ -246,9 +259,11 @@ export function registerCardMedia(
         else if (kind === "film") {
           const still = await readStill(found.hostId, path);
           sizes.set(path, still && pictureSize(still));
+        } else if (kind === "recording") {
+          seconds.set(path, await readSeconds(found.hostId, path));
         }
       }
-      return { unreadable, sizes };
+      return { unreadable, sizes, seconds };
     },
   };
 }

@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, truncate, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { before, describe, it } from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { byteRange, MAX_MEDIA_BYTES, MEDIA_PART_BYTES, threePath } from "../lib/card-media.ts";
-import { filmStill, readMediaPart } from "../lib/card-media-host.ts";
-import type { Queue } from "../lib/decisions-contract.ts";
+import {
+  byteRange,
+  MAX_MEDIA_BYTES,
+  MEDIA_PART_BYTES,
+  recordingNameOf,
+  threePath,
+} from "../lib/card-media.ts";
+import { filmStill, readMediaPart, recordingSeconds } from "../lib/card-media-host.ts";
+import type { Decisions, Queue } from "../lib/decisions-contract.ts";
 import { pictureSize } from "../lib/picture-header.ts";
 import packageJson from "../package.json" with { type: "json" };
 import plugin from "../server.ts";
@@ -15,6 +21,27 @@ import plugin from "../server.ts";
 const HOST = "host_studio";
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
 const skip = hasFfmpeg ? false : "ffmpeg isn't installed, and it makes the test's film";
+
+const hasFfprobe = spawnSync("ffprobe", ["-version"], { stdio: "ignore" }).status === 0;
+
+/** Half a second of silence as a WAV file, made by hand so that no tool is needed. */
+function silence(): Buffer {
+  const samples = 4_000;
+  const bytes = Buffer.alloc(44 + samples * 2);
+  bytes.write("RIFF", 0);
+  bytes.writeUInt32LE(36 + samples * 2, 4);
+  bytes.write("WAVEfmt ", 8);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(8_000, 24);
+  bytes.writeUInt32LE(16_000, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36);
+  bytes.writeUInt32LE(samples * 2, 40);
+  return bytes;
+}
 
 const STL = `solid ramp
 facet normal 0 0 1
@@ -44,6 +71,9 @@ async function load() {
       assert.equal(hostId, HOST);
       if (method === "filmStill") {
         return filmStill((input as { path: string }).path, AbortSignal.timeout(20_000));
+      }
+      if (method === "recordingSeconds") {
+        return recordingSeconds((input as { path: string }).path, AbortSignal.timeout(20_000));
       }
       assert.equal(method, "readMediaPart");
       const part = input as Parameters<typeof readMediaPart>[0];
@@ -94,7 +124,11 @@ async function load() {
     ((await harness.behavior.callRpc("listQueue", {})) as Queue).entries.find(
       ({ threadId }) => threadId === "garden",
     )!;
-  return { harness, post, get, entry, parts };
+  const card = async () =>
+    (
+      (await harness.behavior.callRpc("listDecisions", { projectId: null })) as Decisions
+    ).cards.find(({ threadId }) => threadId === "garden")!;
+  return { harness, post, get, entry, card, parts };
 }
 
 describe("films and models in a decision card", () => {
@@ -234,5 +268,127 @@ describe("films and models in a decision card", () => {
     for (const whole of [undefined, "bytes=0-1,4-5", "bytes=5-2", "lines=1-2"]) {
       assert.equal(byteRange(whole, 10), null);
     }
+  });
+});
+
+describe("recordings in a decision card", () => {
+  const seconds = hasFfprobe ? 0.5 : null;
+  let folder = "";
+  let glasses = "";
+  before(async () => {
+    folder = await mkdtemp(join(tmpdir(), "card-recordings-"));
+    glasses = join(folder, "Two glasses.wav");
+    await writeFile(glasses, silence());
+  });
+
+  it("says what one is called and how long it is, and serves any part of it", async () => {
+    const { harness, post, get, entry, card } = await load();
+    try {
+      const web = "https://example.com/a/Soft%20bell.mp3?take=2";
+      assert.match(JSON.stringify(await post({ contextImages: [glasses, web] })), /Posted/);
+      const told = [
+        { image: glasses, size: null, kind: "recording", name: "Two glasses", seconds },
+        { image: web, size: null, kind: "recording", name: "Soft bell", seconds: null },
+      ];
+      assert.deepEqual((await entry()).contextImages, told);
+      assert.deepEqual((await card()).items[0]!.contextImages, told);
+      assert.equal((await card()).items[0]!.recordings, undefined);
+
+      const whole = await get("contextIndex=0");
+      assert.equal(whole.status, 200);
+      assert.equal(whole.headers.get("content-type"), "audio/wav");
+      assert.equal(whole.headers.get("accept-ranges"), "bytes");
+      assert.deepEqual(Buffer.from(await whole.arrayBuffer()), silence());
+      const part = await get("contextIndex=0", "bytes=8-11");
+      assert.equal(part.status, 206);
+      assert.equal(await part.text(), "WAVE");
+      assert.equal((await get("contextIndex=0&still=1")).status, 404);
+      assert.equal((await get("contextIndex=1")).status, 404);
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("takes them as options, next to others", async () => {
+    const { harness, post, get, entry, card } = await load();
+    try {
+      const picture = "https://example.com/score.png";
+      assert.match(JSON.stringify(await post({ images: [glasses, picture] })), /Posted/);
+      const recording = { kind: "recording", name: "Two glasses", seconds };
+      assert.deepEqual((await entry()).options, [
+        { value: "Yes", label: "Yes", description: null, image: glasses, ...recording, size: null },
+        { value: "No", label: "No", description: null, image: picture },
+      ]);
+      const item = (await card()).items[0]!;
+      assert.deepEqual(item.images, [glasses, picture]);
+      assert.deepEqual(item.recordings, [recording, null]);
+      assert.equal((await get("index=0")).headers.get("content-type"), "audio/wav");
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("takes every kind by its ending, with its own type, and nothing else", async () => {
+    const { harness, post, get } = await load();
+    const types = {
+      mp3: "audio/mpeg",
+      m4a: "audio/mp4",
+      aac: "audio/aac",
+      caf: "audio/x-caf",
+      aif: "audio/aiff",
+      aiff: "audio/aiff",
+      FLAC: "audio/flac",
+    };
+    try {
+      for (const [ending, type] of Object.entries(types)) {
+        // What is in the file isn't what its name says, which only costs it its length.
+        const file = join(folder, `Take #2?.${ending}`);
+        await copyFile(glasses, file);
+        assert.match(JSON.stringify(await post({ contextImages: [file] })), /Posted/);
+        assert.equal((await get("contextIndex=0")).headers.get("content-type"), type);
+      }
+      const refused = await post({ contextImages: [join(folder, "a.ogg")] }).then(
+        (reply) => JSON.stringify(reply),
+        (error: unknown) => String(error),
+      );
+      assert.match(refused, /a recording \(wav, mp3, m4a, aac, caf, aif, aiff, flac\)/);
+
+      const large = join(folder, "large.wav");
+      await writeFile(large, "");
+      await truncate(large, MAX_MEDIA_BYTES + 1);
+      assert.match(
+        JSON.stringify(await post({ contextImages: [large] })),
+        /Not posted.*a recording over 32 MB.*large\.wav/,
+      );
+    } finally {
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("doesn't know the length where ffprobe is missing", async () => {
+    const { harness, post, entry } = await load();
+    const path = process.env.PATH;
+    process.env.PATH = folder;
+    try {
+      assert.match(JSON.stringify(await post({ contextImages: [glasses] })), /Posted/);
+      assert.equal((await entry()).contextImages[0]!.seconds, null);
+    } finally {
+      process.env.PATH = path;
+      await harness.lifecycle.dispose();
+    }
+  });
+
+  it("always has a name", () => {
+    const names = {
+      "/x/Two glasses.m4a": "Two glasses",
+      "/x/v1.2 bell.final.wav": "v1.2 bell.final",
+      "C:\\sounds\\Knock.mp3": "Knock",
+      "/x/50%20.wav": "50%20",
+      "/x/.wav": "Recording",
+      "https://example.com/%20.wav": "Recording",
+      "https://example.com/a%2FTwo%20glasses.m4a#t=1": "Two glasses",
+      "https://example.com/100%.wav": "100%",
+    };
+    for (const [ref, name] of Object.entries(names)) assert.equal(recordingNameOf(ref), name);
   });
 });
