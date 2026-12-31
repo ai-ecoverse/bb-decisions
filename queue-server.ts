@@ -12,13 +12,14 @@ import {
 import {
   excerpt,
   openItemCount,
+  quoted,
   type CoordinatorMetrics,
   type StoredCard,
 } from "./lib/decisions.ts";
 import { ALREADY_ANSWERED, createHeldAnswers, type Outcome } from "./lib/held-answers.ts";
 import { deviceNames } from "./lib/devices.ts";
 import type { ThreadLifecycleRow } from "./lib/lifecycle.ts";
-import { readText, textParts } from "./lib/links.ts";
+import { isAddress, textParts } from "./lib/links.ts";
 import {
   cardItems,
   changedFiles,
@@ -472,7 +473,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
     const later = items
       .flatMap(({ entry, laterUntil }) =>
         laterUntil !== undefined && laterUntil > state.now && !heldIds.has(entry.id)
-          ? [{ ...entry, until: laterUntil }]
+          ? [{ ...entry, quote: quoted(entry), until: laterUntil }]
           : [],
       )
       .sort((a, b) => a.until - b.until);
@@ -482,7 +483,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
         .filter(({ entry }) => !heldIds.has(entry.id) && !laterIds.has(entry.id))
         .map(async ({ entry }) => {
           const count = holdsUpWorkers(entry.kind) ? await waitingFor(entry.threadId) : 0;
-          return Object.assign(entry, { waiting: count });
+          return Object.assign(entry, { quote: quoted(entry), waiting: count });
         }),
     );
     const sum = (key: "prOpen" | "prDraft" | "prFailing" | "issuesOpen") =>
@@ -562,7 +563,7 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
     `  ${entry.text}`,
     // The text has only the words of a link, unless they are its address.
     ...textParts(entry.text, entry.links).flatMap(({ words, url }) =>
-      url === undefined || readText(words).links[0]?.url === url ? [] : [`  → ${words}: ${url}`],
+      url === undefined || isAddress(words, url) ? [] : [`  → ${words}: ${url}`],
     ),
     ...(entry.kind === "approval" && entry.detail
       ? entry.detail.split("\n").flatMap((line) => (line ? [`  | ${line}`] : []))
@@ -624,7 +625,11 @@ export function registerQueue(bb: BbPluginApi, deps: QueueDeps) {
           repeatable: true,
           description: "The value of an option; repeat it to pick several.",
         },
-        text: { type: "string", description: "An answer in your own words, or what to ask." },
+        text: {
+          type: "string",
+          description:
+            "An answer in your own words, what to ask, or what to say with done or handBack about a loose end.",
+        },
         picture: {
           type: "string",
           repeatable: true,

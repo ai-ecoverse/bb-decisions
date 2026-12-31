@@ -5,7 +5,7 @@
 **A decision inbox for bb.** Your threads keep working; Decisions shows you only the ones waiting on you, and lets you clear them where you see them.
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
-- **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. Checking off a loose end does so when the agent asked for it with `notifyWhenDone`. One that can only be done on an iPhone, say, is listed there and folded away everywhere else; see [Devices](#devices). The words of an item can have links, to the page or the pull request it is about; see [Links on a card](#links-on-a-card). A question can show up to four pictures of what it is about above its answers, such as the screens to approve, and carry one image per option, shown as a gallery. All of them open full size. In place of a picture there can be a short film (mp4, m4v, mov, webm), which plays in the card, or a 3D model (glb, stl), which turns with the pointer; a usdz model opens as a file. Or a recording (wav, mp3, m4a, aac, caf, aif, aiff, flac), with a play button, its name and its length; when the options are sounds, playing one doesn't choose it. A film, a model or a recording can have 32 MB.
+- **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. Checking off a loose end does so when the agent asked for it with `notifyWhenDone`, or when you say something with it. One that can only be done on an iPhone, say, is listed there and folded away everywhere else; see [Devices](#devices). The words of an item can have links, to the page or the pull request it is about; see [Links on a card](#links-on-a-card). A question can show up to four pictures of what it is about above its answers, such as the screens to approve, and carry one image per option, shown as a gallery. All of them open full size. In place of a picture there can be a short film (mp4, m4v, mov, webm), which plays in the card, or a 3D model (glb, stl), which turns with the pointer; a usdz model opens as a file. Or a recording (wav, mp3, m4a, aac, caf, aif, aiff, flac), with a play button, its name and its length; when the options are sounds, playing one doesn't choose it. A film, a model or a recording can have 32 MB.
 - **Covers.** Each thread's colour, pictures and languages, for apps to draw its header with. See [Covers](#covers).
 - **Rising topics and search suggestions.** What you work on more than before, and phrases that complete a search of your threads, for an app's search screen. See [Rising topics](#rising-topics-and-search-suggestions).
 - **One queue for every device.** The same open items in one fixed order, for apps and widgets and on the command line, with answers you can take back for a few seconds. See [The queue](#the-queue).
@@ -55,6 +55,7 @@ bb decisions rename [<thread>] --title "<title>"
 bb decisions queue [--json]                       # everything that waits for you
 bb decisions answer <entry> --value <option> [--text "<words>"] [--picture <file>] [--hold 5]
 bb decisions answer <entry> --action run|done|handBack|retry|continue|ask|allow|allowAlways|deny|decline
+bb decisions answer <entry> --action done --text "<words>"   # about a loose end, sent with it as a quote
 bb decisions answer <entry> --action later --until <time>  # puts one item of a card off
 bb decisions undo <answer>                        # while the answer is still held
 bb decisions cover [<thread>] [--json]            # a thread's colour, pictures and languages
@@ -117,7 +118,7 @@ For an app's search screen: `listTopics` returns the topics that rise this week,
 | 1     | `stuck`, `failed`                        | A thread that stands still, or whose last turn failed | `continue` (stuck), `retry` (failed), `ask` with text, `done` to leave it                           |
 | 2     | `question`, `secret`, `approval`, `plan` | An agent waits for an answer                          | `answer`; `allow`, `allowAlways`, `deny`; for a plan also `run`, or text to send it back; `decline` |
 | 3     | `ready`                                  | A next step from a decision card                      | `run`, `ask` with text that reaches the agent with the step's name, `handBack` for "not now"        |
-| 4     | `loose`                                  | Something only you can do                             | `done`, `handBack`                                                                                  |
+| 4     | `loose`                                  | Something only you can do                             | `done`, `handBack`, both with text that reaches the agent below the item as a quote                 |
 
 Within a group, the entry that holds up the most threads comes first, then the oldest. A `secret` entry only says that one is asked for; its value never goes through the queue. An `approval` without options has to be answered in its thread. bb can't pass words along with a refused plan, so the text follows as a message right after; the agent may still ask what to change before it reads it.
 
@@ -148,6 +149,16 @@ Within a group, the entry that holds up the most threads comes first, then the o
 }
 ```
 
+**Quotes.** `quote` is the `text` as a Markdown quote, with its links in it and `> ` before each line. Put it above the user's words, with an empty line in between, in a message to the thread that is about the entry. With `done` or `handBack` on a loose end the plugin does that itself: `text` goes to the thread as one message, and `undoAnswer` takes back both. Without `text` nothing changes. A server without `quote` ignores the `text` there.
+
+```text
+> Delete the expired invitation in [Users and Access](https://appstoreconnect.apple.com/access/users)
+
+Done: There were two, I deleted both.
+```
+
+After a hand-back it is `Please take care of this: ` and the words.
+
 **Later.** `later` with an `until` puts one item of a decision card off: a question, a step or a loose end. The thread and the rest of its card stay where they are. Until then the item is under `later` instead of `entries`, also when the agent lists it again in the same words. `now` brings it back early. Anything else is put off by snoozing its thread.
 
 **Holding.** `answerQueue` keeps an answer for `holdSeconds` (5 by default, at most 10) and returns its `answerId`; `undoAnswer` takes it back until it goes out. Every device sees it under `held` meanwhile. The first answer to an entry wins. Before sending, the entry is read again: if it was answered elsewhere, the held answer is dropped. Held answers survive a restart of the plugin. One that was just going out when the plugin stopped is not sent again; its entry shows up again if it is still open.
@@ -162,7 +173,7 @@ Within a group, the entry that holds up the most threads comes first, then the o
 
 An agent writes a link as in any message, in Markdown, in the text of a question, a next step, a loose end or the summary: `Delete the expired invitation in [Users and Access](https://appstoreconnect.apple.com/access/users)`. A bare web address is a link too. In the browser it opens in a new tab, and a click on it does nothing else on the card.
 
-The plugin takes the Markdown out when the card is posted. From then on the text is plain words, and the links stand beside it. The messages to the agent, the queue, `short` and what is compared to find repeats all have the plain words. `bb decisions queue` prints the address below the text.
+The plugin takes the Markdown out when the card is posted. From then on the text is plain words, and the links stand beside it. The messages to the agent, the queue, `short` and what is compared to find repeats all have the plain words; only a [quote](#the-queue) has the links again. `bb decisions queue` prints the address below the text.
 
 **What a card is refused for.** Its agent is told why:
 

@@ -4,6 +4,7 @@ import {
   applyCardAction,
   cardFromInput,
   decisionCardInputSchema,
+  quoted,
   storedCardSchema,
   type DecisionCardInput,
 } from "../lib/decisions";
@@ -19,7 +20,7 @@ import {
   withRelisted,
   FINISHED_ITEMS_KEY,
 } from "../lib/finished-items";
-import { plainWords, readText, textParts } from "../lib/links";
+import { markdownOf, plainWords, readText, textParts } from "../lib/links";
 import { cardItems } from "../lib/queue";
 
 const ACCESS = "https://appstoreconnect.apple.com/access/users";
@@ -444,5 +445,40 @@ describe("an item is its plain words", () => {
     );
     expect(finished[0]!.text).toBe(words);
     expect(findRepeats(post(words), null, finished, [])).toHaveLength(1);
+  });
+});
+
+describe("a text with its links again", () => {
+  const again = (source: string) => {
+    const { text, links } = readText(source);
+    return markdownOf(text, links);
+  };
+
+  test("is what the agent wrote", () => {
+    for (const source of [
+      "No link at all",
+      marked,
+      "[PR 12](https://a.b/12) after [PR 13](https://a.b/13), then [PR 14](https://a.b/14).",
+      "🎉 Prüfe die 👩‍👩‍👧 [Größe der Kugel 🔮](https://a.b/%C3%BC) für [später](https://a.b/s)",
+      "Read https://a.b/c first",
+      String.raw`See [the \[draft\]](https://a.b/c)`,
+      "See [the wiki](<https://a.b/Orb_(toy)>)",
+      "Two lines\n\nwith [a link](https://a.b/c)",
+    ]) {
+      expect(again(source)).toBe(source);
+    }
+  });
+
+  test("keeps an address as it is, but not one that leads elsewhere", () => {
+    expect(again("Open <https://a.b>")).toBe("Open https://a.b");
+    expect(again("Open [https://a.b](https://c.d/)")).toBe("Open [https://a.b](https://c.d/)");
+  });
+
+  test("goes into the quote", () => {
+    const source = "Über 🔮:\n[PR 12](https://a.b/12) and [PR 13](https://a.b/13)";
+    const { text, links } = readText(source);
+    expect(quoted({ text, links })).toBe(
+      "> Über 🔮:\n> [PR 12](https://a.b/12) and [PR 13](https://a.b/13)",
+    );
   });
 });

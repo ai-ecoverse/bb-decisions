@@ -596,6 +596,24 @@ describe("decision tools", () => {
       }
     });
 
+    it("reaches the agent with what the user said about it", async () => {
+      const { harness, sent, post } = await withCard({ looseEnds: [git] });
+      try {
+        await harness.behavior.callRpc("actOnCard", {
+          threadId: "coord",
+          itemId: "l0",
+          action: "done",
+          answer: "It took a while.",
+        });
+        assert.equal(sent.length, 1);
+        assert.match(JSON.stringify(sent[0]), /"> Open Seven[^"]*\\n\\nDone: It took a while\."/);
+        // That was the news already.
+        assert.doesNotMatch((await post({ looseEnds: ["Buy a domain"] })).text, /checked off/);
+      } finally {
+        await harness.lifecycle.dispose();
+      }
+    });
+
     it("reaches the agent at once when it asked to be notified", async () => {
       const { harness, sent, post, act } = await withCard({
         looseEnds: [git, "Sign the CLA"],

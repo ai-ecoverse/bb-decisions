@@ -1451,7 +1451,9 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
         ? { kind: "answer", answer: input.answer ?? "" }
         : input.action === "later"
           ? { kind: "later", until: input.until ?? 0 }
-          : { kind: input.action };
+          : input.action === "done" || input.action === "handBack"
+            ? { kind: input.action, words: input.answer }
+            : { kind: input.action };
     if (action.kind === "answer" && action.answer === "")
       return { ok: false, reason: "Empty answer." };
     if (action.kind === "later" && action.until <= Date.now())

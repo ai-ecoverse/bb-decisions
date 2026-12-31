@@ -17,6 +17,7 @@ import {
   isWaiting,
   nextReturn,
   openItemCount,
+  quoted,
   saysNothingForUser,
   workerConcurrency,
 } from "../lib/decisions";
@@ -113,6 +114,30 @@ describe("decision cards", () => {
       "Not done after all: Sign in",
     );
     expect(applyCardAction(watched, "l1", { kind: "done" })!.message).toBeNull();
+  });
+
+  test("words with a check-off or a hand-back go out below the item as a quote", () => {
+    const words = "It's perfect.\n\nShip it.";
+    const input = { summary: "s", looseEnds: ["Audit it", "Sign in"], notifyWhenDone: ["Sign in"] };
+    const said = (itemId: string, kind: "done" | "handBack") =>
+      applyCardAction(cardFromInput(input, 1), itemId, { kind, words })!;
+    const done = said("l0", "done");
+    expect(done.message).toBe(`> Audit it\n\nDone: ${words}`);
+    expect(done.card.items[0]!.state).toBe("done");
+    // The agent was told that it's done, so it hears when it isn't.
+    expect(applyCardAction(done.card, "l0", { kind: "reopen" })!.message).toBe(
+      "Not done after all: Audit it",
+    );
+    const back = said("l0", "handBack");
+    expect(back.message).toBe(`> Audit it\n\nPlease take care of this: ${words}`);
+    expect(back.card.items[0]!.state).toBe("handedBack");
+    expect(said("l1", "done").message).toBe(`> Sign in\n\nDone: ${words}`);
+  });
+
+  test("a quote has its sign before each line, also an empty one", () => {
+    expect(quoted({ text: " On your iPhone:\n\ntap the orb\n" })).toBe(
+      "> On your iPhone:\n>\n> tap the orb",
+    );
   });
 
   test("an item is put off without a word, until something is done about it", () => {
