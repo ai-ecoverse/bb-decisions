@@ -738,14 +738,27 @@ describe("reading back the threads that have nothing stored about their cards", 
     assert.equal((await app.history()).items.length, 0);
   });
 
-  withApp("leaves it to the user if an earlier version deleted something", KNOWN, async (app) => {
+  withApp("knows when a settled thread stopped asking", KNOWN, async (app) => {
     await app.history();
-    await app.run("history purge --yes");
-    await asBefore(app);
-    await app.restart();
-    assert.deepEqual((await app.history()).items, []);
-    assert.match((await app.run("history reread")).stdout, /added 2 items/);
+    app.events.lost = call(1, at, ["Never answered?"]);
+    const day = new Date(at + 3 * DAY).toISOString().slice(0, 10);
+    assert.match((await app.run(`history purge --since ${day} --yes`)).stdout, /Deleted 0 items/);
+    assert.match((await app.run("history reread")).stdout, /added 1 item\./, "not of that time");
   });
+
+  for (const [when, read] of [
+    ["something", true],
+    ["all of it before it had anything", false],
+  ] as const) {
+    withApp(`leaves it to the user if an earlier version deleted ${when}`, KNOWN, async (app) => {
+      if (read) await app.history();
+      await app.run("history purge --yes");
+      await asBefore(app);
+      await app.restart();
+      assert.deepEqual((await app.history()).items, []);
+      assert.match((await app.run("history reread")).stdout, /added 2 items/);
+    });
+  }
 });
 
 describe("the learned rules", () => {

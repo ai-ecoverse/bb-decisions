@@ -214,7 +214,7 @@ The plugin takes the Markdown out when the card is posted. From then on the text
 
 A thread can have had a card although nothing is stored about it any more: it was cleared before finished items were remembered, or it was posted when the plugin still had another id. Such a thread is read if it was active in the last 400 days and has an answer to a card among its messages, or a card among its latest 100 calls. A loose end that was checked off there has no answer, since nothing tells.
 
-An installation that read the past back before these threads were included does it once more after the update. `bb decisions history reread` does it by hand and says how many items it added. Both add what is missing and change nothing that is there. What you purged stays out.
+An installation that read the past back before these threads were included does it once more after the update, unless its history is empty or something was deleted from it: nothing says then what you purged. `bb decisions history reread` does it by hand and says how many items it added. Both add what is missing and change nothing that is there. What you purge after the update stays out.
 
 ## Learned from decisions
 

@@ -212,25 +212,35 @@ const SAME_TIME_MS = 60_000;
 /** Until when an item was there to answer. */
 const endOf = ({ answeredAt, goneAt }: HistoryItem) => answeredAt ?? goneAt ?? Infinity;
 
+/** How far apart two items in the same words ended, or null if they can't be the same. */
+function apart(row: HistoryItem, item: HistoryItem): number | null {
+  const isIt =
+    isSame(row, item) &&
+    row.shownAt <= endOf(item) + SAME_TIME_MS &&
+    item.shownAt <= endOf(row) + SAME_TIME_MS;
+  if (!isIt) return null;
+  return endOf(row) === endOf(item) ? 0 : Math.abs(endOf(row) - endOf(item));
+}
+
 /**
  * Adds what is missing when a thread's past is read once more, and leaves everything else
  * as it is. A thread asks for a thing once at a time, so the same words at the same time
  * are an item that is there already, also if the thread has forgotten its answer since.
+ * Each stored item is one of the past, the closest: a thing can be asked again at once.
  */
 export function withMissing(
   rows: readonly HistoryItem[],
   past: readonly HistoryItem[],
 ): HistoryItem[] {
-  const missing = past.filter(
-    (item) =>
-      !rows.some(
-        (row) =>
-          isSame(row, item) &&
-          row.shownAt <= endOf(item) + SAME_TIME_MS &&
-          item.shownAt <= endOf(row) + SAME_TIME_MS,
-      ),
-  );
-  return [...rows, ...missing];
+  const pairs = past
+    .flatMap((item) => rows.map((row) => ({ item, row, distance: apart(row, item) })))
+    .filter(({ distance }) => distance !== null)
+    .sort((one, other) => (one.distance === other.distance ? 0 : one.distance! - other.distance!));
+  const paired = new Set<HistoryItem>();
+  for (const { item, row } of pairs) {
+    if (!paired.has(item) && !paired.has(row)) paired.add(item).add(row);
+  }
+  return [...rows, ...past.filter((item) => !paired.has(item))];
 }
 
 // ── What the answers say ────────────────────────────────────────────────────
@@ -408,15 +418,18 @@ export function createDecisionHistory(db: Database) {
       trim(now);
       return (db.prepare(`SELECT * FROM decision_history`).all() as DbRow[]).map(fromDb);
     },
-    /** Whether anything was ever deleted: ids are given once, one after the other. */
-    hasDeleted(): boolean {
-      const { deleted } = db
+    /**
+     * Whether something may have been deleted. Ids are given once, one after the other, so
+     * they tell. An empty history doesn't: it may have been deleted before it had anything.
+     */
+    mayHaveDeleted(): boolean {
+      const { count, last } = db
         .prepare(
-          `SELECT (SELECT seq FROM sqlite_sequence WHERE name = 'decision_history') >
-                  (SELECT COUNT(*) FROM decision_history) AS deleted`,
+          `SELECT (SELECT COUNT(*) FROM decision_history) AS count,
+                  (SELECT seq FROM sqlite_sequence WHERE name = 'decision_history') AS last`,
         )
-        .get() as { deleted: number | null };
-      return deleted === 1;
+        .get() as { count: number; last: number | null };
+      return count === 0 || (last ?? 0) > count;
     },
     /** A thread that is archived or deleted asks nothing any more. */
     leave(threadId: string, at: number) {

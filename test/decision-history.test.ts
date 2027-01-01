@@ -389,4 +389,25 @@ describe("reading the past back", () => {
     );
     assert.deepEqual(withMissing([], later), later);
   });
+
+  it("finds the missing one of two that were answered within a minute", () => {
+    const first = act(
+      afterPost([], [PORT], 1_000),
+      PORT,
+      { kind: "answer", answer: "3000" },
+      9_000,
+    );
+    const both = act(
+      afterPost(first, [PORT], 30_000),
+      PORT,
+      { kind: "answer", answer: "8080" },
+      40_000,
+    );
+    const answers = (rows: readonly HistoryItem[]) => rows.map(({ answer }) => answer);
+    assert.deepEqual(answers(withMissing([both[0]!], both)), ["3000", "8080"]);
+    // A thread remembers the latest answer only, and has it a moment later than the message.
+    const latest = { ...both[1]!, shownAt: 40_010, answeredAt: 40_010 };
+    assert.deepEqual(answers(withMissing([latest], both)), ["8080", "3000"]);
+    assert.deepEqual(withMissing(both, both), both);
+  });
 });

@@ -150,8 +150,9 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
       purged: [],
     };
     if (known === undefined) await bb.storage.kv.set(STATE_KEY, state);
-    // Nobody noted then what was deleted, so only the user can have it all read once more.
-    else if (known.readBackAt !== null && known.readBackMethod === 1 && store.hasDeleted()) {
+    // Nobody noted then what was deleted, so where something may have been, only the user can
+    // have it all read once more.
+    else if (known.readBackAt !== null && known.readBackMethod === 1 && store.mayHaveDeleted()) {
       await changeState({ readBackMethod: READ_BACK_METHOD });
     }
     return state;
@@ -302,7 +303,9 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
     }
     // The metadata was read a while ago; the item may have been answered since.
     const place = await placeOf(thread.id);
-    const kept = items.filter((item) => !isPurged(item));
+    const kept = items.filter(
+      (item) => !isPurged({ ...item, goneAt: item.goneAt ?? thread.archivedAt }),
+    );
     store.update(
       place,
       (rows) => {
@@ -604,7 +607,7 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
     "history reread": cliCommand({
       summary: "Read older cards from the threads once more, and add what is missing.",
       description:
-        "What is kept already stays as it is, and what you purged stays out. After 20 seconds it goes on in the background, and until it's through `bb decisions history` says that some may be missing.",
+        "What is kept already stays as it is. What you purged with this version or a later one stays out. After 20 seconds it goes on in the background, and until it's through `bb decisions history` says that some may be missing.",
       options: {},
       async run() {
         const isWhole = await readAgain();
