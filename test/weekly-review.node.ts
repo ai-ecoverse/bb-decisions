@@ -17,12 +17,21 @@ const MINE = "  Be brief.\r\nÄ 🎈\n\n\n";
 
 afterEach(() => mock.timers.reset());
 
+interface PastEvent {
+  seq: number;
+  createdAt: number;
+  type: string;
+  data: unknown;
+}
+
 interface Options {
   settings?: Record<string, string | number | boolean>;
   instructions?: string;
   now?: number;
   /** What bb has from before the recording. */
-  events?: Record<string, Array<{ seq: number; createdAt: number; type: string; data: unknown }>>;
+  events?: Record<string, PastEvent[]>;
+  /** More threads, by id. */
+  more?: Record<string, Parameters<typeof makeThreadResponse>[0]>;
   metadata?: Record<string, Record<string, unknown>>;
 }
 
@@ -30,18 +39,23 @@ async function load({
   settings = {},
   instructions = "",
   now,
-  events = {},
+  events: past = {},
+  more = {},
   metadata = {},
 }: Options) {
   mock.timers.enable({ apis: ["Date"], now: now ?? DUE - 3 * DAY });
   const thread = (id: string, projectId: string, extra = {}) =>
     makeThreadResponse({ id, projectId, title: `Thread ${id}`, parentThreadId: null, ...extra });
   const threads = new Map(
-    [thread("ask", "alpha"), thread("other", "beta"), thread("old", "beta", { archivedAt: 5 })].map(
-      (item) => [item.id, item],
-    ),
+    [
+      thread("ask", "alpha"),
+      thread("other", "beta"),
+      thread("old", "beta", { archivedAt: 5 }),
+      ...Object.entries(more).map(([id, extra]) => thread(id, "beta", extra)),
+    ].map((item) => [item.id, item]),
   );
   const stored = new Map(Object.entries(metadata));
+  const events = { ...past };
   const bbHas = {
     instructions,
     files: new Map<string, string>(),
@@ -50,6 +64,8 @@ async function load({
     spawned: [] as Array<Record<string, unknown>>,
     writes: 0,
     failing: new Set<string>(),
+    /** The threads and types whose events were asked for, once for each time. */
+    asked: [] as string[],
   };
   const failIf = (what: string) => {
     if (bbHas.failing.has(what)) throw new Error(`${what} failed`);
@@ -70,7 +86,7 @@ async function load({
     },
     automations_overview: () => ({ automations: [] }),
   };
-  const { bb, harness } = createFakePluginHost({
+  const host = createFakePluginHost({
     pluginId: "decisions",
     settings: { agentDecisionCards: true, ...settings },
     agentSkillIds: ["configure-gtd-naming"],
@@ -114,13 +130,16 @@ async function load({
       threads: {
         interactions: { list: async () => [] },
         events: {
-          list: async ({ threadId, types, order, beforeSeq, afterSeq, limit }) =>
-            (events[threadId] ?? [])
+          list: async ({ threadId, types, order, beforeSeq, afterSeq, limit }) => {
+            bbHas.asked.push(`${threadId}: ${types!.join()}`);
+            failIf(`events of ${threadId}`);
+            return (events[threadId] ?? [])
               .filter(({ type }) => types!.includes(type as never))
               .filter(({ seq }) => seq < Number(beforeSeq ?? Infinity))
               .filter(({ seq }) => seq > Number(afterSeq ?? -1))
               .sort((a, b) => (order === "desc" ? b.seq - a.seq : a.seq - b.seq))
-              .slice(0, Number(limit)) as never,
+              .slice(0, Number(limit)) as never;
+          },
         },
         get: async ({ threadId }) => {
           const found = threads.get(threadId);
@@ -148,30 +167,45 @@ async function load({
           threads.set(made.id, made);
           return made as never;
         },
-        experimental_listPluginMetadata: async ({ threadIds }) => ({
-          threads: threadIds.map((threadId) => ({
-            threadId,
-            metadata: (stored.get(threadId) ?? {}) as never,
-          })),
-        }),
+        experimental_listPluginMetadata: async ({ threadIds }) => {
+          failIf("metadata");
+          return {
+            threads: threadIds.flatMap((threadId) => {
+              const found = stored.get(threadId);
+              return found === undefined ? [] : [{ threadId, metadata: found as never }];
+            }),
+          };
+        },
         updatePluginMetadata: async ({ threadId, set, remove }) => {
           const next = { ...stored.get(threadId), ...set };
           for (const key of remove ?? []) delete next[key];
-          stored.set(threadId, next);
+          // bb keeps no row without a key.
+          if (Object.keys(next).length === 0) stored.delete(threadId);
+          else stored.set(threadId, next);
           return { metadata: next } as never;
         },
       },
     },
   });
+  const { bb } = host;
+  let { harness } = host;
   await plugin(bb);
   const run = (args: string, ctx: { threadId?: string; cwd?: string } = {}) =>
     harness.behavior.runCli(args.split(" "), ctx);
   const app = {
-    harness,
+    get harness() {
+      return harness;
+    },
     threads,
+    stored,
+    events,
     bbHas,
     run,
     kv: bb.storage.kv,
+    /** The plugin starts again, as after an update, with what it stored. */
+    async restart() {
+      ({ harness } = await harness.lifecycle.reload(plugin));
+    },
     /** The items on the card, without the suggestion in the id of the question about rules. */
     ids: () => app.card()!.items.map(({ id }) => id.replace(/:.*/, "")),
     card: (threadId = "ask") => stored.get(threadId)?.[DECISION_CARD_KEY] as StoredCard | undefined,
@@ -485,6 +519,246 @@ describe("the history of decisions", () => {
     await app.run("history purge --yes");
     assert.equal((await app.history()).items.length, 0);
   });
+});
+
+describe("reading back the threads that have nothing stored about their cards", () => {
+  const at = DUE - 20 * DAY;
+  const call = (seq: number, time: number, questions: string[], result = "Posted. …") => {
+    const item = {
+      type: "toolCall",
+      id: `call-${seq}`,
+      tool: "post_decision_card",
+      arguments: {
+        summary: "s",
+        questions: questions.map((question) => ({
+          question,
+          options: ["Yes", "No"],
+          recommended: "Yes",
+        })),
+      },
+    };
+    return [
+      { seq, createdAt: time, type: "item/started", data: { item } },
+      {
+        seq: seq + 1,
+        createdAt: time + 1,
+        type: "item/completed",
+        data: { item: { ...item, status: "completed", result } },
+      },
+    ];
+  };
+  const say = (seq: number, time: number, text: string): PastEvent => ({
+    seq,
+    createdAt: time,
+    type: "client/turn/requested",
+    data: { initiator: "user", input: [{ type: "text", text }] },
+  });
+  /** Asked, answered and cleared, so that bb has nothing stored about it. */
+  const cleared = (question: string, time = at) => [
+    ...call(1, time, [question]),
+    say(3, time + HOUR, `Answer to “${question}”: No`),
+    ...call(4, time + 2 * HOUR, [], "Cleared this thread's decision card: …"),
+  ];
+  const settled = { createdAt: at, updatedAt: at + DAY, archivedAt: at + DAY };
+  const open = { createdAt: at, updatedAt: at + DAY };
+  const rows = ({ items }: { items: Array<Record<string, any>> }) =>
+    items.map(({ text, outcome, answer, isOpen, minutesUntilAnswer }) => [
+      text,
+      outcome,
+      answer,
+      isOpen,
+      minutesUntilAnswer,
+    ]);
+
+  withApp(
+    "finds the cards in what the threads did",
+    {
+      more: { cleared: settled, unanswered: open, refused: open },
+      events: {
+        cleared: cleared("Keep the sample?"),
+        unanswered: [
+          say(1, at, "Please look at the sample."),
+          ...call(2, at + 1, ["Is the sample good?"]),
+        ],
+        refused: call(1, at, ["Is this a repeat?"], "Not posted; …"),
+      },
+    },
+    async (app) => {
+      const history = await app.history();
+      assert.equal(history.isComplete, true);
+      assert.deepEqual(rows(history), [
+        // Nothing waits for the user any more: its card is gone.
+        ["Is the sample good?", "none", null, false, null],
+        ["Keep the sample?", "answered", "No", false, 60],
+      ]);
+    },
+  );
+
+  withApp(
+    "asks little about the others",
+    {
+      more: {
+        busy: open,
+        silent: { createdAt: at - 500 * DAY, updatedAt: at - 420 * DAY },
+        recent: { createdAt: DUE, updatedAt: DUE },
+      },
+      events: {
+        busy: Array.from({ length: 1_000 }, (_, seq) => ({
+          seq,
+          createdAt: at + seq,
+          type: "item/started",
+          data: { item: { type: "toolCall", id: `c${seq}`, tool: "Bash", arguments: {} } },
+        })),
+        silent: cleared("From long ago?", at - 450 * DAY),
+        recent: cleared("Recorded already?"),
+      },
+    },
+    async (app) => {
+      assert.equal((await app.history()).items.length, 0);
+      const { asked } = app.bbHas;
+      assert.deepEqual(
+        asked.filter((what) => what.includes("item/")),
+        ["busy: item/started"],
+        "one page of the calls of one thread",
+      );
+      assert.ok(!asked.some((what) => what.startsWith("silent")));
+    },
+  );
+
+  withApp(
+    "takes no message for an answer that isn't one, nor one that a fork copied",
+    {
+      more: { chat: open, fork: { createdAt: at + 5 * DAY, updatedAt: at + 6 * DAY } },
+      events: {
+        chat: [say(1, at, "Done: the sample is in the folder")],
+        fork: [
+          say(1, at, "Answer to “Keep the sample?”: No"),
+          ...call(2, at + 5 * DAY, ["Keep the copy?"]),
+          say(4, at + 5 * DAY + HOUR, "Answer to “Keep the copy?”: Yes"),
+        ],
+      },
+    },
+    async (app) => {
+      assert.deepEqual(rows(await app.history()), [
+        ["Keep the copy?", "answered", "Yes", false, 60],
+      ]);
+    },
+  );
+
+  const STATE = "decision-history:v1";
+  /** What the version before this one stored. */
+  const asBefore = async ({ kv }: App) => {
+    const { recordedFrom, readBackAt } = (await kv.get(STATE)) as Record<string, number>;
+    await kv.set(STATE, { recordedFrom, readBackAt });
+  };
+  const KNOWN: Options = {
+    more: { known: settled, lost: settled },
+    metadata: {
+      known: {
+        finishedItems: [
+          {
+            kind: "question",
+            text: "Keep it?",
+            state: "answered",
+            at: at + 9,
+            answer: "No",
+            told: true,
+          },
+          { kind: "loose", text: "Sign it", state: "done", at: at + 2 * HOUR, told: false },
+        ],
+      },
+    },
+    events: { known: cleared("Keep it?") },
+  };
+  const sortedRows = ({ items }: { items: unknown[] }) =>
+    items.map((item) => JSON.stringify(item)).sort();
+
+  withApp(
+    "adds once what an earlier version missed, and changes nothing else",
+    KNOWN,
+    async (app) => {
+      await app.answerQuestions(2);
+      const before = await app.history();
+      assert.equal(before.items.length, 4);
+      await asBefore(app);
+      app.events.lost = cleared("Was it lost?");
+      // Meanwhile the thread has a new name and forgot what was finished.
+      app.stored.set("known", { finishedItems: [] });
+      app.threads.set("known", { ...app.threads.get("known")!, title: "Another name" });
+      await app.restart();
+      const after = await app.history();
+      assert.equal(after.isComplete, true);
+      const added = after.items.filter(({ thread }) => (thread as { id: string }).id === "lost");
+      assert.deepEqual(rows({ items: added }), [["Was it lost?", "answered", "No", false, 60]]);
+      assert.deepEqual(
+        sortedRows({ items: after.items.filter((item) => !added.includes(item)) }),
+        sortedRows(before),
+      );
+      app.bbHas.asked.length = 0;
+      await app.restart();
+      assert.deepEqual(await app.history(), after);
+      assert.deepEqual(app.bbHas.asked, [], "only once");
+    },
+  );
+
+  withApp("is done once more by hand, also after a restart in the middle", KNOWN, async (app) => {
+    const before = await app.history();
+    assert.match((await app.run("history reread")).stdout, /^Done: .* and added 0 items\.\n$/);
+    assert.deepEqual(await app.history(), before);
+    app.events.lost = cleared("Was it lost?");
+    app.bbHas.failing.add("metadata");
+    assert.match((await app.run("history reread")).stdout, /^Still reading/);
+    await app.restart();
+    assert.equal((await app.history()).isComplete, false);
+    app.bbHas.failing.clear();
+    const after = await app.history();
+    assert.deepEqual([after.isComplete, after.items.length], [true, before.items.length + 1]);
+  });
+
+  withApp("says which threads it couldn't read, and reads the others", KNOWN, async (app) => {
+    app.events.lost = cleared("Was it lost?");
+    app.bbHas.failing.add("events of known");
+    assert.match(
+      (await app.run("history reread")).stdout,
+      /5 of 5 threads and added 3 items\. 1 could not be read/,
+    );
+    app.bbHas.failing.clear();
+    assert.match((await app.run("history reread")).stdout, /added 0 items\.\n$/);
+  });
+
+  withApp("leaves out what the user deleted", KNOWN, async (app) => {
+    app.events.lost = cleared("Was it lost?", at + 3 * DAY);
+    assert.equal((await app.history()).items.length, 3);
+    const day = new Date(at + DAY).toISOString().slice(0, 10);
+    assert.match((await app.run(`history purge --until ${day} --yes`)).stdout, /Deleted 2 items/);
+    assert.match((await app.run("history reread")).stdout, /added 0 items/);
+    await app.run("history purge --yes");
+    await app.restart();
+    assert.match((await app.run("history reread")).stdout, /added 0 items/);
+    assert.equal((await app.history()).items.length, 0);
+  });
+
+  withApp("knows when a settled thread stopped asking", KNOWN, async (app) => {
+    await app.history();
+    app.events.lost = call(1, at, ["Never answered?"]);
+    const day = new Date(at + 3 * DAY).toISOString().slice(0, 10);
+    assert.match((await app.run(`history purge --since ${day} --yes`)).stdout, /Deleted 0 items/);
+    assert.match((await app.run("history reread")).stdout, /added 1 item\./, "not of that time");
+  });
+
+  for (const [when, read] of [
+    ["something", true],
+    ["all of it before it had anything", false],
+  ] as const) {
+    withApp(`leaves it to the user if an earlier version deleted ${when}`, KNOWN, async (app) => {
+      if (read) await app.history();
+      await app.run("history purge --yes");
+      await asBefore(app);
+      await app.restart();
+      assert.deepEqual((await app.history()).items, []);
+      assert.match((await app.run("history reread")).stdout, /added 2 items/);
+    });
+  }
 });
 
 describe("the learned rules", () => {

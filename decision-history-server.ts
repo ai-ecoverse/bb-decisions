@@ -12,6 +12,7 @@ import {
   isInRange,
   minutesUntilAnswer,
   numbersOf,
+  withMissing,
   withPast,
   type DecisionNumbers,
   type HistoryItem,
@@ -39,15 +40,32 @@ type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["list"]>>[number]
 type EventRow = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["events"]["list"]>>[number];
 type EventType = EventRow["type"];
 
-/** When the recording began, and when what was before it had been read back. */
 const STATE_KEY = "decision-history:v1";
-const stateSchema = z.object({ recordedFrom: z.number(), readBackAt: z.number().nullable() });
+/**
+ * How the past is read back. 1 left out the threads that have nothing stored about cards,
+ * so what was read that way is read once more.
+ */
+const READ_BACK_METHOD = 2;
+/** To be read once more, as the user asked for. */
+const READ_AGAIN = 0;
+const stateSchema = z.object({
+  /** When the recording began. */
+  recordedFrom: z.number(),
+  /** When what was before it had been read back. */
+  readBackAt: z.number().nullable(),
+  readBackMethod: z.number().default(1),
+  /** What the user deleted, so that it doesn't come back from the threads. */
+  purged: z.array(z.object({ since: z.number(), until: z.number() })).default([]),
+});
+type State = z.output<typeof stateSchema>;
 
 /** After a start, when bb has got going. */
 const FIRST_MS = 45_000;
 const EVENT_PAGE = 100;
 /** Of a thread's calls and messages, the latest 10,000 each are read back. */
 const MOST_PAGES = 100;
+/** Of the calls of a thread that has nothing stored about cards, this much is looked at first. */
+const FIRST_LOOK_PAGES = 1;
 const THREAD_PAGE = 500;
 const METADATA_PAGE = 200;
 /** How long a command waits for the past to be read back. */
@@ -120,32 +138,87 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
   };
 
   // ── Reading the past back ─────────────────────────────────────────────────
-  const readState = async () => {
+  let state: State | null = null;
+  const readState = async (): Promise<State> => {
+    if (state !== null) return state;
     const known = stateSchema.safeParse(await bb.storage.kv.get(STATE_KEY)).data;
-    if (known !== undefined) return known;
-    const state = { recordedFrom: Date.now(), readBackAt: null };
-    await bb.storage.kv.set(STATE_KEY, state);
+    if (state !== null) return state;
+    state = known ?? {
+      recordedFrom: Date.now(),
+      readBackAt: null,
+      readBackMethod: READ_BACK_METHOD,
+      purged: [],
+    };
+    if (known === undefined) await bb.storage.kv.set(STATE_KEY, state);
+    // Nobody noted then what was deleted, so where something may have been, only the user can
+    // have it all read once more.
+    else if (known.readBackAt !== null && known.readBackMethod === 1 && store.mayHaveDeleted()) {
+      await changeState({ readBackMethod: READ_BACK_METHOD });
+    }
     return state;
   };
+  /** Only once it has been read. */
+  const changeState = async (change: Partial<State>) => {
+    state = { ...state!, ...change };
+    await bb.storage.kv.set(STATE_KEY, state);
+  };
+  const isRead = ({ readBackAt, readBackMethod }: State) =>
+    readBackAt !== null && readBackMethod === READ_BACK_METHOD;
 
-  const eventsOf = async (threadId: string, type: EventType, use: (event: EventRow) => void) => {
+  /**
+   * The newest events of a thread first, until `use` has seen enough and says so. What is
+   * older than the thread was copied from the one that it was forked from, which has it too.
+   */
+  const eventsOf = async (
+    thread: Thread,
+    type: EventType,
+    use: (event: EventRow) => boolean | void,
+    pages = MOST_PAGES,
+  ) => {
+    const since = Math.max(thread.createdAt, Date.now() - HISTORY_MAX_AGE_MS);
     let beforeSeq: number | undefined;
-    for (let page = 0; page < MOST_PAGES; page++) {
+    for (let page = 0; page < pages; page++) {
       deps.signal.throwIfAborted();
       const events = await bb.sdk.threads.events.list({
-        threadId,
+        threadId: thread.id,
         types: [type],
         order: "desc",
         limit: EVENT_PAGE,
         ...(beforeSeq === undefined ? {} : { beforeSeq }),
         signal: deps.signal,
       });
-      for (const event of events) use(event);
+      for (const event of events) if (event.createdAt >= since && use(event)) return;
       const last = events.at(-1);
-      if (last === undefined || events.length < EVENT_PAGE) return;
-      if (last.createdAt < Date.now() - HISTORY_MAX_AGE_MS) return;
+      if (last === undefined || events.length < EVENT_PAGE || last.createdAt < since) return;
       beforeSeq = last.seq;
     }
+  };
+
+  /**
+   * Whether a thread that has nothing stored about cards seems to have had one. It lost that
+   * when its card was cleared before finished items were remembered, or has it under the id
+   * that the plugin had before. bb can't search for a tool, so this looks for an answer in
+   * the messages, which are few, and for a card in the latest calls.
+   */
+  const seemsToHaveHadCard = async (thread: Thread) => {
+    let isFound = false;
+    const lookFor = (isIt: (event: EventRow) => boolean) => (event: EventRow) => {
+      isFound = isIt(event);
+      return isFound;
+    };
+    await eventsOf(
+      thread,
+      "client/turn/requested",
+      lookFor(({ data, createdAt }) => actionOfRequest(data, createdAt) !== null),
+    );
+    if (isFound) return true;
+    await eventsOf(
+      thread,
+      "item/started",
+      lookFor(({ data }) => cardOfCall(data) !== null),
+      FIRST_LOOK_PAGES,
+    );
+    return isFound;
   };
 
   const wasRefused = async (threadId: string, callId: string, afterSeq: number) => {
@@ -160,22 +233,22 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
     return ends.some(({ data }) => wasPosted(data, callId) === false);
   };
 
-  const readPast = async (threadId: string) => {
+  const readPast = async (thread: Thread) => {
     const calls: Array<{ callId: string; seq: number; card: PastCard }> = [];
     const actions: PastAction[] = [];
-    await eventsOf(threadId, "item/started", ({ seq, createdAt, data }) => {
+    await eventsOf(thread, "item/started", ({ seq, createdAt, data }) => {
       const call = cardOfCall(data);
       if (call !== null) {
         calls.push({ callId: call.callId, seq, card: { at: createdAt, items: call.items } });
       }
     });
-    await eventsOf(threadId, "client/turn/requested", ({ createdAt, data }) => {
+    await eventsOf(thread, "client/turn/requested", ({ createdAt, data }) => {
       const action = actionOfRequest(data, createdAt);
       if (action !== null) actions.push(action);
     });
     const cards: PastCard[] = [];
     for (const { callId, seq, card } of calls) {
-      if (!(await wasRefused(threadId, callId, seq))) cards.push(card);
+      if (!(await wasRefused(thread.id, callId, seq))) cards.push(card);
     }
     return { cards, actions };
   };
@@ -196,55 +269,115 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
     return threads;
   };
 
-  /** The past of one thread that ever had something on a card, from what bb still has. */
+  const isPurged = (item: HistoryItem) =>
+    state!.purged.some(({ since, until }) => isInRange(item, since, until));
+
+  /** What the current reading did so far. */
+  let progress = { threads: 0, seen: 0, added: 0, failed: 0 };
+  const noteFailure = (thread: Thread, error: unknown) => {
+    deps.signal.throwIfAborted();
+    progress.failed++;
+    bb.log.warn(`decision history: reading back ${thread.id} failed: ${messageOf(error)}`);
+  };
+
+  /** The past of one thread from what bb still has. `metadata` is null without any of a card. */
   const readBackThread = async (
     thread: Thread,
-    metadata: Readonly<Record<string, unknown>>,
-    recordedFrom: number,
+    metadata: Readonly<Record<string, unknown>> | null,
+    { recordedFrom, readBackAt }: State,
   ) => {
-    const card = storedCardSchema.safeParse(metadata[DECISION_CARD_KEY]).data ?? null;
-    const finished = readFinished(metadata, card, Date.now());
-    const past = await readPast(thread.id).catch((error: unknown) => {
-      deps.signal.throwIfAborted();
+    const card = storedCardSchema.safeParse(metadata?.[DECISION_CARD_KEY]).data ?? null;
+    const finished = metadata === null ? [] : readFinished(metadata, card, Date.now());
+    const past = await readPast(thread).catch((error: unknown) => {
+      noteFailure(thread, error);
       // The card and the finished items are still worth something without it.
-      bb.log.warn(`decision history: events of ${thread.id} failed: ${messageOf(error)}`);
       return { cards: [], actions: [] };
     });
+    // Then a message only reads like an answer.
+    if (metadata === null && past.cards.length === 0) return;
     const items = pastItems({ ...past, finished, card }, recordedFrom);
-    if (items.length === 0 || isPurged) return;
+    if (items.length === 0) return;
+    if (metadata === null && thread.archivedAt === null) {
+      // Its card is gone, and nobody knows since when.
+      for (const item of items) if (item.outcome === null) item.goneAt ??= item.lastShownAt;
+    }
     // The metadata was read a while ago; the item may have been answered since.
     const place = await placeOf(thread.id);
-    if (isPurged) return;
-    store.update(place, (rows) => withPast(rows, items), Date.now());
+    const kept = items.filter(
+      (item) => !isPurged({ ...item, goneAt: item.goneAt ?? thread.archivedAt }),
+    );
+    store.update(
+      place,
+      (rows) => {
+        const next = readBackAt === null ? withPast(rows, kept) : withMissing(rows, kept);
+        progress.added += next.length - rows.length;
+        return next;
+      },
+      Date.now(),
+    );
     if (thread.archivedAt !== null) store.leave(thread.id, thread.archivedAt);
   };
 
-  /** The user had it all deleted, so what is still being read stays out too. */
-  let isPurged = false;
-  const readBack = async () => {
-    const { recordedFrom, readBackAt } = await readState();
-    if (readBackAt !== null) return;
+  /** Reads a thread back if it had a card. */
+  const lookThrough = async (
+    thread: Thread,
+    metadata: Readonly<Record<string, unknown>> | undefined,
+    before: State,
+  ) => {
+    const stored = [DECISION_CARD_KEY, FINISHED_ITEMS_KEY, CHECKED_OFF_KEY].some(
+      (key) => metadata?.[key] !== undefined,
+    )
+      ? metadata!
+      : null;
+    if (stored === null && thread.updatedAt < Date.now() - HISTORY_MAX_AGE_MS) return;
+    const startedAt = performance.now();
+    try {
+      if (stored !== null || (await seemsToHaveHadCard(thread))) {
+        await readBackThread(thread, stored, before);
+      }
+    } catch (error) {
+      noteFailure(thread, error);
+    }
+    // As long as it took, so that bb has at least half of the time for others.
+    await new Promise((resolve) => setTimeout(resolve, performance.now() - startedAt));
+  };
+
+  /** All of a thread that is newer than the recording was recorded. */
+  const listOldThreads = async ({ recordedFrom }: State) => {
     const threads = [...(await listThreads(false)), ...(await listThreads(true))];
     const byId = new Map(threads.map((thread) => [thread.id, thread]));
-    const ids = [...byId.keys()];
-    for (let index = 0; index < ids.length; index += METADATA_PAGE) {
+    return [...byId.values()].filter(({ createdAt }) => createdAt < recordedFrom);
+  };
+
+  const describeProgress = () => {
+    const { threads, seen, added, failed } = progress;
+    const failures = failed === 0 ? "" : ` ${failed} could not be read; bb's log says why.`;
+    return `looked through ${seen} of ${threads} threads and added ${added} item${added === 1 ? "" : "s"}.${failures}`;
+  };
+
+  const readBack = async () => {
+    const before = await readState();
+    if (isRead(before)) return;
+    progress = { threads: 0, seen: 0, added: 0, failed: 0 };
+    const threads = await listOldThreads(before);
+    progress.threads = threads.length;
+    for (let index = 0; index < threads.length; index += METADATA_PAGE) {
+      const page = threads.slice(index, index + METADATA_PAGE);
       const { threads: rows } = await bb.sdk.threads.experimental_listPluginMetadata({
-        threadIds: ids.slice(index, index + METADATA_PAGE),
+        threadIds: page.map(({ id }) => id),
       });
-      for (const { threadId, metadata } of rows) {
+      // A thread with nothing stored has no row.
+      const stored = new Map(rows.map(({ threadId, metadata }) => [threadId, metadata]));
+      for (const thread of page) {
         deps.signal.throwIfAborted();
-        const hadCard = [DECISION_CARD_KEY, FINISHED_ITEMS_KEY, CHECKED_OFF_KEY].some(
-          (key) => metadata[key] !== undefined,
-        );
-        if (isPurged) return;
-        if (!hadCard) continue;
-        const startedAt = performance.now();
-        await readBackThread(byId.get(threadId)!, metadata, recordedFrom);
-        // As long as it took, so that bb has at least half of the time for others.
-        await new Promise((resolve) => setTimeout(resolve, performance.now() - startedAt));
+        // All of it was deleted meanwhile.
+        if (isRead(await readState())) return;
+        await lookThrough(thread, stored.get(thread.id), before);
+        progress.seen++;
       }
     }
-    await bb.storage.kv.set(STATE_KEY, { recordedFrom, readBackAt: Date.now() });
+    await changeState({ readBackAt: Date.now(), readBackMethod: READ_BACK_METHOD });
+    bb.log.info(`decision history: ${describeProgress()}`);
   };
 
   let readingBack: Promise<boolean> | null = null;
@@ -261,6 +394,14 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
       },
     );
     return readingBack;
+  };
+  const readAgain = async () => {
+    if (isRead(await readState())) {
+      readingBack = null;
+      // Kept, so that it goes on after a restart.
+      await changeState({ readBackMethod: READ_AGAIN });
+    }
+    return isCompleteSoon();
   };
   const isCompleteSoon = async () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -463,6 +604,19 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
         return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr };
       },
     }),
+    "history reread": cliCommand({
+      summary: "Read older cards from the threads once more, and add what is missing.",
+      description:
+        "What is kept already stays as it is. What you purged with this version or a later one stays out. After 20 seconds it goes on in the background, and until it's through `bb decisions history` says that some may be missing.",
+      options: {},
+      async run() {
+        const isWhole = await readAgain();
+        const stdout = isWhole
+          ? `Done: ${describeProgress()}\n`
+          : `Still reading, and it goes on in the background: ${describeProgress()}\n`;
+        return { exitCode: 0, stdout };
+      },
+    }),
     "history purge": cliCommand({
       summary: "Delete what is kept of your decisions, all of it or that of a time.",
       options: {
@@ -490,15 +644,15 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
             stdout: `This would delete ${count} for good. Add --yes to do it.\n`,
           };
         }
-        if (isAll) {
-          // Otherwise it would be read back from the threads.
-          isPurged = true;
-          const state = await readState();
-          await bb.storage.kv.set(STATE_KEY, {
-            ...state,
-            readBackAt: state.readBackAt ?? Date.now(),
-          });
-        }
+        // Otherwise it would be read back from the threads.
+        const { purged, readBackAt } = await readState();
+        await changeState({
+          purged: [...purged, { since, until }],
+          ...(isAll && {
+            readBackAt: readBackAt ?? Date.now(),
+            readBackMethod: READ_BACK_METHOD,
+          }),
+        });
         store.remove(ids);
         return { exitCode: 0, stdout: `Deleted ${count}.\n` };
       },

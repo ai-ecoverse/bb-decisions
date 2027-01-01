@@ -7,6 +7,7 @@ import {
   isInRange,
   minutesUntilAnswer,
   numbersOf,
+  withMissing,
   withPast,
   type HistoryItem,
   type ShownItem,
@@ -356,5 +357,57 @@ describe("reading the past back", () => {
     assert.equal(withPast(joined, past).length, 2);
     const answered = act(past, PORT, { kind: "answer", answer: "3000" }, 20);
     assert.equal(withPast(withPast([], answered), answered).length, 2);
+  });
+
+  it("adds only what is missing when it's read once more", () => {
+    const asked = afterPost([], [PORT, START, SIGN], 10);
+    const stored = act(
+      act(asked, PORT, { kind: "answer", answer: "8080" }, 20),
+      SIGN,
+      { kind: "done" },
+      5 * MINUTE,
+    );
+    assert.deepEqual(withMissing(stored, stored), stored);
+    // The thread has forgotten since that the form was signed, and what the answer was.
+    const forgotten = afterPost(asked, [], 10 * MINUTE);
+    const again = withMissing(stored, forgotten);
+    assert.deepEqual(again, stored);
+    assert.ok(
+      again.every((row, place) => row === stored[place]),
+      "the very same, so nothing is stored anew",
+    );
+    // Asked again days later: an item of its own, and that one was missing.
+    const later = act(
+      afterPost(stored, [PORT], 3 * DAY),
+      PORT,
+      { kind: "answer", answer: "3000" },
+      3 * DAY + 5,
+    );
+    assert.deepEqual(
+      withMissing(stored, later).map(({ text, answer }) => [text, answer]),
+      [...stored.map(({ text, answer }) => [text, answer]), [PORT.text, "3000"]],
+    );
+    assert.deepEqual(withMissing([], later), later);
+  });
+
+  it("finds the missing one of two that were answered within a minute", () => {
+    const first = act(
+      afterPost([], [PORT], 1_000),
+      PORT,
+      { kind: "answer", answer: "3000" },
+      9_000,
+    );
+    const both = act(
+      afterPost(first, [PORT], 30_000),
+      PORT,
+      { kind: "answer", answer: "8080" },
+      40_000,
+    );
+    const answers = (rows: readonly HistoryItem[]) => rows.map(({ answer }) => answer);
+    assert.deepEqual(answers(withMissing([both[0]!], both)), ["3000", "8080"]);
+    // A thread remembers the latest answer only, and has it a moment later than the message.
+    const latest = { ...both[1]!, shownAt: 40_010, answeredAt: 40_010 };
+    assert.deepEqual(answers(withMissing([latest], both)), ["8080", "3000"]);
+    assert.deepEqual(withMissing(both, both), both);
   });
 });
