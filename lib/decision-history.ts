@@ -106,8 +106,9 @@ function shownItem(item: ShownItem, at: number): HistoryItem {
   return {
     kind: item.kind,
     text: keptText(item.text),
-    options: item.options ?? [],
-    recommended: item.recommended ?? null,
+    // The answer goes the same way, so it still equals the option it was.
+    options: (item.options ?? []).map(withoutSecrets),
+    recommended: item.recommended === undefined ? null : withoutSecrets(item.recommended),
     shownAt: at,
     lastShownAt: at,
     goneAt: null,
@@ -312,7 +313,8 @@ const fromDb = (row: DbRow): HistoryRow & { id: number } => ({
   isOwn: row.is_own === 1,
 });
 
-const name = (value: string | null) => (value === null ? null : clip(value, LONGEST_NAME));
+const name = (value: string | null) =>
+  value === null ? null : clip(withoutSecrets(value), LONGEST_NAME);
 
 export function createDecisionHistory(db: Database) {
   const save = db.prepare(
@@ -374,8 +376,11 @@ export function createDecisionHistory(db: Database) {
         trim(now);
       })();
     },
-    all: (): HistoryRow[] =>
-      (db.prepare(`SELECT * FROM decision_history`).all() as DbRow[]).map(fromDb),
+    /** What is too old goes before it's read, also when no card was posted since. */
+    all(now: number): HistoryRow[] {
+      trim(now);
+      return (db.prepare(`SELECT * FROM decision_history`).all() as DbRow[]).map(fromDb);
+    },
     /** A thread that is archived or deleted asks nothing any more. */
     leave(threadId: string, at: number) {
       db.prepare(

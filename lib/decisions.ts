@@ -406,13 +406,16 @@ export function cardFromInput(
   return { version: 1, postedAt, ...linkedSummary(input.summary), items };
 }
 
-/** The id of the question about learned rules. No item of a posted card has it. */
-const LEARNED_ITEM = "learned";
+export type LearnedQuestion = Omit<CardItem, "id" | "kind" | "state"> & { learned: LearnedChange };
 
-/** The card with this question first, in place of an earlier one of its kind. */
+/**
+ * The card with this question first, in place of an earlier one of its kind. Its id names
+ * the suggestion, so that a yes from a card that is still shown somewhere can't count for
+ * the text that took its place.
+ */
 export function withLearnedQuestion(
   card: StoredCard | null,
-  question: Omit<CardItem, "id" | "kind" | "state">,
+  question: LearnedQuestion,
   { summary, postedAt }: { summary: string; postedAt: number },
 ): StoredCard {
   const others = card?.items.filter(({ learned }) => learned === undefined) ?? [];
@@ -424,7 +427,7 @@ export function withLearnedQuestion(
       ? { summary: card!.summary, summaryLinks: card!.summaryLinks ?? [] }
       : { summary, summaryLinks: [] }),
     items: [
-      { ...question, id: LEARNED_ITEM, kind: "question", state: "open" },
+      { ...question, id: `learned:${question.learned.id}`, kind: "question", state: "open" },
       ...(isInUse ? others : []),
     ],
   };

@@ -280,6 +280,9 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
   first.unref?.();
   deps.signal.addEventListener("abort", () => clearTimeout(first), { once: true });
 
+  // What is too old goes even if nobody asks for the history.
+  bb.background.schedule("decision-history", "41 4 * * *", () => store.trim(Date.now()));
+
   const leave = ({ thread }: { thread: { id: string } }) => {
     try {
       store.leave(thread.id, Date.now());
@@ -292,20 +295,20 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
 
   /** Every item that is kept. A thread that was settled unseen has nothing open any more. */
   const readAll = async (): Promise<HistoryRow[]> => {
-    const rows = store.all();
+    const rows = store.all(Date.now());
     const waiting = rows.filter(({ outcome, goneAt }) => outcome === null && goneAt === null);
     if (waiting.length === 0) return rows;
     const open = new Set((await listOpenThreads(bb, deps.signal)).map(({ id }) => id));
     const left = new Set(waiting.map(({ threadId }) => threadId).filter((id) => !open.has(id)));
     if (left.size === 0) return rows;
     for (const threadId of left) store.leave(threadId, Date.now());
-    return store.all();
+    return store.all(Date.now());
   };
 
   /** How many questions the user answered after `since`, without those about learned rules. */
   const countAnswered = (since: number): number =>
     store
-      .all()
+      .all(Date.now())
       .filter(
         ({ kind, isOwn, outcome, answeredAt }) =>
           kind === "question" && !isOwn && outcome === "answered" && (answeredAt ?? 0) > since,
@@ -468,8 +471,16 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
       },
       async run({ options }) {
         const { since, until } = rangeOf(options);
+        const isAll = options.since === undefined && options.until === undefined;
+        // A part of it can only be told from the rest when all of it is there.
+        if (!isAll && !(await isCompleteSoon())) {
+          throw new PluginCliError(
+            "Nothing was deleted: older cards are still being read. Try again in a minute, or delete all of it.",
+            { code: "not_complete" },
+          );
+        }
         const ids = store
-          .all()
+          .all(Date.now())
           .filter((row) => isInRange(row, since, until))
           .map(({ id }) => id!);
         const count = `${ids.length} item${ids.length === 1 ? "" : "s"}`;
@@ -479,13 +490,15 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
             stdout: `This would delete ${count} for good. Add --yes to do it.\n`,
           };
         }
-        // Otherwise it would be read back from the threads.
-        isPurged = true;
-        const state = await readState();
-        await bb.storage.kv.set(STATE_KEY, {
-          ...state,
-          readBackAt: state.readBackAt ?? Date.now(),
-        });
+        if (isAll) {
+          // Otherwise it would be read back from the threads.
+          isPurged = true;
+          const state = await readState();
+          await bb.storage.kv.set(STATE_KEY, {
+            ...state,
+            readBackAt: state.readBackAt ?? Date.now(),
+          });
+        }
         store.remove(ids);
         return { exitCode: 0, stdout: `Deleted ${count}.\n` };
       },

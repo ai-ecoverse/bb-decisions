@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { posix, win32 } from "node:path";
 import { cliCommand, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import type { CardItem, LearnedChange } from "./lib/decisions.ts";
+import type { LearnedChange, LearnedQuestion } from "./lib/decisions.ts";
 import {
   changesBetween,
   fingerprint,
@@ -56,7 +56,7 @@ export interface LearnedRulesDeps {
   text: Pick<InstructionFiles, "read">;
   limit(): Promise<number>;
   /** Puts the question on the thread's card, next to what else is open there. */
-  ask(threadId: string, question: Omit<CardItem, "id" | "kind" | "state">): Promise<void>;
+  ask(threadId: string, question: LearnedQuestion): Promise<void>;
   /** Takes the question of this suggestion off the thread's card. */
   withdraw(threadId: string, suggestionId: string): Promise<void>;
   isAsked(threadId: string, suggestionId: string): Promise<boolean>;

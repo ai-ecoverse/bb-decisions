@@ -172,15 +172,21 @@ async function load({
     bbHas,
     run,
     kv: bb.storage.kv,
+    /** The items on the card, without the suggestion in the id of the question about rules. */
+    ids: () => app.card()!.items.map(({ id }) => id.replace(/:.*/, "")),
     card: (threadId = "ask") => stored.get(threadId)?.[DECISION_CARD_KEY] as StoredCard | undefined,
     post: (input: Record<string, unknown>, threadId = "ask") =>
       harness.behavior.callAgentTool("post_decision_card", { summary: "s", ...input }, {
         threadId,
       } as never),
+    /** `learned` stands for the question about learned rules. */
     act: (itemId: string, action: string, answer?: string, threadId = "ask") =>
       harness.behavior.callRpc("actOnCard", {
         threadId,
-        itemId,
+        itemId:
+          itemId === "learned"
+            ? (app.card(threadId)?.items.find(({ learned }) => learned)?.id ?? itemId)
+            : itemId,
         action,
         ...(answer === undefined ? {} : { answer }),
       }) as Promise<{ ok: boolean }>,
@@ -357,6 +363,25 @@ describe("the history of decisions", () => {
     );
   });
 
+  withApp("keeps no keys in options, and still knows which one it was", {}, async (app) => {
+    const key = "Use sk-madeup0123456789abcdef";
+    await app.post({
+      questions: [{ question: "Which key?", options: [key, "None"], recommended: key }],
+    });
+    await app.act("q0", "answer", key);
+    const [item] = (await app.history()).items;
+    assert.deepEqual(item!.options, ["Use [removed]", "None"]);
+    assert.deepEqual([item!.recommended, item!.choice], ["Use [removed]", "recommended"]);
+  });
+
+  withApp("forgets what is older than 400 days, without a new card", {}, async (app) => {
+    await app.answerQuestions(1);
+    mock.timers.tick(399 * DAY);
+    assert.equal((await app.history()).items.length, 1);
+    mock.timers.tick(2 * DAY);
+    assert.equal((await app.history()).items.length, 0);
+  });
+
   withApp("is deleted on demand, and doesn't come back from the threads", {}, async (app) => {
     await app.answerQuestions(2);
     assert.match((await app.run("history purge")).stdout, /would delete 2 items for good/);
@@ -389,40 +414,42 @@ describe("the history of decisions", () => {
         },
       },
     }));
-  withApp(
-    "reads back what was asked before it was kept, also in settled threads",
-    {
-      metadata: {
-        old: {
-          finishedItems: [
-            {
-              kind: "question",
-              text: "Keep it?",
-              state: "answered",
-              at: old + HOUR,
-              answer: "No",
-              told: true,
-            },
-          ],
-        },
-      },
-      events: {
-        old: [
-          ...card("a", 1, old, "Keep it?", "Posted. The card is on …"),
+  const FROM_BEFORE: Options = {
+    metadata: {
+      old: {
+        finishedItems: [
           {
-            seq: 3,
-            createdAt: old + HOUR,
-            type: "client/turn/requested",
-            data: {
-              initiator: "user",
-              input: [{ type: "text", text: "Answer to “Keep it?”: No" }],
-            },
+            kind: "question",
+            text: "Keep it?",
+            state: "answered",
+            at: old + HOUR,
+            answer: "No",
+            told: true,
           },
-          ...card("b", 4, old + 2 * HOUR, "Is this one a repeat?", "Not posted; …"),
-          ...card("c", 6, old + 3 * HOUR, "And this?", "Posted. The card is on …"),
         ],
       },
     },
+    events: {
+      old: [
+        ...card("a", 1, old, "Keep it?", "Posted. The card is on …"),
+        {
+          seq: 3,
+          createdAt: old + HOUR,
+          type: "client/turn/requested",
+          data: {
+            initiator: "user",
+            input: [{ type: "text", text: "Answer to “Keep it?”: No" }],
+          },
+        },
+        ...card("b", 4, old + 2 * HOUR, "Is this one a repeat?", "Not posted; …"),
+        ...card("c", 6, old + 3 * HOUR, "And this?", "Posted. The card is on …"),
+      ],
+    },
+  };
+
+  withApp(
+    "reads back what was asked before it was kept, also in settled threads",
+    FROM_BEFORE,
     async ({ history }) => {
       const { items } = await history();
       assert.deepEqual(
@@ -440,6 +467,24 @@ describe("the history of decisions", () => {
       );
     },
   );
+
+  withApp(
+    "deletes a part without losing what is read back, or all of it",
+    FROM_BEFORE,
+    async (app) => {
+      const today = new Date(DUE - 3 * DAY).toISOString().slice(0, 10);
+      assert.match(
+        (await app.run(`history purge --since ${today} --yes`)).stdout,
+        /Deleted 0 items/,
+      );
+      assert.equal((await app.history()).items.length, 2);
+    },
+  );
+
+  withApp("reads nothing back once all of it is deleted", FROM_BEFORE, async (app) => {
+    await app.run("history purge --yes");
+    assert.equal((await app.history()).items.length, 0);
+  });
 });
 
 describe("the learned rules", () => {
@@ -607,20 +652,13 @@ describe("the learned rules", () => {
   );
 
   withApp("are asked about in one place only", {}, async (app) => {
-    const { suggest, act, card, run, post } = app;
+    const { suggest, act, ids, run, post } = app;
     await post({ nextSteps: ["Start the dev server"] });
     const said = await suggest(RULES);
     assert.equal(said.stderr, "");
-    assert.deepEqual(
-      card()!.items.map(({ id }) => id),
-      ["learned", "n0"],
-      "what else is open there stays",
-    );
+    assert.deepEqual(ids(), ["learned", "n0"], "what else is open there stays");
     await suggest(`${RULES}\n- Another.`, "other");
-    assert.deepEqual(
-      card()!.items.map(({ id }) => id),
-      ["n0"],
-    );
+    assert.deepEqual(ids(), ["n0"]);
     assert.equal((await act("learned", "answer", "Use it")).ok, false);
     refused(await run("learned apply", { threadId: "ask" }), /last suggestion is that of other/);
     await act("learned", "answer", "Use it", "other");
@@ -629,19 +667,41 @@ describe("the learned rules", () => {
     assert.equal(app.bbHas.writes, 0, "a yes is for one text");
   });
 
+  withApp("take no yes from a card that shows an earlier text", {}, async (app) => {
+    const { suggest, card, run, harness } = app;
+    const listed = async () =>
+      ((await harness.behavior.callRpc("listQueue", {})) as Queue).entries[0]!.id;
+    await suggest(RULES);
+    const shown = card()!.items[0]!.id;
+    const entryId = await listed();
+    // Held on a phone, while the thread suggests something else in the same words.
+    const held = (await harness.behavior.callRpc("answerQueue", {
+      entryId,
+      action: "answer",
+      values: ["Use it"],
+      holdSeconds: 0.05,
+    })) as { ok: boolean };
+    assert.equal(held.ok, true);
+    await suggest(`${RULES}\n- Never shown there.`);
+    assert.notEqual(await listed(), entryId);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const late = await harness.behavior.callRpc("actOnCard", {
+      threadId: "ask",
+      itemId: shown,
+      action: "answer",
+      answer: "Use it",
+    });
+    assert.equal((late as { ok: boolean }).ok, false);
+    refused(await run("learned apply", { threadId: "ask" }), /has not answered/);
+  });
+
   withApp("stay on the card when the agent posts another one", {}, async (app) => {
     await app.suggest(RULES);
     await app.post({ nextSteps: ["Start the dev server"] });
-    assert.deepEqual(
-      app.card()!.items.map(({ id }) => id),
-      ["learned", "n0"],
-    );
+    assert.deepEqual(app.ids(), ["learned", "n0"]);
     const cleared = await app.post({});
     assert.match(JSON.stringify(cleared), /Posted/);
-    assert.deepEqual(
-      app.card()!.items.map(({ id }) => id),
-      ["learned"],
-    );
+    assert.deepEqual(app.ids(), ["learned"]);
   });
 
   withApp(

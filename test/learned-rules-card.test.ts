@@ -77,7 +77,7 @@ describe("a question about learned rules", () => {
   it("is answered like any other", async () => {
     const slot = open();
     fireEvent.click(slot.getByRole("button", { name: "Use it" }));
-    const answer = { threadId: "t", itemId: "learned", action: "answer", answer: "Use it" };
+    const answer = { threadId: "t", itemId: "learned:x", action: "answer", answer: "Use it" };
     await waitFor(() => {
       const call = slot.inspection.rpcCalls.find(({ method }) => method === "actOnCard");
       assert.deepEqual(call?.input, answer);
