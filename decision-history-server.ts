@@ -8,6 +8,7 @@ import {
   afterPost,
   choiceOf,
   createDecisionHistory,
+  HISTORY_MAX_AGE_MS,
   isInRange,
   minutesUntilAnswer,
   numbersOf,
@@ -140,8 +141,10 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
         signal: deps.signal,
       });
       for (const event of events) use(event);
-      if (events.length < EVENT_PAGE) return;
-      beforeSeq = events.at(-1)!.seq;
+      const last = events.at(-1);
+      if (last === undefined || events.length < EVENT_PAGE) return;
+      if (last.createdAt < Date.now() - HISTORY_MAX_AGE_MS) return;
+      beforeSeq = last.seq;
     }
   };
 
@@ -234,7 +237,11 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
           (key) => metadata[key] !== undefined,
         );
         if (isPurged) return;
-        if (hadCard) await readBackThread(byId.get(threadId)!, metadata, recordedFrom);
+        if (!hadCard) continue;
+        const startedAt = performance.now();
+        await readBackThread(byId.get(threadId)!, metadata, recordedFrom);
+        // As long as it took, so that bb has at least half of the time for others.
+        await new Promise((resolve) => setTimeout(resolve, performance.now() - startedAt));
       }
     }
     await bb.storage.kv.set(STATE_KEY, { recordedFrom, readBackAt: Date.now() });
@@ -447,10 +454,7 @@ export function registerDecisionHistory(bb: BbPluginApi, deps: DecisionHistoryDe
           ...(items.length === 0 ? ["Nothing on a decision card in that time."] : []),
           ...items.flatMap(describe),
           "",
-          describeNumbers(
-            options.since === undefined ? "Overall" : "In this time",
-            numbers.range,
-          ),
+          describeNumbers(options.since === undefined ? "Overall" : "In this time", numbers.range),
           ...(options.since === undefined ? [] : [describeNumbers("Before", numbers.before)]),
         ];
         return { exitCode: 0, stdout: `${lines.join("\n")}\n`, stderr };

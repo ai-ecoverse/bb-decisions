@@ -341,7 +341,7 @@ export function registerLearnedRules(bb: BbPluginApi, deps: LearnedRulesDeps) {
   }: NonNullable<Shown["suggestion"]>) =>
     `Last suggestion: ${at}, in ${threadId}. ${
       answer === null ? "The user has not answered it." : `The user said: “${answer}”.`
-    } ${writtenAt === null ? "It was not written." : "It was written."}`;
+    } ${writtenAt === null ? "It was not written; --json has its text." : "It was written."}`;
 
   const describe = (shown: Shown): string => {
     const { text, former, suggestion } = shown;

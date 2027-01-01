@@ -6,6 +6,7 @@
 
 - **Homepage Decisions list.** Failed threads (Retry, Dismiss), open questions you answer in place, decision cards from agents, turns that stopped mid-task (Continue), and unread turns idle past a threshold. The project selected in the composer comes first, then every other project. The same list opens from the right panel's **New tab → Decision inbox**, and a thread's open card sits above its composer until you deal with it. A **Snoozed** count closes the list, with the next wake time, so a quiet inbox still says where the other threads went; a snoozed family counts once, and `bb decisions snooze` prints the same tally.
 - **Decision cards.** Agents call `post_decision_card` with questions, next steps and loose ends. Answers, **Run** and **Hand back** go back to the agent as messages. Checking off a loose end does so when the agent asked for it with `notifyWhenDone`, or when you say something with it. One that can only be done on an iPhone, say, is listed there and folded away everywhere else; see [Devices](#devices). The words of an item can have links, to the page or the pull request it is about; see [Links on a card](#links-on-a-card). A question can show up to four pictures of what it is about above its answers, such as the screens to approve, and carry one image per option, shown as a gallery. All of them open full size. In place of a picture there can be a short film (mp4, m4v, mov, webm), which plays in the card, or a 3D model (glb, stl), which turns with the pointer; a usdz model opens as a file. Or a recording (wav, mp3, m4a, aac, caf, aif, aiff, flac), with a play button, its name and its length; when the options are sounds, playing one doesn't choose it. A film, a model or a recording can have 32 MB.
+- **What you decided, and what follows from it.** A history of every item and your answer that outlasts the threads, and, if you turn it on, a weekly review that suggests rules for all agents. See [The history of your decisions](#the-history-of-your-decisions) and [Learned from decisions](#learned-from-decisions).
 - **Covers.** Each thread's colour, pictures and languages, for apps to draw its header with. See [Covers](#covers).
 - **Rising topics and search suggestions.** What you work on more than before, and phrases that complete a search of your threads, for an app's search screen. See [Rising topics](#rising-topics-and-search-suggestions).
 - **One queue for every device.** The same open items in one fixed order, for apps and widgets and on the command line, with answers you can take back for a few seconds. See [The queue](#the-queue).
@@ -67,6 +68,13 @@ bb decisions suggest "<letters>" [--limit 6] [--json] # completes a search of yo
 bb decisions up-next [--coordinator <thread>] [--json] # who is at work, and what comes next
 bb decisions since-read [<thread>] [--json]           # what it did since you last read it
 bb decisions words [--json]                           # what a keyboard shouldn't correct
+bb decisions history [--since <day>] [--until <day>] [--kind question|next|loose] [--json]
+bb decisions history purge [--since <day>] [--until <day>] --yes   # delete what is kept
+bb decisions learned show [--text|--json]             # the rules learned from your decisions
+bb decisions learned suggest --file <text> --why "<words>"   # ask on this thread's card
+bb decisions learned apply                            # write what the user said yes to
+bb decisions learned restore                          # bring the former rules back
+bb decisions review-check --dry-run                   # would the weekly review start now
 ```
 
 ## Starting a coordinator
@@ -195,6 +203,47 @@ The plugin takes the Markdown out when the card is posted. From then on the text
 
 **Cards from before.** They are read the same way when they are listed, so an address in them is a link too, and nothing stored is changed for it. What would refuse a new card stays there as it was written, and of more than four links the first four work. An item keeps the id it had, even if its text had Markdown in it.
 
+## The history of your decisions
+
+`bb decisions history` lists every item that was on a decision card: its project and thread, its kind, the options and the recommendation, what you did, your words, and how long it took you. `--since` and `--until` take a day or a time. An item with an answer belongs to the time of its answer, any other to all the time it waited. Without an answer it says so, and is neither a yes nor a no. The last lines say how often you took the recommendation, in that time and before. An option with words after it counts as that option. `--json` has the same.
+
+**What is kept, and how to clear it.** For 400 days, and 20,000 items at most: the texts of items and options, your answers (500 characters of each), the times, and the names of the thread and its project. It is kept for everyone, also with the weekly review off, in the plugin's database on bb's server and nowhere else. It stays when bb deletes the thread. What looks like a key or a password is taken out first, and pictures, recordings and other files are not kept. `bb decisions history purge --yes` deletes all of it, or with `--since` and `--until` a part.
+
+**From before.** What was on cards before this was recorded is read back once, 45 seconds after the first start or when the history is first asked for: from the threads that still have a card or finished items, up to 10,000 calls and messages of each. Until that is through, `isComplete` is false. An item whose card is gone by then has no time until the answer.
+
+## Learned from decisions
+
+Agents can learn from your answers what to recommend and what not to ask any more. Such rules are a part of bb's custom instructions, which every agent reads. The part stands between two marks, each on a line of its own, exactly like this:
+
+```text
+<!-- begin: learned from decisions -->
+## Learned from decisions
+
+- Recommend the smaller change.
+<!-- end: learned from decisions -->
+```
+
+**What is changed.** Only what is between the marks, heading included. Everything around them stays as it is, to the last character. A part that you put there by hand is taken as the rules there are. Without marks, a new part is added at the end, and `restore` takes it away again without a trace. If a mark is missing, there twice, in the wrong order or not exactly as above, nothing is written, and the command says which line is wrong.
+
+**How much fits.** 1,500 characters between the marks, or what you set. bb takes 4,096 for all of the instructions, so the rules get less if your own text leaves less. When they are full, a new rule has to take the place of an old one or be merged with it.
+
+**Nothing without your yes.** `learned suggest` checks a new text and puts a question on the card of the thread it is run from. It says what is added, changed and dropped, as the plugin works it out, and has the whole new text to unfold; `listQueue` has all of that in `detail`. `learned apply` takes no text. It writes the text of that question, and only if:
+
+- you answered it with the option "Use it". Any other words are a correction, also "Use it" with something after it, and so is anything said in the chat;
+- it is the last suggestion, and it wasn't used yet;
+- the instructions are still those it was made from, both your own text and the rules.
+
+`learned restore` puts back what was between the marks before the last change, and a second time takes that back.
+
+**The weekly review** is off until you turn on **Weekly review of decisions**. Then a bb automation of the Personal project, which you can see and pause, runs `bb decisions review-check` every full hour. That is a small script without an agent. On the day and at the time you chose, by the clock of bb's server, it starts a thread in Personal with your default model there, unless:
+
+- fewer than 10 questions were answered since the last review. Next steps, loose ends and the review's own questions don't count. They add up over the weeks that are left out;
+- the question of the last suggestion still waits on a card. A settled thread doesn't count as waiting.
+
+If bb is off at that time, the review starts within the first hour that it is on again, and several missed weeks are one review. There is one at most for each date, also after a change of the day or if you turn it off and on. After turning it on, the next date is the first. If the thread can't be started, the next hour tries again.
+
+The thread compares the week with the time before, and suggests at most one new text. If nothing is worth changing, it says so in one line. What it goes by is in [instructions/weekly-review.md](instructions/weekly-review.md); a setting replaces it with your own.
+
 ## Devices
 
 An agent says in `looseEndDevices` which loose ends of its card can only be done on some kinds of device, with each one quoted as it lists it:
@@ -268,14 +317,18 @@ They are found in the background, 40 seconds after the plugin starts and then as
 
 Under **Settings → Plugins → Decisions**. The ones Decisions adds to GTD Sidebar's:
 
-| Setting                                                  | Default | Effect                                                                                                                                                                                                                 |
-| -------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Let agents post decision cards (`agentDecisionCards`)    | Off     | Offers `post_decision_card`, and `set_coordinator_status` to coordinators.                                                                                                                                             |
-| Decisions: idle minutes (`decisionIdleMinutes`)          | 30      | How long an unread turn without a card waits before it joins the Decisions list.                                                                                                                                       |
-| Coordinator status lines (`coordinatorStatusModel`)      | `off`   | `claude-haiku` rewrites a coordinator's last message into its status line with Claude Code's smallest model on the bb server's machine (no tools, settings or saved session). `off` uses the message's first sentence. |
-| Names of rising topics (`topicNames`)                    | `off`   | `claude-haiku` has Claude Code's smallest model name them, from up to 12 titles of each new topic and the names of its projects. `off` uses words that the titles share, and nothing leaves the bb server's machine.   |
-| Brief for new coordinators (`coordinatorBrief`)          | Empty   | What `coordinator-brief` and `coordinatorSetup` give instead of the built-in brief. `{{project}}`, `{{projectId}}` and `{{repository}}` are filled in.                                                                 |
-| Hourly reminder for coordinators (`coordinatorReminder`) | Empty   | What the check sends instead of the built-in reminder. `{{projects}}` and `{{snoozeMinutes}}` are filled in.                                                                                                           |
+| Setting                                                          | Default       | Effect                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Let agents post decision cards (`agentDecisionCards`)            | Off           | Offers `post_decision_card`, and `set_coordinator_status` to coordinators.                                                                                                                                             |
+| Decisions: idle minutes (`decisionIdleMinutes`)                  | 30            | How long an unread turn without a card waits before it joins the Decisions list.                                                                                                                                       |
+| Coordinator status lines (`coordinatorStatusModel`)              | `off`         | `claude-haiku` rewrites a coordinator's last message into its status line with Claude Code's smallest model on the bb server's machine (no tools, settings or saved session). `off` uses the message's first sentence. |
+| Names of rising topics (`topicNames`)                            | `off`         | `claude-haiku` has Claude Code's smallest model name them, from up to 12 titles of each new topic and the names of its projects. `off` uses words that the titles share, and nothing leaves the bb server's machine.   |
+| Brief for new coordinators (`coordinatorBrief`)                  | Empty         | What `coordinator-brief` and `coordinatorSetup` give instead of the built-in brief. `{{project}}`, `{{projectId}}` and `{{repository}}` are filled in.                                                                 |
+| Hourly reminder for coordinators (`coordinatorReminder`)         | Empty         | What the check sends instead of the built-in reminder. `{{projects}}` and `{{snoozeMinutes}}` are filled in.                                                                                                           |
+| Weekly review of decisions (`weeklyReview`)                      | Off           | Once a week, a thread reads your answers and suggests an update of the [learned rules](#learned-from-decisions).                                                                                                       |
+| Weekly review: day, time (`weeklyReviewDay`, `weeklyReviewTime`) | Monday, 08:00 | When it starts, by the clock of bb's server.                                                                                                                                                                           |
+| Learned rules: most characters (`learnedRulesLimit`)             | 1500          | From 200 on. Less if your own text leaves less of the 4,096.                                                                                                                                                           |
+| Prompt for the weekly review (`weeklyReviewPrompt`)              | Empty         | What the thread gets instead of the built-in prompt. `{{since}}`, `{{until}}`, `{{answers}}` and `{{limit}}` are filled in.                                                                                            |
 
 Coordinator rows read GitHub through the `gh` CLI on the bb server once an hour. A **Personal** coordinator covers Personal and every project without its own coordinator. Its open count and 14-day sparkline include both top-level threads and subthreads. Each thread counts toward its own project, whoever started it. Assigning a coordinator to a project removes that project's entire history from the Personal row.
 

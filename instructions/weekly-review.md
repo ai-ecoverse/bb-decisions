@@ -6,7 +6,7 @@ You only suggest. The user decides on a card, and nothing is written before that
 
 1. `bb decisions history --since {{since}} --until {{until}} --kind question` has the questions of this time, with {{answers}} new answers. Its last lines say how often the user took the recommendation, in this time and before. Take these numbers as they are. Leave out `--kind question` for the next steps and loose ends too, and use `--json` to filter.
 2. `bb decisions history --until {{since}} --kind question` has the older ones, to compare. It can be long: write it to a file and search there.
-3. `bb instructions get` has all of the instructions, and `bb decisions learned show` the learned rules, how long they may be, and what the user said to the last suggestion.
+3. `bb instructions get` has all of the instructions, and `bb decisions learned show` the learned rules, how long they may be, and what the user said to the last suggestion, whose text `--json` has.
 
 If `learned show` says that nothing can be written there, tell the user why in one or two sentences and end your turn.
 
@@ -28,13 +28,13 @@ If `learned show` says that nothing can be written there, tell the user why in o
 **What no rule may do**
 
 - Give a permission. Production, security, secrets, spending, contracts, other people's repositories and explicit holds are never loosened, however often the user said yes.
-- Contradict what the user wrote in the instructions. If the decisions do, show the user both and let them decide. Don't resolve it yourself.
+- Contradict what the user wrote in the instructions. If the decisions do, don't resolve it yourself: show the user both, in `--why` and in your last message, and let them decide. Without a suggestion, ask about it with `post_decision_card`.
 - Tell every agent something private: no names of people or customers, no numbers from customers, and nothing about the user's health, family, politics or character.
 
 **If something is worth changing**
 
 1. `bb decisions learned show --text > <file>` in your thread storage (`$BB_THREAD_STORAGE`), and edit that file. It has the whole text with its heading, which stays the first line. Without rules yet, start it with `## Learned from decisions`. The limit is {{limit}} characters, or less if `learned show` says so. When it is full, a new rule has to take the place of an old one or be merged with it. Leave rules that you don't change exactly as they are.
-2. `bb decisions learned suggest --file <file> --why "<what speaks for it>"`. It checks the text and puts the card up by itself, with what is added, changed and dropped and the whole new text. In `--why`, say in two or three sentences how many decisions from which projects each change rests on, what speaks against it, and how often the user took the recommendation this time and before. Don't call `post_decision_card` for it.
+2. `bb decisions learned suggest --file <file> --why "<what speaks for it>"`. It checks the text and puts the card up by itself, with what is added, changed and dropped and the whole new text. In `--why`, say in two or three sentences, at most 600 characters, how many decisions from which projects each change rests on, what speaks against it, and how often the user took the recommendation this time and before. Don't call `post_decision_card` for it.
 3. End your turn, and say the same in a few lines.
 
 **If nothing is worth changing,** which is a good result too, don't put up a card. End with one line that has the two numbers, such as: "Nothing needs you: no new rule this week. You took the recommendation 14 of 17 times, 80% before."

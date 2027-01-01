@@ -697,7 +697,7 @@ describe("the learned rules", () => {
       assert.equal(shown.text, null);
       assert.match(
         (await app.run("learned show")).stdout,
-        /The user said: “Shorter, please”\. It was not written/,
+        /The user said: “Shorter, please”\. It was not written; --json has its text/,
       );
     },
   );

@@ -481,7 +481,7 @@ export default async function plugin(bb: BbPluginApi) {
       type: "boolean",
       label: "Weekly review of decisions",
       description:
-        "A thread reads your answers on decision cards and suggests rules for all agents. Nothing changes without your yes.",
+        "Suggests rules for all agents from your answers. Nothing changes without your yes.",
       default: false,
     },
     weeklyReviewDay: {
