@@ -206,6 +206,33 @@ export function withPast(
   return next;
 }
 
+/** What a thread stored about an item and the event of it are this far apart at most. */
+const SAME_TIME_MS = 60_000;
+
+/** Until when an item was there to answer. */
+const endOf = ({ answeredAt, goneAt }: HistoryItem) => answeredAt ?? goneAt ?? Infinity;
+
+/**
+ * Adds what is missing when a thread's past is read once more, and leaves everything else
+ * as it is. A thread asks for a thing once at a time, so the same words at the same time
+ * are an item that is there already, also if the thread has forgotten its answer since.
+ */
+export function withMissing(
+  rows: readonly HistoryItem[],
+  past: readonly HistoryItem[],
+): HistoryItem[] {
+  const missing = past.filter(
+    (item) =>
+      !rows.some(
+        (row) =>
+          isSame(row, item) &&
+          row.shownAt <= endOf(item) + SAME_TIME_MS &&
+          item.shownAt <= endOf(row) + SAME_TIME_MS,
+      ),
+  );
+  return [...rows, ...missing];
+}
+
 // ── What the answers say ────────────────────────────────────────────────────
 
 /**
@@ -380,6 +407,16 @@ export function createDecisionHistory(db: Database) {
     all(now: number): HistoryRow[] {
       trim(now);
       return (db.prepare(`SELECT * FROM decision_history`).all() as DbRow[]).map(fromDb);
+    },
+    /** Whether anything was ever deleted: ids are given once, one after the other. */
+    hasDeleted(): boolean {
+      const { deleted } = db
+        .prepare(
+          `SELECT (SELECT seq FROM sqlite_sequence WHERE name = 'decision_history') >
+                  (SELECT COUNT(*) FROM decision_history) AS deleted`,
+        )
+        .get() as { deleted: number | null };
+      return deleted === 1;
     },
     /** A thread that is archived or deleted asks nothing any more. */
     leave(threadId: string, at: number) {

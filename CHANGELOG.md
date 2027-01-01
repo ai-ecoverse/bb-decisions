@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The history of decisions also finds older cards of threads that have nothing stored about
+  them any more: those whose card was cleared before finished items were remembered, and
+  those from when the plugin had another id. It looks for them once after the update, adds
+  what is missing and leaves the rest as it is. `bb decisions history reread` does it again
+  by hand and says how many items it added. What you purge from now on stays out.
 - `bb decisions history` lists every item of the decision cards with its project, thread,
   options and recommendation, what you said and how long it took you, and counts how often
   you took the recommendation, in a time and before. An item without an answer says so. The

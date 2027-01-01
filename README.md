@@ -69,6 +69,7 @@ bb decisions up-next [--coordinator <thread>] [--json] # who is at work, and wha
 bb decisions since-read [<thread>] [--json]           # what it did since you last read it
 bb decisions words [--json]                           # what a keyboard shouldn't correct
 bb decisions history [--since <day>] [--until <day>] [--kind question|next|loose] [--json]
+bb decisions history reread                       # look for older cards once more, add what is missing
 bb decisions history purge [--since <day>] [--until <day>] --yes   # delete what is kept
 bb decisions learned show [--text|--json]             # the rules learned from your decisions
 bb decisions learned suggest --file <text> --why "<words>"   # ask on this thread's card
@@ -209,7 +210,11 @@ The plugin takes the Markdown out when the card is posted. From then on the text
 
 **What is kept, and how to clear it.** For 400 days, and 20,000 items at most: the texts of items and options, your answers (500 characters of each), the times, and the names of the thread and its project. It is kept for everyone, also with the weekly review off, in the plugin's database on bb's server and nowhere else. It stays when bb deletes the thread. What looks like a key or a password is taken out first, and pictures, recordings and other files are not kept. `bb decisions history purge --yes` deletes all of it, or with `--since` and `--until` a part.
 
-**From before.** What was on cards before this was recorded is read back once, 45 seconds after the first start or when the history is first asked for: from the threads that still have a card or finished items, up to 10,000 calls and messages of each. Until that is through, `isComplete` is false. An item whose card is gone by then has no time until the answer.
+**From before.** What was on cards before this was recorded is read back once, 45 seconds after the first start or when the history is first asked for, up to 10,000 calls and messages of each thread. Until that is through, `isComplete` is false. An item whose card is gone by then has no time until the answer.
+
+A thread can have had a card although nothing is stored about it any more: it was cleared before finished items were remembered, or it was posted when the plugin still had another id. Such a thread is read if it was active in the last 400 days and has an answer to a card among its messages, or a card among its latest 100 calls. A loose end that was checked off there has no answer, since nothing tells.
+
+An installation that read the past back before these threads were included does it once more after the update. `bb decisions history reread` does it by hand and says how many items it added. Both add what is missing and change nothing that is there. What you purged stays out.
 
 ## Learned from decisions
 
