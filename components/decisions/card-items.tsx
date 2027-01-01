@@ -14,6 +14,7 @@ import { isPutOff, type CardItem, type ContextImage } from "../../lib/decisions"
 import { formatWakeTime } from "../../lib/lifecycle";
 import { Film, Model, type CardMedia } from "./card-media";
 import { Recording } from "./card-recording";
+import { LearnedRules } from "./learned-rules";
 import { report } from "./report";
 import {
   ActionButton,
@@ -255,6 +256,7 @@ function CardQuestion({
       <span className="font-medium text-foreground">
         <LinkedText text={item.text} links={item.links} />
       </span>
+      {item.learned ? <LearnedRules change={item.learned} /> : null}
       {contextPictures.length > 0 ? (
         <ContextPictures question={item.text} pictures={contextPictures} />
       ) : null}

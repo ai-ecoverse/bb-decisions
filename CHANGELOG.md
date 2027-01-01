@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- `bb decisions history` lists every item of the decision cards with its project, thread,
+  options and recommendation, what you said and how long it took you, and counts how often
+  you took the recommendation, in a time and before. An item without an answer says so. The
+  history is kept for everyone from this update on, for 400 days and 20,000 items at most,
+  on bb's server only, and it stays when a thread is deleted. What the threads still have
+  from before is read back once. Keys and passwords are taken out, and pictures and other
+  files are not kept. `bb decisions history purge` deletes it.
+- A weekly review of your decisions, off by default. Once a week, on Monday at 8:00 unless
+  you choose another time, a thread reads what you said on decision cards and suggests an
+  update of the rules learned from it. A small script decides first: with fewer than 10 newly
+  answered questions there is no thread that week. The prompt can be replaced in the settings.
+- The learned rules are a part of bb's custom instructions between two marks, 1,500
+  characters at most by default. `bb decisions learned suggest` asks you on a card that says
+  what is added, changed and dropped, with the whole new text to unfold. Only "Use it" there
+  lets `bb decisions learned apply` write it, and what you wrote around the marks stays as it
+  is. `bb decisions learned restore` brings the former rules back. Until you say yes to a
+  first text there are none.
 - Words can go along when a loose end is checked off or handed back: `answerQueue` and
   `bb decisions answer` take them as `text`. The agent gets one message, the item as a quote
   with its links, then "Done: …" or "Please take care of this: …" with the words, and undo

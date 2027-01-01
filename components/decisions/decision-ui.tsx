@@ -46,6 +46,7 @@ export function ActionButton({
   type?: "button" | "submit";
   "aria-pressed"?: boolean;
   "aria-expanded"?: boolean;
+  "aria-controls"?: string | undefined;
 }) {
   const { variant, tone: buttonTone } = TONE[tone];
   const button = (

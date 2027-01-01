@@ -224,6 +224,20 @@ export const contextImageSchema = z.object({
 });
 export type ContextImage = z.output<typeof contextImageSchema>;
 
+/** New rules for all agents that a question suggests, learned from the user's decisions. */
+export const learnedChangeSchema = z.object({
+  /** The suggestion, which only this question can say yes to. */
+  id: z.string(),
+  /** What speaks for it, in the words of the thread that suggests it. */
+  why: z.string(),
+  added: z.array(z.string()),
+  changed: z.array(z.object({ from: z.string(), to: z.string() })),
+  dropped: z.array(z.string()),
+  /** The whole new text, exactly as it's written after a yes. */
+  text: z.string(),
+});
+export type LearnedChange = z.output<typeof learnedChangeSchema>;
+
 export const cardItemSchema = z.object({
   id: z.string(),
   kind: z.enum(["question", "next", "loose"]),
@@ -246,6 +260,8 @@ export const cardItemSchema = z.object({
   notifyWhenDone: z.boolean().optional(),
   /** Where a loose end can be done. Missing or empty: anywhere. */
   devices: z.array(deviceSchema).optional(),
+  /** Only on the question that `bb decisions learned suggest` asks. */
+  learned: learnedChangeSchema.optional(),
 });
 export type CardItem = z.output<typeof cardItemSchema>;
 
@@ -388,6 +404,42 @@ export function cardFromInput(
     );
   });
   return { version: 1, postedAt, ...linkedSummary(input.summary), items };
+}
+
+export type LearnedQuestion = Omit<CardItem, "id" | "kind" | "state"> & { learned: LearnedChange };
+
+/**
+ * The card with this question first, in place of an earlier one of its kind. Its id names
+ * the suggestion, so that a yes from a card that is still shown somewhere can't count for
+ * the text that took its place.
+ */
+export function withLearnedQuestion(
+  card: StoredCard | null,
+  question: LearnedQuestion,
+  { summary, postedAt }: { summary: string; postedAt: number },
+): StoredCard {
+  const others = card?.items.filter(({ learned }) => learned === undefined) ?? [];
+  const isInUse = others.some(({ state }) => state === "open");
+  return {
+    version: 1,
+    postedAt,
+    ...(isInUse
+      ? { summary: card!.summary, summaryLinks: card!.summaryLinks ?? [] }
+      : { summary, summaryLinks: [] }),
+    items: [
+      { ...question, id: `learned:${question.learned.id}`, kind: "question", state: "open" },
+      ...(isInUse ? others : []),
+    ],
+  };
+}
+
+/**
+ * A new card with the open question about learned rules of the one before. An agent can't
+ * list that itself, so it doesn't know that it would take it away.
+ */
+export function keepLearnedQuestion(card: StoredCard, current: StoredCard | null): StoredCard {
+  const open = current?.items.find(({ learned, state }) => learned && state === "open");
+  return open === undefined ? card : { ...card, items: [open, ...card.items] };
 }
 
 /** Open, but the user wants to see it again only later. */

@@ -18,6 +18,7 @@ import {
   nextReturn,
   firstSentence,
   githubRepoFromRemote,
+  keepLearnedQuestion,
   openItemCount,
   POST_DECISION_CARD_TOOL,
   saysNothingForUser,
@@ -29,6 +30,7 @@ import {
   type CoordinatorMetrics,
   type StoredCard,
   isImageUrl,
+  withLearnedQuestion,
 } from "./lib/decisions.ts";
 import {
   CHECKED_OFF_KEY,
@@ -112,6 +114,9 @@ import {
 import { hasLiveWork, threadFamilies } from "./lib/thread-families.ts";
 import { MEDIA_LIMITS, registerCardMedia } from "./card-media-server.ts";
 import { registerCoordinatorSetup } from "./coordinator-setup-server.ts";
+import { registerDecisionHistory } from "./decision-history-server.ts";
+import { registerLearnedRules } from "./learned-rules-server.ts";
+import { registerWeeklyReview } from "./weekly-review-server.ts";
 import { registerCovers, type CoverDeps } from "./covers-server.ts";
 import { registerProjectPictures } from "./project-pictures-server.ts";
 import { registerProjectStates } from "./project-states-server.ts";
@@ -122,6 +127,7 @@ import { registerSinceRead } from "./since-read-server.ts";
 import { registerUpNext } from "./up-next-server.ts";
 import { registerWork } from "./work-server.ts";
 import type { TopicNamer } from "./lib/topic-names.ts";
+import type { ReviewPlan } from "./lib/weekly-review.ts";
 import type { InstructionFiles } from "./vendor/instructions/src/instructions.ts";
 import { z } from "zod";
 
@@ -143,6 +149,9 @@ export interface DecisionDeps {
     topicNamer: TopicNamer;
     brief: string;
     reminder: string;
+    weeklyReview: { isOn: boolean; plan: ReviewPlan; prompt: string };
+    /** How long the rules learned from decisions may be. */
+    learnedLimit: number;
   }>;
   text: Pick<InstructionFiles, "read">;
   gh(): Promise<GhRunner | null>;
@@ -205,7 +214,8 @@ const labelsSchema = z.record(z.string(), z.object({ at: z.number(), label: z.st
 const isUnread = (thread: Thread) => thread.latestAttentionAt > (thread.lastReadAt ?? 0);
 const isFailed = (thread: Thread) =>
   thread.status === "error" || thread.runtime.displayStatus === "error";
-const titleOf = (thread: Thread) => thread.title ?? thread.titleFallback ?? "Untitled thread";
+const titleOf = (thread: Pick<Thread, "title" | "titleFallback">) =>
+  thread.title ?? thread.titleFallback ?? "Untitled thread";
 
 /**
  * The parking signals for one thread, the server's counterpart to the
@@ -279,6 +289,27 @@ type CardChange = {
   pictures?: AnswerPictures;
   until?: number;
 };
+
+function actionOf({ action, answer, until }: CardChange): CardAction {
+  if (action === "answer") return { kind: action, answer: answer ?? "" };
+  if (action === "later") return { kind: action, until: until ?? 0 };
+  return action === "done" || action === "handBack"
+    ? { kind: action, words: answer }
+    : { kind: action };
+}
+
+/** What the user finished, once they did this about an item. */
+function finishedAfter(
+  finished: readonly FinishedItem[],
+  item: CardItem,
+  { kind }: CardAction,
+): readonly FinishedItem[] {
+  if (kind === "reopen") return forgetFinished(finished, item.text);
+  // Words about a next step may ask something, so the agent can offer it again.
+  const mayComeBack =
+    ["notNow", "later", "now"].includes(kind) || (kind === "answer" && item.kind === "next");
+  return mayComeBack ? finished : rememberFinished(finished, item, Date.now());
+}
 
 export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const invalidateDecisions = () =>
@@ -414,6 +445,13 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
       });
     });
   };
+
+  const history = registerDecisionHistory(bb, {
+    signal: deps.signal,
+    database: deps.database,
+    projects,
+    titleOf,
+  });
 
   // ── Decisions ─────────────────────────────────────────────────────────────
   const pendingInteractions = async (threadId: string): Promise<Interaction[]> =>
@@ -1392,13 +1430,15 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
           });
           return { content: [{ type: "text", text: repeatsReply(repeats) }], isError: true };
         }
+        const next = keepLearnedQuestion(keepIds(keepPutOff(card, current, now), current), current);
         await writeCard(
           ctx.threadId,
-          card.items.length === 0 ? null : keepIds(keepPutOff(card, current, now), current),
+          next.items.length === 0 ? null : next,
           markTold(finished, finished),
           [REJECTED_CARD_KEY],
         );
-        return postReply(card, newlyCheckedOff(finished, confirmed), filledInDevices(input, card));
+        await history.posted(ctx.threadId, next);
+        return postReply(next, newlyCheckedOff(finished, confirmed), filledInDevices(input, card));
       },
     });
     bb.agents.registerTool({
@@ -1446,14 +1486,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
   const changeCard = async (input: CardChange): Promise<{ ok: boolean; reason?: string }> => {
     const { card, finished } = await readCardState(input.threadId);
     if (card === null) return { ok: false, reason: "This card is gone." };
-    const action: CardAction =
-      input.action === "answer"
-        ? { kind: "answer", answer: input.answer ?? "" }
-        : input.action === "later"
-          ? { kind: "later", until: input.until ?? 0 }
-          : input.action === "done" || input.action === "handBack"
-            ? { kind: input.action, words: input.answer }
-            : { kind: input.action };
+    const action = actionOf(input);
     if (action.kind === "answer" && action.answer === "")
       return { ok: false, reason: "Empty answer." };
     if (action.kind === "later" && action.until <= Date.now())
@@ -1461,34 +1494,81 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     const result = applyCardAction(card, input.itemId, action);
     if (result === null) return { ok: false, reason: "That item cannot do this." };
     const item = result.card.items.find((candidate) => candidate.id === input.itemId)!;
-    // Words about a next step may ask something, so the agent can offer it again.
-    const mayComeBack =
-      ["notNow", "later", "now"].includes(action.kind) ||
-      (action.kind === "answer" && item.kind === "next");
-    await writeCard(
-      input.threadId,
-      result.card,
-      action.kind === "reopen"
-        ? forgetFinished(finished, item.text)
-        : mayComeBack
-          ? finished
-          : rememberFinished(finished, item, Date.now()),
-    );
+    await writeCard(input.threadId, result.card, finishedAfter(finished, item, action));
+    // The thread may ask for it as soon as it has the message.
+    const heard = (answer: string | null) =>
+      item.learned === undefined || action.kind !== "answer"
+        ? undefined
+        : learned.answered(item.learned.id, answer);
     if (result.message !== null) {
       try {
+        await heard(input.answer ?? null);
         await sendToThread(input.threadId, result.message, input.pictures);
         await bb.sdk.threads.markRead({ threadId: input.threadId }).catch(() => undefined);
       } catch (error) {
+        await heard(null);
         await writeCard(input.threadId, card, finished);
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
       }
     }
+    await history.acted(input.threadId, item, action, card.postedAt);
     return { ok: true };
   };
   const actOnCard = async (input: CardChange) =>
     input.pictures !== undefined && input.action !== "answer"
       ? { ok: false, reason: PICTURES_ONLY_WITH_ANSWER }
       : inTurn(input.threadId, () => changeCard(input));
+
+  // ── Rules learned from the decisions ──────────────────────────────────────
+  const isQuestionOf = (item: CardItem, suggestionId: string) =>
+    item.learned?.id === suggestionId && item.state === "open";
+  const learned = registerLearnedRules(bb, {
+    signal: deps.signal,
+    text: deps.text,
+    limit: async () => (await deps.settings()).learnedLimit,
+    ask: (threadId, question) =>
+      inTurn(threadId, async () => {
+        const { card, finished } = await readCardState(threadId);
+        const next = withLearnedQuestion(card, question, {
+          summary: "What you decided lately suggests a change to the rules that all agents read.",
+          postedAt: Date.now(),
+        });
+        await writeCard(threadId, next, finished);
+        await history.posted(threadId, next);
+      }),
+    withdraw: (threadId, suggestionId) =>
+      inTurn(threadId, async () => {
+        const { card, finished } = await readCardState(threadId);
+        if (!card?.items.some((item) => isQuestionOf(item, suggestionId))) return;
+        const items = card.items.filter((item) => !isQuestionOf(item, suggestionId));
+        const next = items.some(({ state }) => state === "open") ? { ...card, items } : null;
+        await writeCard(threadId, next, finished);
+        await history.posted(threadId, next);
+      }),
+    isAsked: async (threadId, suggestionId) => {
+      const [thread] = await bb.sdk.threads.list({
+        threadIds: [threadId],
+        archived: false,
+        includeHidden: true,
+        limit: 1,
+      });
+      if (thread === undefined) return false;
+      const card = await readCard(threadId);
+      return card?.items.some((item) => isQuestionOf(item, suggestionId)) ?? false;
+    },
+  });
+  const review = registerWeeklyReview(bb, {
+    signal: deps.signal,
+    text: deps.text,
+    settings: async () => {
+      const { weeklyReview, learnedLimit: limit } = await deps.settings();
+      return { ...weeklyReview, limit };
+    },
+    projects,
+    isComplete: history.isCompleteSoon,
+    countAnswered: history.countAnswered,
+    isWaiting: learned.isWaiting,
+  });
 
   // ── RPC handlers ──────────────────────────────────────────────────────────
   const handlers = {
@@ -1536,6 +1616,7 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     actOnCard,
     async clearCard({ threadId }: { threadId: string }) {
       await writeCard(threadId, null, (await readCardState(threadId)).finished);
+      await history.posted(threadId, null);
       return { ok: true };
     },
     async dismissFailure({ threadId }: { threadId: string }) {
@@ -1681,6 +1762,9 @@ export function registerDecisions(bb: BbPluginApi, deps: DecisionDeps) {
     sinceRead,
     search,
     setup,
+    history,
+    learned,
+    review,
     covers,
     topics,
     registerTools,
